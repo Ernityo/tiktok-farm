@@ -6,6 +6,7 @@
 
 import type { AgentAppAdapter, AppContext } from '../agent/session.js';
 import { leaveComment } from '../agent/comment-flow.js';
+import { followWithButton } from '../agent/follow-text.js';
 import { INSTAGRAM_PLUGIN_ID } from '../instagram-plugin.js';
 import { INSTAGRAM_COMMENT_SHEET } from './comment.js';
 import { swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
@@ -70,10 +71,20 @@ export const instagramAdapter: AgentAppAdapter = {
         return (await readScreen(context)).reelId;
     },
 
-    // Upward swipe on the video: above the caption and the ad call-to-action strip.
     async comment(context, text) {
         return leaveComment(context, INSTAGRAM_COMMENT_SHEET, text);
     },
+
+    // "Suivre" next to the creator's name (src/agent/follow-text.ts); no profile visits yet.
+    followModes: ['plus'],
+    async follow(context) {
+        return followWithButton(context, async (screenshot) => {
+            const screen = await readScreen(context, screenshot);
+            return screen.onReels && screen.kind !== 'other';
+        });
+    },
+
+    // Upward swipe on the video: above the caption and the ad call-to-action strip.
 
     async fixedSwipe(context) {
         const { width, height } = context.window;

@@ -5,13 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { parseReply, systemPrompt, userText } from '../src/agent/model.js';
+import { followWordFromWords } from '../src/agent/follow-text.js';
 import { searchQuery } from '../src/agent/warmup.js';
 import { PluginRegistry } from '../src/registry.js';
 import { createTikTokPlugin } from '../src/tiktok-plugin.js';
 import { nichesToJson, parseNiche } from '../src/tiktok/niche.js';
 import { dailyFeedShare, searchedOn, warmupRuns } from '../src/tiktok/warmup-history.js';
 import {
-    followAllowance, parseWarmup, warmupDay, warmupPhase, warmupStartDate,
+    followAllowance, parseWarmup, warmupApps, warmupDay, warmupPhase, warmupStartDate,
 } from '../src/tiktok/warmup.js';
 
 const niche = { description: 'animated AI dramas', keywords: ['#aidrama', 'ai story'], avoid: ['politics'], persona: '30-year-old Paris barista' };
@@ -108,7 +109,9 @@ test('the TikTok plugin validates warm-up tasks', () => {
         task: { pluginId: plugin.id, taskType: 'warmup', taskVersion: 1, payload },
         timing: { kind: 'daily', localTime: '08:30', timezone: 'Europe/Paris' },
     });
-    assert.deepEqual(registry.validate(request({ account: 'fitjulie' }) as never).task.payload, { account: '@fitjulie', durationMinutes: 10, personality: 'casual' });
+    assert.deepEqual(registry.validate(request({ account: 'fitjulie' }) as never).task.payload, { account: '@fitjulie', apps: ['tiktok'], durationMinutes: 10, personality: 'casual' });
+    assert.deepEqual(registry.validate(request({ account: '@a', apps: ['facebook', 'tiktok', 'instagram'] }) as never).task.payload.apps, ['tiktok', 'instagram', 'facebook']);
+    assert.throws(() => registry.validate(request({ account: '@a', apps: ['snapchat'] }) as never), /snapchat/);
     assert.throws(() => registry.validate(request({ account: '@a', durationMinutes: 90 }) as never), /between 3 and 30/);
     assert.throws(() => registry.validate(request({}) as never), /account/);
 });
@@ -126,4 +129,29 @@ test('the warm-up niche prompt watches what the persona enjoys instead of skippi
     assert.doesNotMatch(systemPrompt({ ...niche, persona: undefined }, 'casual', 'French', 'tiktok', { realPerson: true }), /filter/);
     assert.match(systemPrompt(niche, 'casual', 'French', 'tiktok', { goal: 'persona', realPerson: true }), /does not skip everything/);
     assert.match(strict, /skip: off-niche, ads/);
+});
+
+test('warm-up apps always run TikTok, then Instagram, then Facebook', () => {
+    assert.deepEqual(warmupApps(undefined), ['tiktok']);
+    assert.deepEqual(warmupApps(['facebook', 'tiktok', 'instagram', 'tiktok']), ['tiktok', 'instagram', 'facebook']);
+    assert.deepEqual(warmupApps('Facebook, instagram'), ['instagram', 'facebook']);
+    assert.throws(() => warmupApps(['snapchat']), /snapchat/);
+    assert.throws(() => warmupApps([]), /at least one/);
+});
+
+test('the Suivre pill is found on the name row, never in the caption', () => {
+    const word = (text: string, x: number, y: number, confidence = 90) => ({ text, x, y, width: 60, height: 20, confidence });
+    const width = 828;
+    // Facebook, music line under the name: the pill sits between the two rows, its S split off.
+    const facebook = [word('Moment', 150, 1000), word('Doux', 300, 1000), word('Sui', 640, 1024, 60), word('uivre', 660, 1030, 16),
+        word('Moment', 190, 1050), word('Audio', 400, 1050), word('Partie-2...', 30, 1120)];
+    assert.equal(followWordFromWords(facebook, width)?.text, 'uivre');
+    // The i read as an l.
+    assert.equal(followWordFromWords([word('Poupée', 150, 1000), word('ulvre', 660, 1000, 51)], width)?.text, 'ulvre');
+    // A caption line saying "Suivre" starts at the left edge: not the button.
+    assert.equal(followWordFromWords([word('Abonne-toi', 30, 1100), word('et', 200, 1100), word('Suivre', 500, 1100)], width), undefined);
+    // Already following.
+    assert.equal(followWordFromWords([word('prankeur2ruee', 150, 1000), word('Suivi(e)', 430, 1000)], width), undefined);
+    // Too far left to be the pill.
+    assert.equal(followWordFromWords([word('Suivre', 150, 1000)], width), undefined);
 });

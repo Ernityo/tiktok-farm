@@ -1,12 +1,16 @@
-// One TikTok warm-up session (see src/tiktok/warmup.ts for the plan): works
-// out the account's warm-up day and phase, then runs an agentic session that
-// teaches the feed the persona (days 1-2) or the niche (days 3-5, with a
-// search once a day). Run by the scheduler's "warmup" task, three times a
-// day; also runnable by hand:
+// One warm-up session (see src/tiktok/warmup.ts for the plan): works out the
+// account's warm-up day and phase, then runs an agentic session per app, back
+// to back in the order TikTok → Instagram → Facebook, each teaching the feed
+// the persona (days 1-2) or the niche (days 3-5) and following ~5 creators.
+// Only TikTok searches (once a day) and checks/switches the account; on
+// Instagram and Facebook the phone must already be on the account, and the
+// TikTok handle's niche is used.
+// One app failing doesn't stop the next. Run by the scheduler's "warmup"
+// task, three times a day; also runnable by hand:
 //
-//   npm run agent:warmup -- --account @handle [--minutes 10] [--personality casual] [--udid ...] [--phase persona|niche] [--dry-run]
+//   npm run agent:warmup -- --account @handle [--apps tiktok,instagram,facebook] [--minutes 10] [--personality casual] [--udid ...] [--phase persona|niche] [--dry-run]
 //
-// --dry-run prints what the session would do without touching the phone.
+// --minutes is per app. --dry-run prints what the sessions would do without touching the phone.
 // Needs OPENROUTER_API_KEY; AGENT_MODEL overrides the model.
 
 import path from 'node:path';
@@ -14,15 +18,15 @@ import { parseArgs } from 'node:util';
 
 import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
 import type { RegisteredDevice } from '../devices/registry.js';
-import { DEFAULT_AGENT_MODEL, OpenRouterDecider, assertGoalFits, systemPrompt, type ScrollGoal } from './model.js';
+import { AGENT_ADAPTERS } from './adapters.js';
+import { DEFAULT_AGENT_MODEL, OpenRouterDecider, assertGoalFits, systemPrompt, type AgentApp, type ScrollGoal } from './model.js';
 import { runSession } from './loop.js';
 import { AgentSession, resolveDevice, type SearchDetour } from './session.js';
-import { tiktokAdapter } from '../tiktok/agent-adapter.js';
 import type { Personality } from '../tiktok/doomscroll-profile.js';
 import { nicheForAccount, normalizeHandle, type Niche } from '../tiktok/niche.js';
 import { searchedOn, warmupRuns } from '../tiktok/warmup-history.js';
 import {
-    localDate, WARMUP_PLAN, warmupDay, warmupForAccount, warmupPhase, type WarmupPhase, type WarmupState,
+    localDate, WARMUP_PLAN, warmupApps, warmupDay, warmupForAccount, warmupPhase, type WarmupPhase, type WarmupState,
 } from '../tiktok/warmup.js';
 
 const PERSONALITIES: readonly Personality[] = ['skimmer', 'casual', 'engaged'];
@@ -76,6 +80,7 @@ async function main(): Promise<void> {
     const { values } = parseArgs({
         options: {
             account: { type: 'string', default: process.env.WARMUP_ACCOUNT },
+            apps: { type: 'string', default: process.env.WARMUP_APPS ?? 'tiktok' },
             minutes: { type: 'string', default: process.env.WARMUP_MINUTES ?? '10' },
             personality: { type: 'string', default: process.env.WARMUP_PERSONALITY ?? 'casual' },
             language: { type: 'string', default: process.env.WARMUP_LANGUAGE ?? 'French' },
@@ -92,8 +97,10 @@ async function main(): Promise<void> {
     if (!PERSONALITIES.includes(personality)) throw new Error(`--personality must be one of ${PERSONALITIES.join(', ')}`);
     if (values.phase !== undefined && values.phase !== 'persona' && values.phase !== 'niche') throw new Error('--phase must be persona or niche');
 
+    const apps = warmupApps(values.apps);
+
     const device = resolveDevice(await loadRegisteredDevices(), values.udid);
-    tiktokAdapter.checkAccount!(device, account);
+    if (apps.includes('tiktok')) AGENT_ADAPTERS.tiktok.checkAccount!(device, account);
     const state = warmupForAccount(device, account);
     if (!state) throw new Error(`${account} has no warm-up on this device: start one from the device page (TikTok → Warm-up)`);
     const niche = nicheForAccount(device, account);
@@ -105,11 +112,20 @@ async function main(): Promise<void> {
     }
     const plan = await planWarmupSession(device, account, state, niche, values.phase ? { phase: values.phase as WarmupPhase } : {});
     assertGoalFits(niche, plan.goal);
+    // Every app follows (where its adapter can); only TikTok searches.
+    const appPlan = (app: AgentApp) => ({
+        follows: AGENT_ADAPTERS[app].follow ? plan.follows : 0,
+        search: app === 'tiktok' ? plan.search : undefined,
+    });
     const searchText = plan.search
         ? `search "${plan.search.query}" after ${Math.round(plan.search.afterMs / 1000)} s, ${plan.search.videos} results`
         : plan.noSearchReason ? `no search (${plan.noSearchReason})` : 'no search';
     console.log(`[warmup] ${account} · day ${plan.day} · ${plan.phase} · ${plan.goal === 'persona' ? `persona: ${niche.persona}` : `niche: ${niche.description}`}`);
-    console.log(`[warmup] ${minutes} min · ${personality} · ${plan.follows ? `~${plan.follows} follows` : 'no follows'} · ${plan.phase === 'niche' ? searchText : 'no search'} · no comments`);
+    for (const app of apps) {
+        const { follows } = appPlan(app);
+        const appSearch = app !== 'tiktok' || plan.phase !== 'niche' ? 'no search' : searchText;
+        console.log(`[warmup] ${AGENT_ADAPTERS[app].label}: ${minutes} min · ${personality} · ${follows ? `~${follows} follows` : 'no follows'} · ${appSearch} · no comments`);
+    }
     if (values['dry-run']) return;
 
     const apiKey = process.env.OPENROUTER_API_KEY;
@@ -124,28 +140,43 @@ async function main(): Promise<void> {
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
 
-    const { session, observation } = await AgentSession.start({
-        adapter: tiktokAdapter, minutes, personality, account, udid: device.udid, niche,
-        goal: plan.goal, follows: plan.follows, noComments: true,
-        ...(plan.search ? { search: plan.search } : {}),
-        meta: { warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn } },
-        source: 'warmup',
-    });
-    const decider = new OpenRouterDecider(apiKey, model, systemPrompt(niche, personality, values.language, 'tiktok', {
-        goal: plan.goal, follows: plan.follows > 0, noComments: true, noOcrText: true, realPerson: true,
-    }));
-    const { summary, error } = await runSession(session, observation, decider, {
-        model, shouldStop: () => stopping, log: (line) => console.log(`[warmup] ${line}`), skipStreak: SKIP_STREAK,
-    });
-    const share = `${Math.round(summary.feedOnNicheShare * 100)}% of ${summary.feedVideos} For You videos on-${plan.goal === 'persona' ? 'persona' : 'niche'}`;
-    const target = plan.phase === 'niche' ? ` (aim: ~${Math.round(WARMUP_PLAN.targetOnNicheShare * 100)}% by day ${WARMUP_PLAN.personaDays + WARMUP_PLAN.nicheDays})` : '';
-    console.log(`[warmup] done: ${share}${target} · ${summary.likes} likes · ${summary.saves} saves · ${summary.follows} follows`
-        + `${summary.search ? ` · search "${summary.search.query}": ${summary.search.videos} videos${summary.search.error ? ` (${summary.search.error})` : ''}` : ''}`);
-    console.log(`[warmup] summary: ${JSON.stringify(summary)}`);
-    if (error) {
-        console.error(`[warmup] ${error instanceof Error ? error.message : String(error)}`);
-        process.exitCode = 1;
+    const failed: AgentApp[] = [];
+    for (const app of apps) {
+        if (stopping) break;
+        const adapter = AGENT_ADAPTERS[app];
+        const { follows, search } = appPlan(app);
+        const log = (line: string) => console.log(`[warmup] ${adapter.label}: ${line}`);
+        log('starting');
+        try {
+            const { session, observation } = await AgentSession.start({
+                adapter, minutes, personality, account, udid: device.udid, niche,
+                goal: plan.goal, follows, noComments: true,
+                ...(search ? { search } : {}),
+                meta: { warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn, apps } },
+                source: 'warmup',
+            });
+            const decider = new OpenRouterDecider(apiKey, model, systemPrompt(niche, personality, values.language, app, {
+                goal: plan.goal, follows: follows > 0, noComments: true, noOcrText: true, realPerson: true,
+            }));
+            const { summary, error } = await runSession(session, observation, decider, {
+                model, shouldStop: () => stopping, log, skipStreak: SKIP_STREAK,
+            });
+            const feed = app === 'tiktok' ? 'For You' : 'Reels';
+            const share = `${Math.round(summary.feedOnNicheShare * 100)}% of ${summary.feedVideos} ${feed} videos on-${plan.goal === 'persona' ? 'persona' : 'niche'}`;
+            const target = plan.phase === 'niche' ? ` (aim: ~${Math.round(WARMUP_PLAN.targetOnNicheShare * 100)}% by day ${WARMUP_PLAN.personaDays + WARMUP_PLAN.nicheDays})` : '';
+            log(`done: ${share}${target} · ${summary.likes} likes · ${summary.saves} saves · ${summary.follows} follows`
+                + `${summary.search ? ` · search "${summary.search.query}": ${summary.search.videos} videos${summary.search.error ? ` (${summary.search.error})` : ''}` : ''}`);
+            log(`summary: ${JSON.stringify(summary)}`);
+            if (error) throw error;
+        } catch (error) {
+            failed.push(app);
+            console.error(`[warmup] ${adapter.label}: ${error instanceof Error ? error.message : String(error)}`);
+            if (app !== apps[apps.length - 1] && !stopping) console.log('[warmup] going on with the next app');
+        }
     }
+    // A retry would rerun every app, so the task only fails when none of them ran.
+    if (failed.length && failed.length === apps.length) process.exitCode = 1;
+    else if (failed.length) console.log(`[warmup] finished with errors on ${failed.map((app) => AGENT_ADAPTERS[app].label).join(', ')}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {

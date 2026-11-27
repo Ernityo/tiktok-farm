@@ -644,7 +644,7 @@ function taskTitle(taskType, payload) {
         return `Instagram Reels${payload?.durationMinutes ? ` · ${payload.durationMinutes} min` : ''}`;
     }
     if (taskType === 'warmup')
-        return `TikTok warm-up${payload?.account ? ` · ${payload.account}` : ''}${payload?.durationMinutes ? ` · ${payload.durationMinutes} min` : ''}`;
+        return `Warm-up${Array.isArray(payload?.apps) ? ` · ${payload.apps.map((app) => ({ tiktok: 'TikTok', instagram: 'IG', facebook: 'FB' }[app] ?? app)).join('→')}` : ''}${payload?.account ? ` · ${payload.account}` : ''}${payload?.durationMinutes ? ` · ${payload.durationMinutes} min` : ''}`;
     if (taskType === 'doomscroll') {
         const details = payload?.durationMinutes ? ` · ${payload.durationMinutes} min` : '';
         return `Doomscroll${details}`;
@@ -715,7 +715,7 @@ function renderDeviceExecutions(executions) {
         const copy = document.createElement('div');
         const title = document.createElement('h3');
         title.textContent = execution.taskType === 'post' ? 'Post'
-            : execution.taskType === 'warmup' ? 'TikTok warm-up'
+            : execution.taskType === 'warmup' ? 'Warm-up'
                 : execution.taskType === 'reels-doomscroll' ? 'Facebook Reels'
                     : execution.taskType === 'instagram-reels-doomscroll' ? 'Instagram Reels' : 'Doomscroll';
         const meta = document.createElement('p');

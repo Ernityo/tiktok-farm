@@ -1,11 +1,14 @@
 import type { JsonObject, JsonValue, RegisteredDevice } from '@git-agni/phone-farm-core';
 
+import type { AgentApp } from '../agent/model.js';
 import { normalizeHandle } from './niche.js';
 import { TIKTOK_PLUGIN_ID } from './runtime-settings.js';
 
 /**
- * Warm-up of a fresh TikTok account, three short agentic sessions a day
- * (morning, noon, evening), never commenting:
+ * Warm-up of a fresh account, three short agentic sessions a day (morning,
+ * noon, evening), never commenting. Each session can run TikTok, then
+ * Instagram Reels, then Facebook Reels back to back (WARMUP_APP_ORDER); the
+ * search below is TikTok-only for now:
  *
  *   days 1-2  persona: the feed learns who the person is (their broad,
  *             everyday interests from the niche's `persona`).
@@ -35,6 +38,24 @@ export const WARMUP_PLAN = {
     targetOnNicheShare: 0.7,
     followsPerSession: 5,
 } as const;
+
+/** Apps a warm-up session runs, one after the other, in this order. */
+export const WARMUP_APP_ORDER: readonly AgentApp[] = ['tiktok', 'instagram', 'facebook'];
+
+/**
+ * The apps a warm-up session runs, deduplicated and always in WARMUP_APP_ORDER.
+ * Accepts an array or a comma-separated list; unset = TikTok only (older schedules).
+ */
+export function warmupApps(value: unknown): AgentApp[] {
+    const items = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : value === undefined ? ['tiktok'] : undefined;
+    if (!items) throw new Error(`apps must be a list of ${WARMUP_APP_ORDER.join(', ')}`);
+    const names = items.map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : '')).filter(Boolean);
+    const unknown = names.find((name) => !(WARMUP_APP_ORDER as readonly string[]).includes(name));
+    if (unknown) throw new Error(`Unknown warm-up app "${unknown}" (use ${WARMUP_APP_ORDER.join(', ')})`);
+    const apps = WARMUP_APP_ORDER.filter((app) => names.includes(app));
+    if (!apps.length) throw new Error('Choose at least one app to warm up');
+    return apps;
+}
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 

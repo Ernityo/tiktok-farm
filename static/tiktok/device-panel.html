@@ -9,8 +9,9 @@
 </form>
 <form id="tiktok-warmup-form" class="tiktok-form">
   <h3>Warm-up</h3>
-  <p class="muted">Days 1–2: the feed learns the account's <em>persona</em>. Days 3–5: it's pulled to the <em>niche</em>, with one search a day (aim: ~70% of For You on-niche by day 5). Three agentic sessions a day, ~5 follows each, no comments. Needs a niche with a persona (Niches) and <code>OPENROUTER_API_KEY</code>. Starting again restarts from day 1.</p>
+  <p class="muted">Days 1–2: the feed learns the account's <em>persona</em>. Days 3–5: it's pulled to the <em>niche</em>, with one search a day (aim: ~70% of For You on-niche by day 5). Three sessions a day; each runs the ticked apps back to back (TikTok → Instagram → Facebook) for the minutes below <em>each</em>. Every app follows ~5 creators per session; only TikTok does the daily search. Instagram and Facebook use whatever account the phone is already logged into there. No comments. Needs a niche with a persona (Niches) and <code>OPENROUTER_API_KEY</code>. Starting again restarts from day 1.</p>
   <div class="timing"><label>Account<input name="account" required autocomplete="off" placeholder="@handle"></label><label>Minutes per session<input name="duration" type="number" min="3" max="30" value="10" required></label><label>Personality<select name="personality"><option>casual</option><option>skimmer</option><option>engaged</option></select></label></div>
+  <div><label><input name="apps" type="checkbox" value="tiktok" checked> TikTok</label> <label><input name="apps" type="checkbox" value="instagram" checked> Instagram</label> <label><input name="apps" type="checkbox" value="facebook" checked> Facebook</label></div>
   <div class="timing"><label>Morning<input name="morning" type="time" value="08:30" required></label><label>Noon<input name="noon" type="time" value="12:45" required></label><label>Evening<input name="evening" type="time" value="20:00" required></label><label>Run window (minutes)<input name="runWindow" type="number" min="1" max="240" value="45"></label></div>
   <button type="submit">Start warm-up</button>
   <div id="tiktok-warmup-status"></div>
@@ -58,8 +59,10 @@
       data.accounts.forEach(function (entry) {
         var box = document.createElement('div');
         var phase = entry.day < 1 ? 'starts on ' + entry.startedOn : 'day ' + entry.day + ' · ' + (entry.phase === 'persona' ? 'persona' : entry.phase === 'niche' ? 'niche' : 'done (plain niche sessions)');
+        var appNames = {tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook'};
+        var apps = entry.schedules.length ? (entry.schedules[0].apps || ['tiktok']).map(function (app) { return appNames[app] || app; }).join(' → ') + ' · ' : '';
         var times = entry.schedules.map(function (row) { return row.timing.localTime + (row.status === 'paused' ? ' (paused)' : ''); }).join(', ') || 'no schedules';
-        box.appendChild(line(entry.account + ' — ' + phase + ' · ' + times, 'strong'));
+        box.appendChild(line(entry.account + ' — ' + phase + ' · ' + apps + times, 'strong'));
         var shares = entry.nicheShareByDay.map(function (day) { return day.date + ': ' + Math.round(day.share * 100) + '% of ' + day.videos; }).join(' · ');
         if (shares) box.appendChild(line('For You on-niche: ' + shares + ' (aim ~' + Math.round(data.plan.targetOnNicheShare * 100) + '%)'));
         var last = entry.runs[entry.runs.length - 1];
@@ -82,13 +85,13 @@
     try {
       var form = new FormData(event.currentTarget);
       var response = await fetch('/api/devices/' + encodeURIComponent(deviceUdid) + '/tiktok/warmup', {method: 'PUT', headers: {'content-type': 'application/json'}, body: JSON.stringify({
-        account: form.get('account'), durationMinutes: Number(form.get('duration')), personality: form.get('personality'),
+        account: form.get('account'), apps: form.getAll('apps'), durationMinutes: Number(form.get('duration')), personality: form.get('personality'),
         times: [form.get('morning'), form.get('noon'), form.get('evening')], runWindowMinutes: Number(form.get('runWindow')) || undefined,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
       })});
       var body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Request failed');
-      result.textContent = 'Warm-up of ' + body.account + ' starts ' + body.startedOn + ' (3 daily sessions scheduled).';
+      result.textContent = 'Warm-up of ' + body.account + ' starts ' + body.startedOn + ' (3 daily sessions scheduled: ' + body.apps.join(' → ') + ').';
       loadWarmups();
     } catch (error) { result.textContent = error.message; }
   });

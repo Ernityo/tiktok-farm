@@ -9,7 +9,7 @@ import type { PhoneFarmPlugin, TaskDefinition, TaskExecutionContext } from './pl
 import type { JsonObject, JsonValue, ScheduleTiming } from './types.js';
 import { accountNiches, nicheForAccount, nichesToJson, normalizeHandle, parseNiche, pruneNiches } from './tiktok/niche.js';
 import {
-    accountWarmups, pruneWarmups, WARMUP_PLAN, warmupDay, warmupPhase, warmupStartDate, warmupsToJson,
+    accountWarmups, pruneWarmups, WARMUP_PLAN, warmupApps, warmupDay, warmupPhase, warmupStartDate, warmupsToJson,
 } from './tiktok/warmup.js';
 import { dailyFeedShare, warmupRuns } from './tiktok/warmup-history.js';
 
@@ -30,6 +30,8 @@ type DoomscrollPayload = JsonObject & {
 
 type WarmupPayload = JsonObject & {
     account: string;
+    /** Run back to back in this order (TikTok → Instagram → Facebook); unset = TikTok only. */
+    apps: string[];
     durationMinutes: number;
     personality: 'skimmer' | 'casual' | 'engaged';
 };
@@ -106,12 +108,15 @@ function createDoomscrollTask(configuration: TikTokPluginConfiguration): TaskDef
 
 /**
  * One agentic warm-up session (src/agent/warmup.ts): the account's warm-up
- * day picks the phase (persona, then niche with a daily search). Scheduled
- * three times a day per account from the device page.
+ * day picks the phase (persona, then niche with a daily search on TikTok).
+ * Runs each chosen app back to back (TikTok → Instagram → Facebook), each for
+ * durationMinutes. Scheduled three times a day per account from the device page.
  */
+const APP_SHORT: Record<string, string> = { tiktok: 'TikTok', instagram: 'IG', facebook: 'FB' };
+
 function createWarmupTask(configuration: TikTokPluginConfiguration): TaskDefinition<WarmupPayload> {
     return {
-        type: 'warmup', version: 1, displayName: 'TikTok warm-up',
+        type: 'warmup', version: 1, displayName: 'Warm-up',
         validate(value) {
             const input = objectPayload(value);
             if (typeof input.account !== 'string' || !/^@?[A-Za-z0-9._]{1,64}$/.test(input.account.trim())) throw new Error('Choose a TikTok account');
@@ -121,11 +126,12 @@ function createWarmupTask(configuration: TikTokPluginConfiguration): TaskDefinit
             }
             const personality = input.personality ?? 'casual';
             if (personality !== 'skimmer' && personality !== 'casual' && personality !== 'engaged') throw new Error('Invalid personality');
-            return { account: normalizeHandle(input.account), durationMinutes, personality };
+            const apps = warmupApps(input.apps);
+            return { account: normalizeHandle(input.account), apps, durationMinutes, personality };
         },
-        summarize: (payload) => `Warm-up · ${payload.account} · ${payload.durationMinutes} min`,
-        // Sessions run up to 15% long, plus the account check and a search.
-        estimateDurationMs: (payload) => Math.round(payload.durationMinutes * 60_000 * 1.15) + 60_000,
+        summarize: (payload) => `Warm-up · ${payload.account} · ${warmupApps(payload.apps).map((app) => APP_SHORT[app]).join('→')} · ${payload.durationMinutes} min each`,
+        // Per app: sessions run up to 15% long, plus opening the app (and on TikTok the account check and a search).
+        estimateDurationMs: (payload) => warmupApps(payload.apps).length * (Math.round(payload.durationMinutes * 60_000 * 1.15) + 60_000),
         retryPolicy: () => ({ retryLimit: 1, retryDelaySeconds: 120, retryBackoff: false }),
         supportsStop: () => true,
         execute: (context, payload) => context.runProcess({
@@ -134,6 +140,7 @@ function createWarmupTask(configuration: TikTokPluginConfiguration): TaskDefinit
                 IOS_UDID: context.device.udid,
                 TIKTOK_BUNDLE_ID: configuration.bundleId ?? 'com.zhiliaoapp.musically',
                 WARMUP_ACCOUNT: payload.account,
+                WARMUP_APPS: warmupApps(payload.apps).join(','),
                 WARMUP_MINUTES: String(payload.durationMinutes),
                 WARMUP_PERSONALITY: payload.personality,
             },
@@ -297,7 +304,9 @@ export function createTikTokPlugin(configuration: TikTokPluginConfiguration = {}
                     return {
                         account, ...state, day, phase: warmupPhase(day), runs,
                         nicheShareByDay: dailyFeedShare(runs),
-                        schedules: (await warmupSchedules(device.udid, account)).map((row) => ({ id: row.id, timing: row.timing, status: row.status })),
+                        schedules: (await warmupSchedules(device.udid, account)).map((row) => ({
+                            id: row.id, timing: row.timing, status: row.status, apps: warmupApps(row.payload.apps),
+                        })),
                     };
                 }));
                 return { plan: WARMUP_PLAN, accounts };
@@ -326,8 +335,14 @@ export function createTikTokPlugin(configuration: TikTokPluginConfiguration = {}
                 } catch {
                     return reply.code(400).send({ error: 'Unknown timezone' });
                 }
+                let apps: string[];
+                try {
+                    apps = warmupApps(body.apps);
+                } catch (error) {
+                    return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+                }
                 const payload = {
-                    account,
+                    account, apps,
                     durationMinutes: body.durationMinutes === undefined ? 10 : Number(body.durationMinutes),
                     personality: typeof body.personality === 'string' ? body.personality : 'casual',
                 };
@@ -353,7 +368,7 @@ export function createTikTokPlugin(configuration: TikTokPluginConfiguration = {}
                     });
                 }
                 await saveWarmup(device.udid, account, { startedOn, timezone });
-                return { account, startedOn, timezone, schedules: created };
+                return { account, apps, startedOn, timezone, schedules: created };
             });
 
             // Stops an account's warm-up: cancels its schedules and forgets its start day.
