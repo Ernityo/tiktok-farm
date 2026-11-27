@@ -126,3 +126,32 @@ test('AGENT_EARLY_DECIDE=0 waits for the observation before calling the model', 
         delete process.env.AGENT_EARLY_DECIDE;
     }
 });
+
+test('a skip streak is broken by a short watch, ignoring foreign videos', async () => {
+    const script = Array.from({ length: 6 }, (_, i) => ({ frames: [frame(i + 2, `v${i + 2}`)], observation: ([f]: Frame[]) => observed(f!) }));
+    const { session, plans } = fakeSession(script);
+    let call = 0;
+    const decider = {
+        async decide(): Promise<ModelDecision> {
+            call += 1;
+            return { plan: { onNiche: 0, watch: 'skip', likeAtMs: null, save: false }, foreign: call === 3, ms: 5 };
+        },
+    } as unknown as OpenRouterDecider;
+
+    await runSession(session, observed(frame(1, 'v1')), decider, { ...options, skipStreak: [2, 2] });
+
+    // Calls 1-2 skip, 3 is foreign (not counted), 4 is the third skip in a row: watched.
+    assert.deepEqual(plans.slice(0, 7).map((p) => p.plan.watch), ['skip', 'skip', 'skip', 'short', 'skip', 'skip', 'short']);
+    assert.equal(plans[3]!.extra.unskipped, true);
+    assert.equal(plans[3]!.plan.likeAtMs, null);
+});
+
+test('without skipStreak, skips stay skips', async () => {
+    const script = Array.from({ length: 5 }, (_, i) => ({ frames: [frame(i + 2, `v${i + 2}`)], observation: ([f]: Frame[]) => observed(f!) }));
+    const { session, plans } = fakeSession(script);
+    const decider = {
+        async decide(): Promise<ModelDecision> { return { plan: { onNiche: 0, watch: 'skip', likeAtMs: null, save: false }, foreign: false, ms: 5 }; },
+    } as unknown as OpenRouterDecider;
+    await runSession(session, observed(frame(1, 'v1')), decider, options);
+    assert.ok(plans.slice(0, 6).every((p) => p.plan.watch === 'skip'));
+});

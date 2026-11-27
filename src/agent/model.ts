@@ -79,6 +79,37 @@ export interface PromptOptions {
     noComments?: boolean;
     /** The model gets no OCR caption text, only the screenshot and the caption crop (the code still reads it, in parallel). */
     noOcrText?: boolean;
+    /**
+     * Warm-up: watch like the person behind a fresh account, not a filter. Off-niche
+     * videos the persona would enjoy are watched (now and then fully, with a like)
+     * instead of skipped, so a cold feed isn't ten minutes of flicking.
+     */
+    realPerson?: boolean;
+}
+
+/**
+ * Warm-up rules: a fresh account's feed is mostly off-niche, and a person who
+ * skipped all of it would look like a bot. Videos the persona enjoys are watched;
+ * on_niche still scores the niche (persona phase: the persona), so stats hold.
+ */
+function realPersonRules(niche: Niche, goal: ScrollGoal, skip: string): string[] {
+    // The app's skip line, without "off-niche": here off-niche alone is no reason to skip.
+    const skipLine = skip.replace('off-niche, ', '');
+    if (goal === 'persona') {
+        return [
+            'This is a fresh account and its feed is random: a real person does not skip everything.',
+            `${skipLine.replace(/\.$/, '')}, and what this person would flick past.`,
+            '- short: anything this person might find mildly fun or interesting, or unsure.',
+            '- full: clearly something this person enjoys.',
+        ];
+    }
+    return [
+        'This is a fresh account and its feed is not on the niche yet: watch like the real person behind it, not a',
+        `filter. The person: ${niche.persona}`,
+        `${skipLine.replace(/\.$/, '')}, and what this person would not care about.`,
+        '- short: off-niche but something this person would enjoy day to day (on_niche stays low), or unsure.',
+        '- full: clearly on-niche; also about one in four of the off-niche videos this person would really enjoy.',
+    ];
 }
 
 /** Throws when the niche can't drive a session with this goal. */
@@ -95,6 +126,10 @@ export function systemPrompt(
     const goal = options.goal ?? 'niche';
     assertGoalFits(niche, goal);
     const canComment = wording.canComment && !options.noComments;
+    const realPerson = options.realPerson === true && (goal === 'persona' || Boolean(niche.persona));
+    const likeWhat = realPerson && goal === 'niche'
+        ? 'clearly on-niche video, or a "full" one this person really enjoyed'
+        : 'clearly on-niche video';
     const fields = [
         '"foreign": true|false, "on_niche": 0..1, "watch": "skip"|"short"|"full", "like": true|false',
         ...(wording.canSave ? ['"save": true|false'] : []),
@@ -120,23 +155,23 @@ export function systemPrompt(
             : 'For each video you get a screenshot, a full-resolution crop of its caption area, and noisy OCR caption text. Reply with JSON only:',
         `{${fields.join(', ')}}`,
         ...wording.foreign(language),
-        wording.skip,
-        '- short: unsure or loosely related.',
-        '- full: clearly on-niche.',
+        ...(realPerson
+            ? realPersonRules(niche, goal, wording.skip)
+            : [wording.skip, '- short: unsure or loosely related.', '- full: clearly on-niche.']),
         ...(wording.canSave
             ? [
                 '- like / save: only on "full" videos. Each video shows likes done vs allowed: when below the allowance, like a',
-                '  clearly on-niche video; at the allowance, do not like. Save the same way, standout videos only.',
+                `  ${likeWhat}; at the allowance, do not like. Save the same way, standout videos only.`,
             ]
             : [
                 '- like: only on "full" videos. Each video shows likes done vs allowed: when below the allowance, like a',
-                '  clearly on-niche video; at the allowance, do not like.',
+                `  ${likeWhat}; at the allowance, do not like.`,
             ]),
         ...(options.follows
             ? [
                 '- follow: only on a "full" video, and only when the video shows follows done vs allowed with some left',
                 '  (no follows line: false). Then true when the creator clearly posts this kind of video, someone this',
-                '  account would follow. Never follow ads, shops or brands.',
+                `  account would follow${realPerson && goal === 'niche' ? ' (on-niche creators only)' : ''}. Never follow ads, shops or brands.`,
             ]
             : []),
         ...(canComment ? commentRules(niche, language) : []),

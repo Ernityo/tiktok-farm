@@ -38,6 +38,11 @@ async function timedDecide(decider: OpenRouterDecider, observation: DecisionInpu
     return { decision, trace: { model: { start, end: Date.now() } } };
 }
 
+/** A model skip turned into a short watch (see `skipStreak`). */
+function unskip(plan: AgentPlan): AgentPlan {
+    return { ...plan, watch: 'short', likeAtMs: null, save: false, comment: null, follow: false };
+}
+
 export function describePlan(plan: AgentPlan): string {
     return `${plan.watch.padEnd(5)} ${plan.onNiche.toFixed(2)}${plan.likeAtMs ? ' like' : ''}${plan.save ? ' save' : ''}`
         + `${plan.follow ? ' follow' : ''}${plan.comment ? ` comment ${JSON.stringify(plan.comment)}` : ''}`;
@@ -52,10 +57,21 @@ export async function runSession(
     session: AgentSession,
     first: Observation,
     decider: OpenRouterDecider,
-    { model, shouldStop, log }: { model: string; shouldStop: () => boolean; log: (line: string) => void },
+    { model, shouldStop, log, skipStreak }: {
+        model: string; shouldStop: () => boolean; log: (line: string) => void;
+        /**
+         * Warm-up: after this many model skips in a row (a random count in the range,
+         * drawn again each time), the next one is watched briefly instead, so a cold
+         * feed isn't all flicking. Ads, code skips and foreign videos don't count.
+         */
+        skipStreak?: [number, number];
+    },
 ): Promise<{ summary: SessionSummary; error?: unknown }> {
     let observation = first;
     let failures = 0;
+    const streakLimit = () => skipStreak ? Math.round(skipStreak[0] + Math.random() * (skipStreak[1] - skipStreak[0])) : Infinity;
+    let skipsInRow = 0;
+    let maxSkips = streakLimit();
     // AGENT_FRAME_COMPARE: observations carry both frame sources.
     const comparer = new FrameComparer(decider, log);
     // The call started on the latest frame, if any (a retried swipe replaces it).
@@ -87,6 +103,15 @@ export async function runSession(
                     failures = 0;
                     plan = decision.plan;
                     extra = { model, modelMs: decision.ms, provider: decision.provider, ...(decision.foreign ? { foreign: true } : {}) };
+                    if (!decision.foreign) {
+                        if (plan.watch !== 'skip') skipsInRow = 0;
+                        else if (++skipsInRow > maxSkips) {
+                            plan = unskip(plan);
+                            extra.unskipped = true;
+                            skipsInRow = 0;
+                            maxSkips = streakLimit();
+                        }
+                    }
                 } catch (error) {
                     failures += 1;
                     if (failures >= MAX_MODEL_FAILURES) throw error;
@@ -97,7 +122,7 @@ export async function runSession(
             }
             const where = observation.place === 'search' ? ' [search]' : '';
             comparer.add(observation, skipReason || extra.auto ? undefined : plan);
-            log(`#${String(observation.video).padStart(3)}${where} ${describePlan(plan)}  ${skipReason ? `(auto: ${skipReason})` : `(${String(extra.modelMs)} ms${extra.foreign ? ', not in language' : ''})`}  ${observation.caption.slice(0, 70)}`);
+            log(`#${String(observation.video).padStart(3)}${where} ${describePlan(plan)}  ${skipReason ? `(auto: ${skipReason})` : `(${String(extra.modelMs)} ms${extra.foreign ? ', not in language' : ''}${extra.unskipped ? ', watched to break a skip streak' : ''})`}  ${observation.caption.slice(0, 70)}`);
             const result = await session.step(plan, extra, trace);
             if ('summary' in result) return { summary: result.summary };
             observation = result.observation;

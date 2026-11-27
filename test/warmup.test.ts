@@ -112,3 +112,18 @@ test('the TikTok plugin validates warm-up tasks', () => {
     assert.throws(() => registry.validate(request({ account: '@a', durationMinutes: 90 }) as never), /between 3 and 30/);
     assert.throws(() => registry.validate(request({}) as never), /account/);
 });
+
+test('the warm-up niche prompt watches what the persona enjoys instead of skipping it', () => {
+    const prompt = systemPrompt(niche, 'casual', 'French', 'tiktok', { goal: 'niche', follows: true, noComments: true, realPerson: true });
+    assert.match(prompt, /not a\s+filter/);
+    assert.doesNotMatch(prompt, /off-niche, ads/);
+    assert.match(prompt, /Paris barista/);
+    assert.match(prompt, /one this person really enjoyed/);
+    assert.match(prompt, /on-niche creators only/);
+    const strict = systemPrompt(niche, 'casual', 'French', 'tiktok', { goal: 'niche', follows: true });
+    assert.doesNotMatch(strict, /barista|really enjoyed|on-niche creators only/);
+    // Without a persona there is no one to watch as: the strict rules stay.
+    assert.doesNotMatch(systemPrompt({ ...niche, persona: undefined }, 'casual', 'French', 'tiktok', { realPerson: true }), /filter/);
+    assert.match(systemPrompt(niche, 'casual', 'French', 'tiktok', { goal: 'persona', realPerson: true }), /does not skip everything/);
+    assert.match(strict, /skip: off-niche, ads/);
+});

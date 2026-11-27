@@ -3,7 +3,10 @@
 // posts and non-Reel cards are skipped in code; every other video is judged
 // by the model in one stateless call.
 //
-//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed]
+//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--warmup-style]
+//
+// --warmup-style watches like the warm-up does: off-niche videos the persona
+// would enjoy are watched instead of skipped, and long skip streaks are broken.
 //
 // TikTok: after the first video or two the session checks the account on the
 // Profile tab and switches to --account if the phone is on another one.
@@ -37,6 +40,7 @@ const { values } = parseArgs({
         niche: { type: 'string' },
         language: { type: 'string', default: 'French' },
         'swipe-style': { type: 'string' },
+        'warmup-style': { type: 'boolean', default: false },
     },
 });
 const swipeStyle = values['swipe-style'] as SwipeStyle | undefined;
@@ -64,7 +68,9 @@ const startOptions = {
     ...(swipeStyle ? { swipeStyle } : {}),
 };
 const { session, observation: first } = await AgentSession.start({ ...startOptions, adapter: AGENT_ADAPTERS[app], source: 'runner' });
-const decider = new OpenRouterDecider(apiKey, model, systemPrompt(session.niche, personality, values.language, app, { noOcrText: true }));
+const decider = new OpenRouterDecider(apiKey, model, systemPrompt(session.niche, personality, values.language, app, {
+    noOcrText: true, realPerson: values['warmup-style'],
+}));
 console.log(`[scroll] ${app} · ${session.account ?? 'current account'} · ${personality} · ${minutes} min · ${model}\n[scroll] niche: ${session.niche.description}${session.niche.avoid.length ? ` · avoid: ${session.niche.avoid.join(', ')}` : ''} · language: ${values.language}`);
 
 let stopping = false;
@@ -75,6 +81,7 @@ process.once('SIGINT', () => {
 
 const { summary, error } = await runSession(session, first, decider, {
     model, shouldStop: () => stopping, log: (line) => console.log(`[scroll] ${line}`),
+    ...(values['warmup-style'] ? { skipStreak: [3, 6] as [number, number] } : {}),
 });
 if (error) {
     console.error(`[scroll] ${error instanceof Error ? error.message : String(error)}`);

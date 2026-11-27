@@ -29,6 +29,9 @@ const PERSONALITIES: readonly Personality[] = ['skimmer', 'casual', 'engaged'];
 /** A search query longer than this is too long to type; a niche description is only used when shorter. */
 const MAX_QUERY_CHARS = 40;
 
+/** Model skips in a row before the next one is watched briefly anyway (see runSession). */
+const SKIP_STREAK: [number, number] = [3, 6];
+
 const between = (min: number, max: number) => Math.round(min + Math.random() * (max - min));
 
 export interface WarmupSessionPlan {
@@ -129,10 +132,10 @@ async function main(): Promise<void> {
         source: 'warmup',
     });
     const decider = new OpenRouterDecider(apiKey, model, systemPrompt(niche, personality, values.language, 'tiktok', {
-        goal: plan.goal, follows: plan.follows > 0, noComments: true, noOcrText: true,
+        goal: plan.goal, follows: plan.follows > 0, noComments: true, noOcrText: true, realPerson: true,
     }));
     const { summary, error } = await runSession(session, observation, decider, {
-        model, shouldStop: () => stopping, log: (line) => console.log(`[warmup] ${line}`),
+        model, shouldStop: () => stopping, log: (line) => console.log(`[warmup] ${line}`), skipStreak: SKIP_STREAK,
     });
     const share = `${Math.round(summary.feedOnNicheShare * 100)}% of ${summary.feedVideos} For You videos on-${plan.goal === 'persona' ? 'persona' : 'niche'}`;
     const target = plan.phase === 'niche' ? ` (aim: ~${Math.round(WARMUP_PLAN.targetOnNicheShare * 100)}% by day ${WARMUP_PLAN.personaDays + WARMUP_PLAN.nicheDays})` : '';
