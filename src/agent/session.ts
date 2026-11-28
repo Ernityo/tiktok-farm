@@ -24,6 +24,7 @@ import type { OcrWord } from '../tiktok/ocr.js';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { followAllowance } from '../tiktok/warmup.js';
 import { writeRunReport } from './report.js';
+import { AccountPausedError, findVerification, loadPauses, pauseAccount, pauseFor } from './verification.js';
 import { earlyDecideEnabled, type SessionSource, type Span, type VideoSpans } from './trace.js';
 
 // One agentic doomscroll session on one phone, for any short-video feed
@@ -293,7 +294,10 @@ export interface FrameComparison {
 export type Frame = Pick<Observation, 'video' | 'image' | 'captionImage' | 'engagement'>;
 
 export interface SessionSummary {
-    reason: 'completed' | 'stopped' | 'error';
+    /** `verification`: a verification screen came up; the account is paused (see verification.ts). */
+    reason: 'completed' | 'stopped' | 'error' | 'verification';
+    /** The verification phrase seen, when `reason` is `verification`. */
+    verification?: string;
     app: AgentApp;
     account?: string;
     personality: Personality;
@@ -344,6 +348,8 @@ interface CurrentVideo {
     retrySwipes: SwipeRecord[];
     /** Timings of the capture that observed it (the last one, after a retried swipe). */
     marks: CaptureMarks;
+    /** Whole-screen OCR for a verification screen, read alongside the model; checked before any tap. */
+    verification: Promise<string | undefined>;
 }
 
 /** When each part of a capture finished (Date.now()). */
@@ -532,6 +538,7 @@ export class AgentSession {
     private lastCommentAt: number | undefined;
     private ads = 0;
     private cardsInARow = 0;
+    private verificationPhrase: string | undefined;
     private readonly swipes: SwipeGenerator | undefined;
     /** The app moved to the next video on its own: don't swipe past it. */
     private advancedOnItsOwn = false;
@@ -586,6 +593,8 @@ export class AgentSession {
         const device = resolveDevice(await loadRegisteredDevices(), options.udid);
         const account = options.account ? normalizeHandle(options.account) : undefined;
         if (account) adapter.checkAccount?.(device, account);
+        const paused = pauseFor(await loadPauses(), device.udid, account);
+        if (paused) throw new AccountPausedError(paused);
         const niche = options.niche
             ?? (account ? nicheForAccount(device, account, adapter.pluginId) ?? nicheForAccount(device, account) : undefined);
         if (!niche) {
@@ -686,10 +695,12 @@ export class AgentSession {
             .finally(() => { inspectAt = Date.now(); });
         // Still rejects into the Promise.all below; this only stops an early failure counting as unhandled.
         inspection.catch(() => undefined);
+        // Not awaited here: it only has to be done before the next tap (see step).
+        const verification = findVerification(screenshot);
         const [captionWords, inspected] = await Promise.all([words, inspection]);
         const caption = captionWords.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
         const marks: CaptureMarks = { startedAt, settledAt, shotAt, imagesAt, ocrAt, inspectAt };
-        return { screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks };
+        return { screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks, verification };
     }
 
     /** AGENT_FRAME_COMPARE: a /screenshot of the same video, read exactly like the MJPEG frame. */
@@ -738,15 +749,16 @@ export class AgentSession {
 
     /** `previous` is the video swiped away, to notice a swipe that didn't move the feed on. */
     private async observe(arrivedAt: number, previous?: { caption: string; reelId?: string }): Promise<Observation> {
-        let { screenshot, words, image, captionImage, inspection, caption, marks } = await this.capture();
+        let { screenshot, words, image, captionImage, inspection, caption, marks, verification } = await this.capture();
         const retrySwipes: SwipeRecord[] = [];
         // A swipe can fail to move the feed on (seen on TikTok Shop posts):
         // the same video is still there, so swipe again from higher up.
-        for (let retry = 1; retry <= MAX_SWIPE_RETRIES && previous && feedDidNotMove(previous, { caption, reelId: inspection.reelId }); retry++) {
+        // Never on a verification screen, which also looks like a feed that didn't move: step stops there.
+        for (let retry = 1; retry <= MAX_SWIPE_RETRIES && previous && feedDidNotMove(previous, { caption, reelId: inspection.reelId }) && !(await verification); retry++) {
             console.log(`[agent] swipe did not move the feed on; swiping again (${retry}/${MAX_SWIPE_RETRIES})`);
             retrySwipes.push(await this.swipe(true));
             arrivedAt = Date.now();
-            ({ screenshot, words, image, captionImage, inspection, caption, marks } = await this.capture());
+            ({ screenshot, words, image, captionImage, inspection, caption, marks, verification } = await this.capture());
         }
         const isAd = inspection.isAd || adFromWords(words).isAd;
         if (inspection.noControls || inspection.autoSkip === 'card') {
@@ -759,7 +771,7 @@ export class AgentSession {
         }
         this.videos += 1;
         this.current = {
-            index: this.videos, arrivedAt, observedAt: Date.now(), caption, isAd, retrySwipes, place: this.place, marks,
+            index: this.videos, arrivedAt, observedAt: Date.now(), caption, isAd, retrySwipes, place: this.place, marks, verification,
             strictAd: isAd || !this.adapter.strictAd ? Promise.resolve(isAd) : this.adapter.strictAd(screenshot).catch(() => false),
             ...(inspection.reelId ? { reelId: inspection.reelId } : {}),
         };
@@ -799,6 +811,8 @@ export class AgentSession {
         if (!video) throw new Error('No video observed yet');
         this.busy = true;
         try {
+            const blocker = await video.verification;
+            if (blocker) return { summary: await this.stopForVerification(blocker) };
             this.advancedOnItsOwn = false;
             const decidedAt = Date.now();
             const canSave = this.adapter.canSave;
@@ -1161,6 +1175,18 @@ export class AgentSession {
         return swipeRecord('fixed', await this.adapter.fixedSwipe(this.context));
     }
 
+    /** A verification screen is up: touch nothing more, pause the account on this phone, end the session. */
+    private async stopForVerification(phrase: string): Promise<SessionSummary> {
+        const udid = this.context.device.udid;
+        console.error(`[agent] VERIFICATION SCREEN ("${phrase}") on ${this.adapter.label}: stopping and pausing ${this.account ?? 'this phone'} until you check it`);
+        await pauseAccount({
+            udid, app: this.adapter.app, phrase, at: new Date().toISOString(), logDirectory: this.logDirectory,
+            ...(this.account ? { account: this.account } : {}),
+        }).catch((error: unknown) => console.error(`[agent] could not save the pause: ${error instanceof Error ? error.message : String(error)}`));
+        this.verificationPhrase = phrase;
+        return this.stop('verification');
+    }
+
     /** Ends the session (idempotent) and returns its summary. */
     async stop(reason: SessionSummary['reason'] = 'stopped'): Promise<SessionSummary> {
         if (this.closed) return this.closed;
@@ -1169,6 +1195,7 @@ export class AgentSession {
         const rate = (count: number) => (judged ? Math.round((count / judged) * 100) / 100 : 0);
         const summary: SessionSummary = {
             reason,
+            ...(this.verificationPhrase ? { verification: this.verificationPhrase } : {}),
             app: this.adapter.app,
             ...(this.account ? { account: this.account } : {}),
             personality: this.personality,

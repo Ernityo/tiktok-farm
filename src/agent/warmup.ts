@@ -22,6 +22,7 @@ import { AGENT_ADAPTERS } from './adapters.js';
 import { DEFAULT_AGENT_MODEL, OpenRouterDecider, assertGoalFits, systemPrompt, type AgentApp, type ScrollGoal } from './model.js';
 import { runSession } from './loop.js';
 import { AgentSession, resolveDevice, type SearchDetour } from './session.js';
+import { describePause, loadPauses, pauseFor } from './verification.js';
 import type { Personality } from '../tiktok/doomscroll-profile.js';
 import { nicheForAccount, normalizeHandle, type Niche } from '../tiktok/niche.js';
 import { searchedOn, warmupRuns } from '../tiktok/warmup-history.js';
@@ -106,6 +107,11 @@ async function main(): Promise<void> {
     const niche = nicheForAccount(device, account);
     if (!niche) throw new Error(`${account} has no niche on this device: save one (device page → Niches)`);
 
+    const paused = pauseFor(await loadPauses(), device.udid, account);
+    if (paused) {
+        console.log(`[warmup] PAUSED, nothing to do: ${describePause(paused)}. Check the phone, then: npm run agent:resume -- --account ${account}`);
+        return;
+    }
     if (!values.phase && warmupDay(state) < 1) {
         console.log(`[warmup] ${account}'s warm-up starts on ${state.startedOn}; nothing to do yet`);
         return;
@@ -167,6 +173,13 @@ async function main(): Promise<void> {
             log(`done: ${share}${target} · ${summary.likes} likes · ${summary.saves} saves · ${summary.follows} follows`
                 + `${summary.search ? ` · search "${summary.search.query}": ${summary.search.videos} videos${summary.search.error ? ` (${summary.search.error})` : ''}` : ''}`);
             log(`summary: ${JSON.stringify(summary)}`);
+            if (summary.reason === 'verification') {
+                // The account is paused: no other app runs on it until someone checks the phone.
+                console.error(`[warmup] ${adapter.label} showed a verification screen ("${summary.verification}"); ${account} is paused, skipping the other apps`);
+                failed.push(app);
+                process.exitCode = 1;
+                break;
+            }
             if (error) throw error;
         } catch (error) {
             failed.push(app);
@@ -175,6 +188,7 @@ async function main(): Promise<void> {
         }
     }
     // A retry would rerun every app, so the task only fails when none of them ran.
+    if (process.exitCode) return;
     if (failed.length && failed.length === apps.length) process.exitCode = 1;
     else if (failed.length) console.log(`[warmup] finished with errors on ${failed.map((app) => AGENT_ADAPTERS[app].label).join(', ')}`);
 }

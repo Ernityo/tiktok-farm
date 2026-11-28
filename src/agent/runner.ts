@@ -88,5 +88,9 @@ if (error) {
     process.exitCode = 1;
 }
 
+if (summary.reason === 'verification') {
+    console.error(`[scroll] verification screen ("${summary.verification}"): the account is paused. Check the phone, then: npm run agent:resume -- --account ${session.account ?? '<handle>'}`);
+    process.exitCode = 1;
+}
 console.log(`[scroll] done: ${JSON.stringify(summary)}`);
 process.exit();

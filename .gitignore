@@ -11,3 +11,4 @@ static/assets/
 .appium2/
 .agent-runs/
 logs/
+paused-accounts.json
