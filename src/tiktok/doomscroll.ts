@@ -6,7 +6,7 @@ import { remote, type Browser } from 'webdriverio';
 import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
-import { profileSwipe, resolveSwipeStyle } from '../devices/swipe-profiles.js';
+import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
 import {
@@ -66,6 +66,7 @@ const coordinates = resolveDeviceCoordinates(coordinateProfile(registeredDevice)
 const tiktokCoordinates = coordinates.tiktok;
 // Thumb-side swipe style (default right-thumb); undefined means the fixed swipe.
 const swipeStyle = resolveSwipeStyle(undefined, coordinateProfile(registeredDevice));
+const swipeGenerator = swipeStyle ? new SwipeGenerator(swipeStyle) : undefined;
 const accountSwitchCoords = {
     profileTabX: tiktokCoordinates.profileTab.x,
     profileTabY: tiktokCoordinates.profileTab.y,
@@ -309,8 +310,8 @@ try {
         const startY = isAd ? adSwipeStartY : swipeStartY;
         const durationMs = isAd ? adSwipeDurationMs : swipeDurationMs;
         await debugShot(isAd ? 'before-swipe-ad' : 'before-swipe');
-        const swipe = !isAd && swipeStyle
-            ? await performSwipe(driver, profileSwipe(swipeStyle))
+        const swipe = !isAd && swipeGenerator
+            ? await performSwipe(driver, swipeGenerator.next())
             : await swipeCoordinates(
                 driver,
                 { x: swipeX, y: startY },

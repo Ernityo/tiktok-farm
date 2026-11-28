@@ -6,7 +6,7 @@ import { remote, type Browser } from 'webdriverio';
 import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
-import { profileSwipe, resolveSwipeStyle } from '../devices/swipe-profiles.js';
+import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
     clampToDeadline,
@@ -70,6 +70,7 @@ const registeredDevice = (await loadRegisteredDevices()).find((device) => device
 const coordinates = resolveDeviceCoordinates(coordinateProfile(registeredDevice), registeredDevice?.coordinates);
 // Thumb-side swipe style (default right-thumb); undefined means the fixed swipe.
 const swipeStyle = resolveSwipeStyle(undefined, coordinateProfile(registeredDevice));
+const swipeGenerator = swipeStyle ? new SwipeGenerator(swipeStyle) : undefined;
 
 // Cards between Reels (account suggestions, surveys, Threads posts) are fine
 // now and then. Many screens in a row without a Reel or an ad means we left
@@ -273,8 +274,8 @@ try {
         const x = Math.round(window.width * 0.5);
         const startY = Math.round(window.height * 0.62);
         const endY = Math.round(window.height * 0.21);
-        const swipe = swipeStyle
-            ? await performSwipe(driver!, profileSwipe(swipeStyle))
+        const swipe = swipeGenerator
+            ? await performSwipe(driver!, swipeGenerator.next())
             : await swipeCoordinates(driver!, { x, y: startY }, { x, y: endY }, 380);
         swipes += 1;
         console.log(`Swiped (${swipe.start.x}, ${swipe.start.y}) -> (${swipe.end.x}, ${swipe.end.y}) in ${swipe.durationMs} ms`);

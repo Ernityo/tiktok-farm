@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_SWIPE_STYLE, profileSwipe, resolveSwipeStyle, SWIPE_PROFILES, type SwipeProfile } from '../src/devices/swipe-profiles.js';
+import { DEFAULT_SWIPE_STYLE, MIN_SWIPE_DISTANCE, profileSwipe, resolveSwipeStyle, SwipeGenerator, swipeDistance, SWIPE_PROFILES, type SwipeProfile } from '../src/devices/swipe-profiles.js';
 import type { PointerAction } from '../src/devices/humanize.js';
-import { SWIPE_PROFILE_RULES } from '../src/devices/swipe-profile-data.js';
+import { SWIPE_PROFILE_DATA, SWIPE_PROFILE_RULES } from '../src/devices/swipe-profile-data.js';
 
 // Signed sideways bow of a swipe's path, as a fraction of its length (same measure as the builder).
 function bowOf(actions: readonly PointerAction[]): number {
@@ -19,10 +19,14 @@ function bowOf(actions: readonly PointerAction[]): number {
     return best / len;
 }
 
+function seeded(start = 42) {
+    let seed = start;
+    return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+
 function sample(profile: SwipeProfile, n: number) {
-    let seed = 42;
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    return Array.from({ length: n }, () => profileSwipe(profile, random));
+    const generator = new SwipeGenerator(profile, seeded());
+    return Array.from({ length: n }, () => generator.next());
 }
 
 test('every profile has real swipes behind it', () => {
@@ -96,4 +100,42 @@ test('a minimum travel lifts short swipes but keeps their spread', () => {
     for (const travel of travels) assert.ok(travel >= 109.5 && travel <= hi + 0.5, `travel ${travel} pt is between 110 and ${hi}`);
     const distinct = new Set(travels.map((t) => Math.round(t))).size;
     assert.ok(distinct > 50, `lengths stay varied (${distinct} distinct)`);
+});
+
+test('no swipe is a near-copy of a recorded swipe or of the one before', () => {
+    for (const profile of SWIPE_PROFILES) {
+        const rules = SWIPE_PROFILE_RULES[profile]!;
+        const r = rules.ranges;
+        const ranges = { startX: r.startX, startY: r.startY, endX: r.endX, travel: r.travel, duration: r.duration, touchDown: r.touchDown, bow: rules.bowMagnitude };
+        const recorded = SWIPE_PROFILE_DATA[profile]!.map((row) => ({ ...row, bow: Math.abs(row.bow) }));
+        const generator = new SwipeGenerator(profile, seeded(7));
+        let previous: { startX: number; startY: number; endX: number; travel: number; duration: number; touchDown: number; bow: number } | undefined;
+        for (let i = 0; i < 300; i++) {
+            const s = generator.next();
+            const pause = s.actions.find((a) => a.type === 'pause') as { duration: number };
+            // Rounded to whole points/ms by humanSwipe, so allow a hair under the limit.
+            const draw = { startX: s.start.x, startY: s.start.y, endX: s.end.x, travel: s.start.y - s.end.y, duration: s.durationMs, touchDown: pause.duration, bow: Math.abs(bowOf(s.actions)) };
+            const nearest = Math.min(...recorded.map((row) => swipeDistance(draw, row, ranges)));
+            assert.ok(nearest > MIN_SWIPE_DISTANCE * 0.7, `${profile} swipe ${i} is ${nearest.toFixed(3)} from a recording`);
+            if (previous) assert.ok(swipeDistance(draw, previous, ranges) > MIN_SWIPE_DISTANCE * 0.7, `${profile} swipe ${i} repeats the previous one`);
+            previous = draw;
+        }
+        assert.equal(generator.stats.fallbacks, 0, `${profile} always found a far-enough draw`);
+    }
+});
+
+test('a swipe carries some of the previous one: durations of neighbours go together', () => {
+    const generator = new SwipeGenerator('right-thumb', seeded(11));
+    const durations = Array.from({ length: 2000 }, () => generator.next().durationMs);
+    const mean = durations.reduce((a, b) => a + b, 0) / durations.length;
+    let cov = 0;
+    let variance = 0;
+    for (let i = 0; i < durations.length; i++) {
+        variance += (durations[i]! - mean) ** 2;
+        if (i > 0) cov += (durations[i]! - mean) * (durations[i - 1]! - mean);
+    }
+    const lag1 = cov / variance;
+    assert.ok(lag1 > 0.15 && lag1 < 0.5, `lag-1 correlation ${lag1.toFixed(2)} reflects a 0.3 memory`);
+    // A one-off swipe has nothing to remember.
+    assert.ok(profileSwipe('right-thumb', seeded(3)).durationMs > 0);
 });

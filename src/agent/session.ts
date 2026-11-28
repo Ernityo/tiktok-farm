@@ -8,7 +8,7 @@ import {
     activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe,
 } from '@git-agni/phone-farm-core';
 import type { RegisteredDevice } from '../devices/registry.js';
-import { profileSwipe, resolveSwipeStyle, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
+import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
 import { ReelWatchTracker } from '../facebook/reels-progress.js';
 import { appLaunchSettleMs, performSwipe, tapCoordinate } from '../tiktok/actions.js';
 import { adFromWords, readCaptionWords } from '../tiktok/ad-detection.js';
@@ -532,6 +532,7 @@ export class AgentSession {
     private lastCommentAt: number | undefined;
     private ads = 0;
     private cardsInARow = 0;
+    private readonly swipes: SwipeGenerator | undefined;
     /** The app moved to the next video on its own: don't swipe past it. */
     private advancedOnItsOwn = false;
     /**
@@ -557,6 +558,7 @@ export class AgentSession {
         private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'search' | 'meta' | 'source'> & { lengthMs: number },
     ) {
         if (account && adapter.ensureAccount) this.accountCheckAfter = 1 + Math.floor(Math.random() * 2);
+        this.swipes = swipeStyle ? new SwipeGenerator(swipeStyle, Math.random, adapter.minSwipeTravel) : undefined;
         if (extras.search) this.searchState = 'pending';
     }
 
@@ -1153,8 +1155,8 @@ export class AgentSession {
     /** `careful`: an ad, shop post or retry, where the app's ad swipe (if any) starts above the buttons. */
     private async swipe(careful = false): Promise<SwipeRecord> {
         if (careful && this.adapter.adSwipe) return swipeRecord('ad', await this.adapter.adSwipe(this.context));
-        if (this.swipeStyle) {
-            return swipeRecord(this.swipeStyle, await performSwipe(this.context.driver, profileSwipe(this.swipeStyle, Math.random, this.adapter.minSwipeTravel)));
+        if (this.swipeStyle && this.swipes) {
+            return swipeRecord(this.swipeStyle, await performSwipe(this.context.driver, this.swipes.next()));
         }
         return swipeRecord('fixed', await this.adapter.fixedSwipe(this.context));
     }
