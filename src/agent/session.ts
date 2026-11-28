@@ -1175,8 +1175,11 @@ export class AgentSession {
         return swipeRecord('fixed', await this.adapter.fixedSwipe(this.context));
     }
 
-    /** A verification screen is up: touch nothing more, pause the account on this phone, end the session. */
-    private async stopForVerification(phrase: string): Promise<SessionSummary> {
+    /**
+     * A verification screen is up: touch nothing more, pause the account on this phone, end the session.
+     * `phrase` is what gave it away (the OCR'd phrase, or the model's call).
+     */
+    async stopForVerification(phrase: string): Promise<SessionSummary> {
         const udid = this.context.device.udid;
         console.error(`[agent] VERIFICATION SCREEN ("${phrase}") on ${this.adapter.label}: stopping and pausing ${this.account ?? 'this phone'} until you check it`);
         await pauseAccount({

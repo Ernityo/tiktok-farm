@@ -35,16 +35,19 @@ function fakeSession(script: Array<{ frames: Frame[]; observation: (frames: Fram
             return { observation: next.observation(next.frames) };
         },
         async stop() { return summary; },
+        async stopForVerification(phrase: string) { verifications.push(phrase); return { reason: 'verification', verification: phrase } as SessionSummary; },
     } as unknown as AgentSession;
-    return { session, plans, hasListener: () => listener !== undefined };
+    const verifications: string[] = [];
+    return { session, plans, verifications, hasListener: () => listener !== undefined };
 }
 
 /** A model that answers "full" with on_niche = the call number, and records what it was shown. */
-function fakeDecider() {
+function fakeDecider(verificationOn?: (input: DecisionInput) => boolean) {
     const calls: DecisionInput[] = [];
     const decider = {
         async decide(input: DecisionInput): Promise<ModelDecision> {
             calls.push(input);
+            if (verificationOn?.(input)) return { plan: { onNiche: 0, watch: 'skip', likeAtMs: null, save: false }, foreign: false, verification: true, ms: 5 };
             return { plan: { onNiche: calls.length / 10, watch: 'full', likeAtMs: null, save: false }, foreign: false, ms: 5 };
         },
     } as unknown as OpenRouterDecider;
@@ -154,4 +157,29 @@ test('without skipStreak, skips stay skips', async () => {
     } as unknown as OpenRouterDecider;
     await runSession(session, observed(frame(1, 'v1')), decider, options);
     assert.ok(plans.slice(0, 6).every((p) => p.plan.watch === 'skip'));
+});
+
+test('a verification screen seen by the model ends the session before any step on it', async () => {
+    const check = frame(2, 'captcha');
+    const { session, plans, verifications } = fakeSession([{ frames: [check], observation: ([f]) => observed(f!) }]);
+    const { decider } = fakeDecider((input) => input.image === check.image);
+
+    const { summary: result } = await runSession(session, observed(frame(1, 'v1')), decider, options);
+
+    assert.equal(plans.length, 1, 'only video 1 was carried out');
+    assert.equal(verifications.length, 1);
+    assert.equal(result.reason, 'verification');
+});
+
+test('a non-video screen skipped in code still stops on the model\'s verification call; an ad does not wait for it', async () => {
+    const card = frame(2, 'card');
+    const { session, plans, verifications } = fakeSession([{ frames: [card], observation: ([f]) => observed(f!, { autoSkip: 'card' }) }]);
+    await runSession(session, observed(frame(1, 'v1')), fakeDecider((input) => input.image === card.image).decider, options);
+    assert.equal(plans.length, 1);
+    assert.equal(verifications.length, 1);
+
+    const ad = frame(2, 'ad');
+    const run = fakeSession([{ frames: [ad], observation: ([f]) => observed(f!, { isAd: true, autoSkip: 'ad' }) }]);
+    await runSession(run.session, observed(frame(1, 'v1')), fakeDecider((input) => input.image === ad.image).decider, options);
+    assert.equal(run.verifications.length, 0, 'ads are skipped in code without waiting for the model');
 });

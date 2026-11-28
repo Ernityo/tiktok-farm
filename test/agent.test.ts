@@ -139,6 +139,14 @@ test('likes and saves on anything but a full watch are dropped', () => {
     assert.deepEqual(plan, { onNiche: 0.4, watch: 'short', likeAtMs: null, save: false });
 });
 
+test('a verification screen from the model is a skip flagged for the session to stop, even with the rest missing', () => {
+    const { plan, verification } = parseReply('{"verification": true}');
+    assert.equal(verification, true);
+    assert.equal(plan.watch, 'skip');
+    assert.equal(parseReply('{"verification": false, "on_niche": 0.2, "watch": "short"}').verification, undefined);
+    assert.match(systemPrompt({ description: 'cats', keywords: [], avoid: [] }, 'casual'), /"verification": true\|false/);
+});
+
 test('a reply without a valid watch choice is rejected', () => {
     assert.throws(() => parseReply('{"on_niche": 0.4, "watch": "maybe"}'));
     assert.throws(() => parseReply('not json'));

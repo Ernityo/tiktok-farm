@@ -131,7 +131,7 @@ export function systemPrompt(
         ? 'clearly on-niche video, or a "full" one this person really enjoyed'
         : 'clearly on-niche video';
     const fields = [
-        '"foreign": true|false, "on_niche": 0..1, "watch": "skip"|"short"|"full", "like": true|false',
+        '"verification": true|false, "foreign": true|false, "on_niche": 0..1, "watch": "skip"|"short"|"full", "like": true|false',
         ...(wording.canSave ? ['"save": true|false'] : []),
         ...(options.follows ? ['"follow": true|false'] : []),
         ...(canComment ? ['"comment": "text"|null'] : []),
@@ -154,6 +154,9 @@ export function systemPrompt(
             ? 'For each video you get a screenshot and a full-resolution crop of its caption area. Reply with JSON only:'
             : 'For each video you get a screenshot, a full-resolution crop of its caption area, and noisy OCR caption text. Reply with JSON only:',
         `{${fields.join(', ')}}`,
+        '- verification: true only when the screen is not a video but a check by the app: a captcha (puzzle piece, slider,',
+        '  "select the objects"), "confirm it\'s you" / "confirmez que c\'est vous", an identity or security check, suspected',
+        '  automated behaviour, an account locked or blocked, or a "try again later" block. Otherwise false (almost always).',
         ...wording.foreign(language),
         ...(realPerson
             ? realPersonRules(niche, goal, wording.skip)
@@ -201,6 +204,7 @@ export function userText(observation: DecisionInput): string {
 }
 
 const Reply = z.object({
+    verification: z.boolean().optional().catch(false),
     foreign: z.boolean().optional().catch(false),
     on_niche: z.coerce.number().min(0).max(1).catch(0),
     watch: z.enum(['skip', 'short', 'full']),
@@ -214,9 +218,13 @@ const Reply = z.object({
  * Turns the model's reply into a plan; like timings are chosen here, not by
  * the model. A video not in the account's language is always skipped.
  */
-export function parseReply(text: string, random: () => number = Math.random): { plan: AgentPlan; foreign: boolean } {
+export function parseReply(text: string, random: () => number = Math.random): { plan: AgentPlan; foreign: boolean; verification?: true } {
     const json = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    const reply = Reply.parse(JSON.parse(json));
+    const raw = JSON.parse(json) as unknown;
+    // A verification screen: the session stops before acting (see runSession), so the plan is only a placeholder,
+    // and the rest of the reply may be missing.
+    if (raw !== null && typeof raw === 'object' && (raw as { verification?: unknown }).verification === true) return { plan: { onNiche: 0, watch: 'skip', likeAtMs: null, save: false }, foreign: false, verification: true };
+    const reply = Reply.parse(raw);
     const foreign = reply.foreign === true;
     if (foreign) return { plan: { onNiche: 0, watch: 'skip', likeAtMs: null, save: false }, foreign };
     const engaged = reply.watch === 'full';
@@ -237,6 +245,8 @@ export interface ModelDecision {
     plan: AgentPlan;
     /** The video is not in the account's language (so the plan is a skip). */
     foreign: boolean;
+    /** The model sees a verification screen (captcha, identity check, block): the session must stop. */
+    verification?: true;
     ms: number;
     provider?: string;
 }
@@ -284,7 +294,7 @@ export class OpenRouterDecider {
             error?: { message?: string };
         };
         if (!response.ok) throw new Error(`OpenRouter ${response.status}: ${body.error?.message ?? 'request failed'}`);
-        const { plan, foreign } = parseReply(body.choices?.[0]?.message?.content ?? '');
-        return { plan, foreign, ms: Math.round(performance.now() - started), ...(body.provider ? { provider: body.provider } : {}) };
+        const { plan, foreign, verification } = parseReply(body.choices?.[0]?.message?.content ?? '');
+        return { plan, foreign, ...(verification ? { verification } : {}), ms: Math.round(performance.now() - started), ...(body.provider ? { provider: body.provider } : {}) };
     }
 }

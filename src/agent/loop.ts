@@ -15,6 +15,9 @@ import { earlyDecideEnabled } from './trace.js';
 /** Consecutive model failures before the session is stopped. */
 const MAX_MODEL_FAILURES = 3;
 
+/** The `verification` reason logged and stored in the pause when the model, not the OCR, spotted the screen. */
+const MODEL_SAW_VERIFICATION = 'verification screen (seen by the model)';
+
 const SKIP: AgentPlan = { onNiche: 0, watch: 'skip', likeAtMs: null, save: false };
 
 /** The model's input: screenshot, caption crop and counts; no OCR text or ad flag (ads are skipped in code). */
@@ -93,12 +96,19 @@ export async function runSession(
             let extra: Record<string, unknown>;
             let trace: StepTrace = {};
             if (skipReason) {
+                // A non-video screen skipped in code may be a verification screen: the model's answer
+                // on it is already on its way, so it gets the last word on that (ads don't wait).
+                if (skipReason === 'card' && started) {
+                    const seen = await started.then(({ decision }) => decision.verification, () => undefined);
+                    if (seen) return { summary: await session.stopForVerification(MODEL_SAW_VERIFICATION) };
+                }
                 plan = SKIP;
                 extra = { auto: skipReason };
             } else {
                 try {
                     const timed = await (started ?? timedDecide(decider, modelInput(observation), log));
                     const { decision } = timed;
+                    if (decision.verification) return { summary: await session.stopForVerification(MODEL_SAW_VERIFICATION) };
                     trace = timed.trace;
                     failures = 0;
                     plan = decision.plan;
