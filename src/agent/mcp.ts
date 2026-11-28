@@ -87,7 +87,14 @@ function personalityText(personality: Personality, app: AgentApp): string {
     return `${personality} viewer: like ~${percent(likeChance)} and save ~${percent(saveChance)} of all videos (extra likes/saves are dropped)`;
 }
 
+/** The `verification` reason stored in the pause when Claude, not the OCR, spotted the screen. */
+const CLAUDE_SAW_VERIFICATION = 'verification screen (seen by Claude)';
+
 function summaryText(summary: SessionSummary): string {
+    if (summary.reason === 'verification') {
+        return `Session stopped on a verification screen ("${summary.verification}"). The account is paused on this phone: do not start another session; `
+            + `a person must check the phone and run npm run agent:resume. ${JSON.stringify(summary)}`;
+    }
     return `Session ${summary.reason}. ${JSON.stringify(summary)}`;
 }
 
@@ -156,8 +163,13 @@ server.registerTool('doomscroll_step', {
         + 'Off-niche or ad: watch "skip", no like/save. Unsure: "short". Clearly on-niche: "full". '
         + 'Each video shows likes done vs allowed so far: when likes are below the allowance, like the next clearly on-niche "full" video; '
         + 'at the allowance, do not like. Save rarely, standout videos only. Vary like_at_ms (2000-12000). '
-        + 'Watch time is the main niche signal, likes come second. The code adds randomness and drops likes/saves over the rate.',
+        + 'Watch time is the main niche signal, likes come second. The code adds randomness and drops likes/saves over the rate. '
+        + 'If the screen is a verification screen instead of a video, set verification: true: the session stops without touching it and the account is paused.',
     inputSchema: {
+        verification: z.boolean().optional().describe('true only when the screen is not a video but a check by the app: a captcha (puzzle piece, slider, '
+            + '"select the objects"), "confirm it\'s you" / "confirmez que c\'est vous", an identity or security check, suspected automated behaviour, '
+            + 'an account locked or blocked, or a "try again later" block. Then nothing on screen is touched, the session ends and the account is '
+            + 'paused until a person checks the phone. Omit or false otherwise (almost always); the other fields are ignored when true'),
         on_niche: z.number().min(0).max(1).describe('How sure you are the video is on-niche'),
         watch: z.enum(['skip', 'short', 'full']).describe('skip = swipe now; short = a few seconds; full = watch to the end'),
         like_at_ms: z.number().int().min(0).max(30000).nullable().optional().describe('When to like, in ms from when the video appeared (your thinking time counts; a time already past likes right away); null = no like'),
@@ -167,9 +179,14 @@ server.registerTool('doomscroll_step', {
             + 'she texts a friend in the account\'s language: all lowercase, no punctuation, no emojis, 2-10 words, casual, about something specific '
             + 'in this video, not polite, never generic. Punctuation, capitals and accents are stripped before typing anyway'),
     },
-}, async ({ on_niche, watch, like_at_ms, save, comment }) => {
+}, async ({ verification, on_niche, watch, like_at_ms, save, comment }) => {
     if (!session) return failure('No session running; call doomscroll_start first');
     try {
+        if (verification) {
+            const summary = await session.stopForVerification(CLAUDE_SAW_VERIFICATION);
+            session = undefined;
+            return { content: [{ type: 'text' as const, text: summaryText(summary) }] };
+        }
         const plan = { onNiche: on_niche, watch, likeAtMs: like_at_ms ?? null, save: save ?? false, ...(comment ? { comment } : {}) };
         const result = await skipAutomatic(session, await session.step(plan));
         if ('summary' in result) {
