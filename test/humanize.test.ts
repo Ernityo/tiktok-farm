@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { humanSwipe, humanTap, jitterPoint, pathFromActions, type PointerAction } from '../src/devices/humanize.js';
+import { FRAME_MS, humanSwipe, humanTap, jitterPoint, pathFromActions, type PointerAction } from '../src/devices/humanize.js';
 import { planTouchGesture } from '../src/devices/wda-remote.js';
 
 // Small deterministic PRNG so failures are reproducible.
@@ -31,7 +31,7 @@ test('jitterPoint stays within the radius and actually varies', () => {
     assert.ok(seen.size > 20);
 });
 
-test('humanTap presses down once near the target with a bounded hold', () => {
+test('humanTap presses down once near the target, finger still, held for whole frames', () => {
     const random = seeded(2);
     const holds = new Set<number>();
     for (let i = 0; i < 500; i += 1) {
@@ -39,14 +39,16 @@ test('humanTap presses down once near the target with a bounded hold', () => {
         assert.ok(Math.abs(point.x - 50) <= 3 && Math.abs(point.y - 60) <= 3);
         assert.equal(actions.filter((a) => a.type === 'pointerDown').length, 1);
         assert.equal(actions.at(-1)?.type, 'pointerUp');
-        const hold = actions.reduce((sum, a) => sum + (a.type === 'pause' || (a.type === 'pointerMove' && a.duration) ? (a as { duration: number }).duration : 0), 0);
-        assert.ok(hold >= 55 && hold <= 170, `hold ${hold}`);
-        for (const move of moves(actions)) {
-            assert.ok(Math.abs(move.x - 50) <= 5 && Math.abs(move.y - 60) <= 5);
-        }
+        // One move (to the touch point) before the press, none while the finger is down.
+        assert.equal(moves(actions).length, 1);
+        assert.equal(actions[0]?.type, 'pointerMove');
+        const hold = actions.reduce((sum, a) => sum + (a.type === 'pause' ? a.duration : 0), 0);
+        assert.ok(hold >= 50 && hold <= 167, `hold ${hold}`);
+        const frames = hold / FRAME_MS;
+        assert.ok(Math.abs(frames - Math.round(frames)) * FRAME_MS <= 0.5, `hold ${hold} ms is a whole number of frames`);
         holds.add(hold);
     }
-    assert.ok(holds.size > 20);
+    assert.ok(holds.size >= 5, `holds vary (${holds.size} distinct)`);
 });
 
 test('humanSwipe varies endpoints, duration and path, within bounds', () => {
@@ -124,7 +126,7 @@ test('planTouchGesture humanizes dashboard taps without moving them', () => {
         assert.deepEqual(moves(actions)[0], { type: 'pointerMove', duration: 0, x: 100, y: 200 });
         holds.add(actions.reduce((sum, a) => sum + ('duration' in a ? a.duration : 0), 0));
     }
-    assert.ok(holds.size > 20);
+    assert.ok(holds.size >= 5);
 });
 
 test("planTouchGesture 'path' keeps endpoints and duration, 'full' varies them", () => {

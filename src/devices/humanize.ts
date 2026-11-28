@@ -54,33 +54,33 @@ export interface HumanTap {
     actions: PointerAction[];
 }
 
+/** One screen refresh at 60 Hz: iOS reads the touch screen once per frame. */
+export const FRAME_MS = 1000 / 60;
+/** Shortest press: three frames (50 ms). Longest: ten frames (~167 ms). */
+const HOLD_FRAMES: [number, number] = [3, 10];
+
 /**
- * A tap that lands slightly off-target, is held for a variable time, and
- * sometimes rolls a point or two while the finger is down (like a real
- * fingertip does).
+ * How long the finger stays down: a whole number of 60 Hz frames, as a real
+ * press is seen by the screen (~95 ms typical, 50 ms minimum).
+ */
+export function tapHoldMs(random: Random = Math.random): number {
+    const frames = clamp(Math.round((95 + gaussian(random) * 25) / FRAME_MS), HOLD_FRAMES[0], HOLD_FRAMES[1]);
+    return Math.round(frames * FRAME_MS);
+}
+
+/**
+ * A tap that lands slightly off-target and is held for a variable time. The
+ * finger stays still while it is down: measured on a real thumb, it almost
+ * never moves during a tap, so a roll would stand out rather than blend in.
  */
 export function humanTap(target: Point, options: TapOptions = {}, random: Random = Math.random): HumanTap {
     const point = jitterPoint(target, options.radius ?? 4, random);
-    const holdMs = Math.round(clamp(95 + gaussian(random) * 25, 55, 170));
     const actions: PointerAction[] = [
         { type: 'pointerMove', duration: 0, x: point.x, y: point.y },
         { type: 'pointerDown', button: 0 },
+        { type: 'pause', duration: tapHoldMs(random) },
+        { type: 'pointerUp', button: 0 },
     ];
-    if (random() < 0.35) {
-        // Small roll while pressed: split the hold around a 1–2 pt move.
-        const firstPart = Math.round(holdMs * uniform(0.3, 0.7, random));
-        const roll = {
-            x: point.x + Math.round(uniform(-2, 2, random)),
-            y: point.y + Math.round(uniform(-2, 2, random)),
-        };
-        actions.push(
-            { type: 'pause', duration: firstPart },
-            { type: 'pointerMove', duration: holdMs - firstPart, x: roll.x, y: roll.y },
-        );
-    } else {
-        actions.push({ type: 'pause', duration: holdMs });
-    }
-    actions.push({ type: 'pointerUp', button: 0 });
     return { point, actions };
 }
 
