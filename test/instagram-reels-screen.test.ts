@@ -113,3 +113,13 @@ test('captionFromWords: a followed account (no Suivre) still reads, from the lin
     assert.deepEqual(captionFromWords([word('vincent.lapierre', 136, 1475), word('«', 35, 1560), word('Depuis', 60, 1560), word('une', 160, 1560)], 828),
         { sponsored: false, account: 'vincent.lapierre' });
 });
+
+// Run of 2026-11-27 17:50: the same Reel read as "le.splendide.paris" and "le.splendide.paris Sui".
+test('captionFromWords: a cut-off Suivre still ends the name', () => {
+    for (const cut of ['Sui', 'sui', 'Suiv', 'uivre', 'Sul']) {
+        assert.deepEqual(captionFromWords([word('le.splendide.paris', 122, 1479), word(cut, 450, 1479), word('La', 34, 1555)], 828),
+            { sponsored: false, account: 'le.splendide.paris' }, cut);
+    }
+    // A name that only starts like it is kept.
+    assert.deepEqual(captionFromWords([word('suisse_trip', 122, 1479), word('Suivre', 450, 1479)], 828), { sponsored: false, account: 'suisse_trip' });
+});

@@ -56,6 +56,8 @@ export const MIN_RAIL_SCORE = 0.45;
  * Non-Reel screens (home feed, comment sheets, browser) stay at 0.33 or less.
  */
 export const MIN_BUBBLE_ALONE_SCORE = 0.55;
+/** "Suivre" (or "Follow"), also when OCR splits it or reads the i as l/1. */
+const FOLLOW_WORD = /^su[il1](v(re?)?)?$|u[il1]vre$|^follow$/i;
 /** Heart → comment bubble: 47 pt on ads, 71 pt on Reels. */
 const COMMENT_GAP_PT = { min: 38, max: 82 } as const;
 /** Centre of the tab bar's icons, from the bottom of the screen (iPhones with a home indicator). */
@@ -216,7 +218,10 @@ export function captionFromWords(words: readonly OcrWord[], width: number): { sp
     const nameStart = (line: OcrWord[]) => line
         .filter((word) => word.x >= width * NAME_LEFT_SHARE.min && word.x <= width * NAME_LEFT_SHARE.max && /[\p{L}\p{N}]{3,}/u.test(word.text))
         .sort((a, b) => a.x - b.x)[0];
-    const isFollow = (word: OcrWord) => /^suivre$|^follow$/i.test(word.text.trim());
+    // "Suivre" is often cut by the pill's outline: "Sui", "sui" or "uivre". Read
+    // as a name word, the id flipped between "x" and "x Sui" on one Reel, and the
+    // session took that for the Reel moving on and stopped swiping (2026-11-27).
+    const isFollow = (word: OcrWord) => FOLLOW_WORD.test(word.text.trim().replace(/[^\p{L}\p{N}]/gu, ''));
     const startsAtEdge = (line: OcrWord[]) => line.some((word) => real(word) && word.x < width * NAME_LEFT_SHARE.min);
     const nameLine = lines.find((line) => line.some(isFollow) && nameStart(line))
         ?? lines.find((line) => nameStart(line) && !startsAtEdge(line));
