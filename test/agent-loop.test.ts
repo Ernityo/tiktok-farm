@@ -183,3 +183,28 @@ test('a non-video screen skipped in code still stops on the model\'s verificatio
     await runSession(run.session, observed(frame(1, 'v1')), fakeDecider((input) => input.image === ad.image).decider, options);
     assert.equal(run.verifications.length, 0, 'ads are skipped in code without waiting for the model');
 });
+
+test('the step gets how the model decided (request, raw reply, model plan, early call), and why a failed call skipped', async () => {
+    const request = { endpoint: 'e', body: { model: 'm' } };
+    const { session, plans } = fakeSession([{ frames: [frame(2, 'v2')], observation: ([f]) => observed(f!) }]);
+    let call = 0;
+    const decider = {
+        async decide(): Promise<ModelDecision> {
+            call += 1;
+            if (call >= 3) throw new Error(`down ${call}`);
+            return { plan: { onNiche: 0.9, watch: 'full', likeAtMs: null, save: false }, foreign: false, ms: 5, request, raw: '{"watch":"full"}' };
+        },
+    } as unknown as OpenRouterDecider;
+
+    await runSession(session, observed(frame(1, 'v1')), decider, options);
+
+    assert.deepEqual(plans[0]!.extra.decision, {
+        by: 'model', early: false, request, response: '{"watch":"full"}', modelPlan: { onNiche: 0.9, watch: 'full', likeAtMs: null, save: false },
+    });
+    assert.equal((plans[1]!.extra.decision as { early: boolean }).early, true, 'video 2 was decided by the call started on its frame');
+    // Video 3 never came; the closing step has no decision. A failing call: see below.
+    const failing = fakeSession([{ frames: [frame(2, 'v2')], observation: ([f]) => observed(f!) }]);
+    const broken = { async decide(): Promise<ModelDecision> { throw new Error('timeout'); } } as unknown as OpenRouterDecider;
+    await runSession(failing.session, observed(frame(1, 'v1')), broken, options);
+    assert.deepEqual(failing.plans[0]!.extra, { auto: 'model-error', decision: { by: 'model-error', error: 'timeout', failedAttempts: ['timeout'] } });
+});

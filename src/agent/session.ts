@@ -8,6 +8,7 @@ import {
     activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
+import { imageExtension } from '../devices/screen-capture.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -26,6 +27,9 @@ import type { OcrWord } from '../tiktok/ocr.js';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { followAllowance } from '../tiktok/warmup.js';
 import { writeRunReport } from './report.js';
+import { datasetRow, frameRecord, type ArrivalRecord, type DecisionRecord, type FrameRecord, type TapRecord } from './dataset.js';
+import { FrameEvidence, withEvidence } from './evidence.js';
+import { buildModelImages, modelImageParams, type CaptionCrop, type ModelImageParams } from './model-images.js';
 import { AccountPausedError, findVerification, loadPauses, pauseAccount, pauseFor } from './verification.js';
 import { earlyDecideEnabled, type SessionSource, type Span, type VideoSpans } from './trace.js';
 
@@ -78,7 +82,6 @@ const FRAME_COMPARE = process.env.AGENT_FRAME_COMPARE === '1';
  */
 const REACTION_MIN_DELAY_MS = 1500;
 const CAPTION_MAX_CHARS = 400;
-const CAPTION_CROP_WIDTH = 640;
 /** Extra swipes when the feed did not move on (same video as before). */
 export const MAX_SWIPE_RETRIES = 2;
 /**
@@ -127,8 +130,7 @@ export interface EngagementTargets {
     save?: TapTarget & { saved: boolean };
 }
 
-/** Area of the screen sent at full resolution as the caption image, as shares of the screen. */
-export interface CaptionCrop { left: number; top: number; width: number; height: number }
+export type { CaptionCrop } from './model-images.js';
 
 export interface AgentAppAdapter {
     readonly app: AgentApp;
@@ -159,8 +161,11 @@ export interface AgentAppAdapter {
     strictAd?(screenshot: Buffer): Promise<boolean>;
     /** Like/save buttons right now, or undefined when not confidently on screen. `reelId` = the video it must still be on. */
     locateControls(context: AppContext, reelId?: string): Promise<EngagementTargets | undefined>;
-    /** Share of the video played, and the video now on screen (to notice the app moving on by itself). */
-    readProgress(context: AppContext): Promise<{ progress?: number; reelId?: string }>;
+    /**
+     * Share of the video played, and the video now on screen (to notice the app moving on by itself).
+     * `liked`: the like state on the same frame, when the app's reading gives it for free.
+     */
+    readProgress(context: AppContext): Promise<{ progress?: number; reelId?: string; liked?: boolean }>;
     /** The video on screen now, when the app exposes it. */
     currentReelId?(context: AppContext): Promise<string | undefined>;
     /** Fixed upward swipe used when no thumb-side swipe style applies. */
@@ -356,6 +361,17 @@ interface CurrentVideo {
     staleRechecks: StaleRecheck[];
     /** Timings of the capture that observed it (the last one, after a retried swipe). */
     marks: CaptureMarks;
+    /** The dataset row's parts known at observation (see dataset.ts). */
+    record: {
+        frame: FrameRecord;
+        modelInput: ModelImageParams;
+        evidence: FrameEvidence;
+        adapterAd: boolean;
+        captionAdLabel?: string;
+        autoSkip?: string;
+        noControls?: boolean;
+        arrival: ArrivalRecord;
+    };
     /** Whole-screen OCR for a verification screen, read alongside the model; checked before any tap. */
     verification: Promise<string | undefined>;
 }
@@ -399,7 +415,7 @@ export function feedDidNotMove(
 
 /** A frame that still showed the video swiped away, and what the second look found. */
 export interface StaleRecheck {
-    /** The rejected frame (small JPEG), in the run folder. */
+    /** The rejected frame (full resolution, as captured), in the run folder. */
     file: string;
     /** How long grabbing it took. */
     grabMs: number;
@@ -611,6 +627,8 @@ export class AgentSession {
     private readonly timeToDecisionMs: number[] = [];
     private readonly skipScreenMs: number[] = [];
     private readonly startedAt = Date.now();
+    /** Frame files still being written; awaited before the report. */
+    private readonly writes = new Set<Promise<void>>();
 
     private constructor(
         private readonly adapter: AgentAppAdapter,
@@ -707,19 +725,11 @@ export class AgentSession {
         return Math.max(0, this.deadline - Date.now());
     }
 
-    private async captionCrop(screenshot: Buffer): Promise<Buffer> {
-        const crop = this.adapter.captionCrop;
-        const { width = 0, height = 0 } = await sharp(screenshot).metadata();
-        return sharp(screenshot)
-            .extract({
-                left: Math.round(width * crop.left),
-                top: Math.round(height * crop.top),
-                width: Math.round(width * crop.width),
-                height: Math.round(height * crop.height),
-            })
-            .resize({ width: CAPTION_CROP_WIDTH, withoutEnlargement: true })
-            .jpeg({ quality: 70 })
-            .toBuffer();
+    /** Writes a frame file without holding up the video; stop() waits for it. */
+    private keep(file: string, data: Buffer): void {
+        const write = writeFile(path.join(this.logDirectory, file), data).catch(() => undefined);
+        this.writes.add(write);
+        void write.finally(() => this.writes.delete(write));
     }
 
     /**
@@ -741,27 +751,30 @@ export class AgentSession {
         // The model's images first, and the model call with them: the OCR and
         // the adapter's checks run long synchronous pixel loops that would
         // hold these back (the resize itself takes ~20 ms).
-        const [image, captionImage] = await Promise.all([
-            sharp(screenshot).resize({ width: IMAGE_WIDTH }).jpeg({ quality: IMAGE_QUALITY }).toBuffer(),
-            this.captionCrop(screenshot),
-        ]);
+        const { width = 0, height = 0 } = await sharp(screenshot).metadata();
+        const modelInput = modelImageParams({ width, height }, this.adapter.captionCrop, { width: IMAGE_WIDTH, quality: IMAGE_QUALITY });
+        const { image, captionImage } = await buildModelImages(screenshot, modelInput);
         const imagesAt = Date.now();
         this.frameListener?.({ video: this.videos + 1, image, captionImage, engagement: this.engagementFor(this.decisionMs.length + 1) });
         let ocrAt = imagesAt;
         let inspectAt = imagesAt;
-        const words = readCaptionWords(screenshot).catch((): OcrWord[] => []).finally(() => { ocrAt = Date.now(); });
-        const inspection = (this.adapter.inspect?.(this.context, screenshot) ?? Promise.resolve<VideoInspection>({ isAd: false }))
+        // What the checks below read off this frame, for its dataset row.
+        const evidence = new FrameEvidence();
+        const words = withEvidence(evidence, () => readCaptionWords(screenshot)).catch((): OcrWord[] => []).finally(() => { ocrAt = Date.now(); });
+        const inspection = withEvidence(evidence, () => this.adapter.inspect?.(this.context, screenshot) ?? Promise.resolve<VideoInspection>({ isAd: false }))
             .finally(() => { inspectAt = Date.now(); });
         // Still rejects into the Promise.all below; this only stops an early failure counting as unhandled.
         inspection.catch(() => undefined);
         // Not awaited here: it only has to be done before the next tap (see step).
-        const verification = findVerification(screenshot);
+        const verification = withEvidence(evidence, () => findVerification(screenshot));
         const [captionWords, inspected] = await Promise.all([words, inspection]);
         const caption = captionWords.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
         const marks: CaptureMarks = { startedAt, settledAt, shotAt, imagesAt, ocrAt, inspectAt };
+        const grabMs = shotAt - settledAt;
         return {
             screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks, verification,
-            reelId: inspected.reelId, grabMs: shotAt - settledAt,
+            reelId: inspected.reelId, grabMs, evidence, modelInput,
+            info: { width, height, scale: this.context.scale, grabMs, capturedAt: shotAt },
         };
     }
 
@@ -770,9 +783,9 @@ export class AgentSession {
         const start = Date.now();
         const screenshot = await this.context.remoteControl.getScreenshot(this.context.device.udid);
         const grabMs = Date.now() - start;
-        const [image, captionImage, words, inspection] = await Promise.all([
-            sharp(screenshot).resize({ width: IMAGE_WIDTH }).jpeg({ quality: IMAGE_QUALITY }).toBuffer(),
-            this.captionCrop(screenshot),
+        const { width = 0, height = 0 } = await sharp(screenshot).metadata();
+        const [{ image, captionImage }, words, inspection] = await Promise.all([
+            buildModelImages(screenshot, modelImageParams({ width, height }, this.adapter.captionCrop, { width: IMAGE_WIDTH, quality: IMAGE_QUALITY })),
             readCaptionWords(screenshot).catch((): OcrWord[] => []),
             this.adapter.inspect?.(this.context, screenshot) ?? Promise.resolve<VideoInspection>({ isAd: false }),
         ]);
@@ -818,8 +831,8 @@ export class AgentSession {
             capture: () => this.capture(),
             swipeAgain: () => this.swipe(true),
             saveStale: async (stale, n) => {
-                const file = `${number}-stale${n > 1 ? `-${n}` : ''}.jpg`;
-                await writeFile(path.join(this.logDirectory, file), stale.image).catch(() => undefined);
+                const file = `${number}-stale${n > 1 ? `-${n}` : ''}.${imageExtension(stale.screenshot)}`;
+                this.keep(file, stale.screenshot);
                 return file;
             },
             wait: sleep,
@@ -827,7 +840,8 @@ export class AgentSession {
         });
         if (retriedAt !== undefined) arrivedAt = retriedAt;
         const { screenshot, words, image, captionImage, inspection, caption, marks, verification } = frame;
-        const isAd = inspection.isAd || adFromWords(words).isAd;
+        const captionAd = adFromWords(words);
+        const isAd = inspection.isAd || captionAd.isAd;
         if (inspection.noControls || inspection.autoSkip === 'card') {
             this.cardsInARow += 1;
             if (this.cardsInARow >= MAX_CARDS_IN_A_ROW) {
@@ -837,17 +851,25 @@ export class AgentSession {
             this.cardsInARow = 0;
         }
         this.videos += 1;
+        const autoSkip = autoSkipReason({ isAd, caption }) ?? inspection.autoSkip;
+        // The full frame as captured: the model's images are rebuilt from it with `modelInput` (model-images.ts).
+        const record = frameRecord(screenshot, String(this.videos).padStart(4, '0'), frame.info);
+        this.keep(record.file, screenshot);
         this.current = {
             index: this.videos, arrivedAt, observedAt: Date.now(), caption, isAd, retrySwipes, staleRechecks, place: this.place, marks, verification,
-            strictAd: isAd || !this.adapter.strictAd ? Promise.resolve(isAd) : this.adapter.strictAd(screenshot).catch(() => false),
+            strictAd: isAd || !this.adapter.strictAd
+                ? Promise.resolve(isAd)
+                : withEvidence(frame.evidence, () => this.adapter.strictAd!(screenshot)).catch(() => false),
             ...(inspection.reelId ? { reelId: inspection.reelId } : {}),
+            record: {
+                frame: record, modelInput: frame.modelInput, evidence: frame.evidence, adapterAd: inspection.isAd,
+                ...(captionAd.label ? { captionAdLabel: captionAd.label } : {}),
+                ...(autoSkip ? { autoSkip } : {}),
+                ...(inspection.noControls ? { noControls: true } : {}),
+                arrival: previous ? { afterSwipe: true, feedMoved: !feedDidNotMove(previous, frame) } : { afterSwipe: false },
+            },
         };
         const stem = path.join(this.logDirectory, String(this.videos).padStart(4, '0'));
-        await Promise.all([
-            writeFile(`${stem}.jpg`, image).catch(() => undefined),
-            writeFile(`${stem}-caption.jpg`, captionImage).catch(() => undefined),
-        ]);
-        const autoSkip = autoSkipReason({ isAd, caption }) ?? inspection.autoSkip;
         const compare = FRAME_COMPARE
             ? await this.compareFrame(stem, {
                 image, captionImage, caption, isAd, noControls: Boolean(inspection.noControls), kb: Math.round(screenshot.length / 1024),
@@ -896,6 +918,24 @@ export class AgentSession {
             this.decisionMs.push(decidedAt - video.observedAt);
             if (logExtra.auto === undefined) this.timeToDecisionMs.push(decidedAt - video.arrivedAt);
             const actionSpans: NonNullable<VideoSpans['actions']> = [];
+            // For the dataset row: taps, progress readings, and like/save states read after a tap.
+            const taps: TapRecord[] = [];
+            const progress: Array<[number, number]> = [];
+            const after: { liked?: boolean; saved?: boolean } = {};
+            const sinceArrival = () => Date.now() - video.arrivedAt;
+            const seen = (state: { liked?: boolean | undefined; saved?: boolean | undefined }) => {
+                if (after.liked === undefined && state.liked !== undefined && taps.some((tap) => tap.kind === 'like' && tap.result === 'tapped')) after.liked = state.liked;
+                if (after.saved === undefined && state.saved !== undefined && taps.some((tap) => tap.kind === 'save' && tap.result === 'tapped')) after.saved = state.saved;
+            };
+            const observer = {
+                tap: (tap: TapRecord) => taps.push(tap),
+                controls: (state: { liked?: boolean | undefined; saved?: boolean | undefined }) => seen(state),
+                progress: (reading: { progress?: number; liked?: boolean }) => {
+                    if (reading.progress !== undefined) progress.push([sinceArrival(), Math.round(reading.progress * 1000) / 1000]);
+                    seen({ liked: reading.liked });
+                },
+                sinceArrival,
+            };
 
             const actions: Array<{ at: number; kind: 'like' | 'save' | 'comment' }> = [];
             if (timed.likeAtMs !== undefined) actions.push({ at: timed.likeAtMs, kind: 'like' });
@@ -910,7 +950,7 @@ export class AgentSession {
             const perform = async (kind: 'like' | 'save' | 'comment'): Promise<void> => {
                 const actionStart = Date.now();
                 if (kind === 'comment') commented = await this.leaveComment(timed.comment!);
-                else if (await this.tapReaction(kind, video.reelId)) {
+                else if (await this.tapReaction(kind, video.reelId, observer)) {
                     if (kind === 'like') liked = true;
                     else saved = true;
                 }
@@ -940,7 +980,7 @@ export class AgentSession {
                 await sleep(1500 + Math.random() * 3500);
                 watched = { by: 'commented' };
             } else if (byProgress) {
-                const outcome = await this.watchToEnd(shownAt, video.reelId, {
+                const outcome = await this.watchToEnd(shownAt, video.reelId, observer.progress, {
                     points,
                     notBefore: decidedAt + REACTION_MIN_DELAY_MS,
                     readyAt: () => lastActionAt + MIN_ACTION_GAP_MS,
@@ -1029,7 +1069,12 @@ export class AgentSession {
                 end: rel(arrivedAt),
             };
 
-            await appendFile(path.join(this.logDirectory, 'decisions.jsonl'), `${JSON.stringify({
+            const { record } = video;
+            const { decision: givenDecision, ...summaryExtra } = logExtra as Record<string, unknown> & { decision?: DecisionRecord };
+            const auto = typeof logExtra.auto === 'string' ? logExtra.auto : undefined;
+            const decision: DecisionRecord | undefined = givenDecision
+                ?? (auto === 'model-error' ? { by: 'model-error', error: 'unknown' } : auto ? { by: 'rule', rule: auto } : undefined);
+            const line = {
                 video: video.index, caption: video.caption, isAd, ...(video.reelId ? { reelId: video.reelId } : {}),
                 place: video.place, plan, timed, ...(points.length ? { reactionPoints: points } : {}), watched, liked, ...(canSave ? { saved } : {}), ...(commented ? { commented } : {}),
                 ...(followed ? { followed } : {}), ...(detour ? { search: detour } : {}),
@@ -1037,10 +1082,38 @@ export class AgentSession {
                 decisionMs: decidedAt - video.observedAt, screenMs: arrivedAt - video.arrivedAt, swipe,
                 ...(video.retrySwipes.length ? { retrySwipes: video.retrySwipes } : {}),
                 ...(video.staleRechecks.length ? { staleRechecks: video.staleRechecks } : {}),
-                ...(accountCheck ? { accountCheck } : {}), ...logExtra,
+                ...(accountCheck ? { accountCheck } : {}), ...summaryExtra,
                 ...(last ? { last: true } : {}),
                 spans,
-            })}\n`).catch(() => undefined);
+            };
+            const row = datasetRow(line, {
+                frame: record.frame,
+                modelInput: record.modelInput,
+                evidence: record.evidence,
+                checks: {
+                    ad: {
+                        isAd, adapter: record.adapterAd, strict: isAd && !video.isAd,
+                        ...(record.captionAdLabel ? { captionLabel: record.captionAdLabel } : {}),
+                    },
+                    shop: SHOP_POST.test(video.caption),
+                    ...(record.autoSkip ? { autoSkip: record.autoSkip } : {}),
+                    ...(record.noControls ? { noControls: true } : {}),
+                    ...(video.reelId ? { reelId: video.reelId } : {}),
+                    verification: blocker ?? null,
+                },
+                ...(decision ? { decision } : {}),
+                actions: {
+                    watch: { plannedMs: timed.watchMs, actualMs: watchedAt - video.arrivedAt, by: watched.by },
+                    ...(progress.length ? { progress } : {}),
+                    ...(taps.length ? { taps } : {}),
+                },
+                outcome: {
+                    ...(after.liked !== undefined ? { likedAfterTap: after.liked } : {}),
+                    ...(after.saved !== undefined ? { savedAfterTap: after.saved } : {}),
+                },
+                arrival: record.arrival,
+            });
+            await appendFile(path.join(this.logDirectory, 'decisions.jsonl'), `${JSON.stringify(row)}\n`).catch(() => undefined);
 
             if (last) return { summary: await this.stop('completed') };
             // When we didn't swipe, the app moved on itself: no "same video" check.
@@ -1146,6 +1219,7 @@ export class AgentSession {
     private async watchToEnd(
         shownAt: number,
         reelId: string | undefined,
+        onReading: (reading: { progress?: number; liked?: boolean }) => void,
         reactions: {
             points: ProgressReaction[];
             /** No reaction before this (Date.now() time), however far the video is. */
@@ -1168,7 +1242,8 @@ export class AgentSession {
             }
         };
         while (Date.now() < capEnd) {
-            const reading = await this.adapter.readProgress(this.context).catch(() => ({} as { progress?: number; reelId?: string }));
+            const reading = await this.adapter.readProgress(this.context).catch(() => ({} as { progress?: number; reelId?: string; liked?: boolean }));
+            onReading(reading);
             if (reelId && reading.reelId && reading.reelId !== reelId) {
                 this.advancedOnItsOwn = true;
                 if (pending.length) console.log(`[agent] ${pending.map((point) => point.kind).join(' and ')} skipped: the video moved on by itself`);
@@ -1208,29 +1283,37 @@ export class AgentSession {
      * (the rail moves, and Reels can move on by themselves). Heart and bookmark
      * are toggles: one already on is left alone. True when it tapped.
      */
-    private async tapReaction(kind: 'like' | 'save', reelId: string | undefined): Promise<boolean> {
+    private async tapReaction(
+        kind: 'like' | 'save', reelId: string | undefined,
+        observer: { tap(tap: TapRecord): void; controls(state: { liked?: boolean; saved?: boolean }): void; sinceArrival(): number },
+    ): Promise<boolean> {
+        const atMs = observer.sinceArrival();
         const controls = await this.adapter.locateControls(this.context, reelId).catch((error: unknown) => {
             console.log(`[agent] control detection failed: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
         });
+        // A state read here is also the outcome of an earlier tap on this video.
+        observer.controls({
+            ...(controls?.like ? { liked: controls.like.liked } : {}),
+            ...(controls?.save ? { saved: controls.save.saved } : {}),
+        });
         const radius = this.adapter.tapRadius !== undefined ? { radius: this.adapter.tapRadius } : {};
-        if (kind === 'like') {
-            if (!controls?.like) {
-                console.log('[agent] like skipped: button not found confidently (or the video changed)');
-                return false;
-            }
-            if (controls.like.liked) return false;
-            await tapCoordinate(this.context.touch, controls.like.x, controls.like.y, 'Like', radius);
-            this.likes += 1;
-            return true;
-        }
-        if (!controls?.save) {
-            console.log('[agent] save skipped: button not found confidently');
+        const button = kind === 'like'
+            ? controls?.like && { x: controls.like.x, y: controls.like.y, on: controls.like.liked }
+            : controls?.save && { x: controls.save.x, y: controls.save.y, on: controls.save.saved };
+        if (!button) {
+            console.log(kind === 'like' ? '[agent] like skipped: button not found confidently (or the video changed)' : '[agent] save skipped: button not found confidently');
+            observer.tap({ kind, atMs, target: null, result: 'not-found' });
             return false;
         }
-        if (controls.save.saved) return false;
-        await tapCoordinate(this.context.touch, controls.save.x, controls.save.y, 'Save', radius);
-        this.saves += 1;
+        if (button.on) {
+            observer.tap({ kind, atMs, target: button, result: 'already-on' });
+            return false;
+        }
+        const point = await tapCoordinate(this.context.touch, button.x, button.y, kind === 'like' ? 'Like' : 'Save', radius);
+        observer.tap({ kind, atMs, target: button, point, result: 'tapped' });
+        if (kind === 'like') this.likes += 1;
+        else this.saves += 1;
         return true;
     }
 
@@ -1302,6 +1385,7 @@ export class AgentSession {
             ...(this.extras.meta ? { meta: this.extras.meta } : {}),
         };
         this.closed = summary;
+        await Promise.all(this.writes);
         await writeFile(path.join(this.logDirectory, 'summary.json'), JSON.stringify(summary, null, 2)).catch(() => undefined);
         await disconnectApp(this.context);
         // A failed report never fails the session.

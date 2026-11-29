@@ -17,6 +17,7 @@
 
 import sharp from 'sharp';
 
+import { recordPixel, recordTemplate, round } from '../agent/evidence.js';
 import { bestMatch, edges, loadTemplate, toGray } from '../agent/icon-match.js';
 import { recognizeWords, type OcrWord } from '../tiktok/ocr.js';
 
@@ -105,7 +106,14 @@ export function reelsTabSelected(pixels: Pixels, scale: number): boolean {
     const home = shares(pixels, Math.round(pixels.width * 0.1), y, radius);
     const reels = shares(pixels, Math.round(pixels.width * 0.3), y, radius);
     const direct = shares(pixels, Math.round(pixels.width * 0.5), y, radius);
-    return direct.dark > 0.6 && reels.bright - direct.bright > 0.25 && Math.abs(home.bright - direct.bright) < 0.15;
+    const selected = direct.dark > 0.6 && reels.bright - direct.bright > 0.25 && Math.abs(home.bright - direct.bright) < 0.15;
+    recordPixel({
+        check: 'instagram.reelsTab',
+        value: { homeBright: round(home.bright), reelsBright: round(reels.bright), directBright: round(direct.bright), directDark: round(direct.dark) },
+        threshold: 'directDark > 0.6, reelsBright - directBright > 0.25, |homeBright - directBright| < 0.15',
+        result: selected, at: { x: Math.round(pixels.width * 0.3), y },
+    });
+    return selected;
 }
 
 /**
@@ -134,9 +142,15 @@ export function readProgressBar(pixels: Pixels): number | undefined {
         if (light && lastLight > light + 4) continue;
         // Nothing played: a photo (its bar never fills) or a video just starting.
         // Either way there's no progress to follow yet.
-        if (light === 0) return undefined;
-        return Math.min(1, light / width);
+        if (light === 0) {
+            recordPixel({ check: 'instagram.progressBar', value: { row: y, light, dark }, result: null });
+            return undefined;
+        }
+        const progress = Math.min(1, light / width);
+        recordPixel({ check: 'instagram.progressBar', value: { row: y, light, dark }, result: round(progress) });
+        return progress;
     }
+    recordPixel({ check: 'instagram.progressBar', value: null, result: null });
     return undefined;
 }
 
@@ -169,16 +183,24 @@ export async function findRail(pixels: Pixels, scale: number): Promise<{ like?: 
     const { width, height } = pixels;
     const image = edges(toGray(pixels.data, width, height, pixels.channels));
     const [heart, comment] = await Promise.all([loadTemplate(TEMPLATE_DIR, 'heart', scale), loadTemplate(TEMPLATE_DIR, 'comment', scale)]);
-    const bubble = bestMatch(image, comment, Math.floor(width * 0.88), Math.ceil(width * 0.97), Math.floor(height * 0.45), Math.ceil(height * 0.88), 2, true);
+    const bubbleSearch: [number, number, number, number] = [Math.floor(width * 0.88), Math.floor(height * 0.45), Math.ceil(width * 0.97), Math.ceil(height * 0.88)];
+    const bubble = bestMatch(image, comment, bubbleSearch[0], bubbleSearch[2], bubbleSearch[1], bubbleSearch[3], 2, true);
+    recordTemplate({ check: 'instagram.rail.comment', template: 'instagram/comment', ...bubble, threshold: MIN_RAIL_SCORE, passed: bubble.score >= MIN_RAIL_SCORE, search: bubbleSearch });
     if (bubble.score < MIN_RAIL_SCORE) return undefined;
     const bubblePoint = { x: bubble.x, y: bubble.y };
     const slack = Math.round(4 * scale);
     const top = Math.round(bubble.y - COMMENT_GAP_PT.max * scale);
     const bottom = Math.round(bubble.y - COMMENT_GAP_PT.min * scale);
     const outline = bestMatch(image, heart, bubble.x - slack, bubble.x + slack, top, bottom, 2, true);
+    recordTemplate({
+        check: 'instagram.rail.heart', template: 'instagram/heart', ...outline, threshold: MIN_RAIL_SCORE, passed: outline.score >= MIN_RAIL_SCORE,
+        search: [bubble.x - slack, top, bubble.x + slack, bottom],
+    });
     if (outline.score >= MIN_RAIL_SCORE) {
+        const red = redShare(pixels, outline.x, outline.y, Math.round(6 * scale));
+        recordPixel({ check: 'instagram.likedRed', value: round(red), threshold: 0.3, result: red > 0.3, at: { x: outline.x, y: outline.y } });
         return {
-            like: { x: outline.x, y: outline.y, liked: redShare(pixels, outline.x, outline.y, Math.round(6 * scale)) > 0.3 },
+            like: { x: outline.x, y: outline.y, liked: red > 0.3 },
             score: Math.min(outline.score, bubble.score), comment: bubblePoint,
         };
     }
@@ -191,6 +213,10 @@ export async function findRail(pixels: Pixels, scale: number): Promise<{ like?: 
         }
     }
     const runPt = (last - first + 1) / scale;
+    recordPixel({
+        check: 'instagram.likedRedRun', value: first >= 0 ? { firstY: first, lastY: last, runPt: round(runPt) } : null,
+        threshold: '10..30 pt of mostly red rows', result: first >= 0 && runPt >= 10 && runPt <= 30, at: { x: bubble.x, y: top },
+    });
     if (first >= 0 && runPt >= 10 && runPt <= 30) {
         return { like: { x: bubble.x, y: Math.round((first + last) / 2), liked: true }, score: bubble.score, comment: bubblePoint };
     }
@@ -252,7 +278,9 @@ async function whiteText(pixels: Pixels, top: number, height: number): Promise<B
 async function readCaption(pixels: Pixels): Promise<{ sponsored: boolean; account?: string }> {
     const top = Math.round(pixels.height * CAPTION_BAND.top);
     const height = Math.round(pixels.height * CAPTION_BAND.height);
-    const words = (await recognizeWords(await whiteText(pixels, top, height), 30)).map((word) => ({ ...word, y: word.y + top }));
+    const words = (await recognizeWords(await whiteText(pixels, top, height), 30, {
+        pass: 'instagram-caption-band', region: { x: 0, y: top, width: pixels.width, height }, preprocess: 'white text: min(R,G,B) > 200 as black on white',
+    })).map((word) => ({ ...word, y: word.y + top }));
     return captionFromWords(words, pixels.width);
 }
 
@@ -278,6 +306,10 @@ export async function readReelScreenshot(screenshot: Buffer, scale: number): Pro
     const [rail, caption] = await Promise.all([findRail(pixels, scale), readCaption(pixels)]);
     const progress = onReels ? readProgressBar(pixels) : undefined;
     const kind = reelKind(onReels, Boolean(rail), caption.sponsored);
+    recordPixel({
+        check: 'instagram.screen', value: { onReels, rail: Boolean(rail), sponsored: caption.sponsored, account: caption.account ?? null },
+        result: kind,
+    });
     return {
         onReels,
         kind,

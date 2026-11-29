@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 
+import type { PixelRect } from '../agent/evidence.js';
 import { recognizeWords, type OcrWord } from './ocr.js';
 
 export interface AdDetection {
@@ -33,15 +34,16 @@ const REGION = { left: 0, top: 0.5, width: 0.8, height: 0.42 };
 // retry for labels drawn over light-grey content (e.g. a silver chain).
 const WHITE_THRESHOLDS = [215, 235];
 
-async function whiteTextImage(screenshot: Buffer, threshold: number): Promise<Buffer> {
+async function whiteTextImage(screenshot: Buffer, threshold: number): Promise<{ image: Buffer; region: PixelRect }> {
     const { width = 0, height = 0 } = await sharp(screenshot).metadata();
+    const region = {
+        x: Math.round(width * REGION.left),
+        y: Math.round(height * REGION.top),
+        width: Math.round(width * REGION.width),
+        height: Math.round(height * REGION.height),
+    };
     const { data, info } = await sharp(screenshot)
-        .extract({
-            left: Math.round(width * REGION.left),
-            top: Math.round(height * REGION.top),
-            width: Math.round(width * REGION.width),
-            height: Math.round(height * REGION.height),
-        })
+        .extract({ left: region.x, top: region.y, width: region.width, height: region.height })
         .removeAlpha()
         .raw()
         .toBuffer({ resolveWithObject: true });
@@ -51,15 +53,20 @@ async function whiteTextImage(screenshot: Buffer, threshold: number): Promise<Bu
         const whiteness = Math.min(data[offset]!, data[offset + 1]!, data[offset + 2]!);
         mask[index] = whiteness > threshold ? 0 : 255;
     }
-    return sharp(mask, { raw: { width: info.width, height: info.height, channels: 1 } })
+    const image = await sharp(mask, { raw: { width: info.width, height: info.height, channels: 1 } })
         .withMetadata({ density: 300 })
         .png()
         .toBuffer();
+    return { image, region };
 }
 
-/** OCRs the white text of the caption area (handle, caption, hashtags, sound, ad label). */
-export async function readCaptionWords(screenshot: Buffer, threshold = WHITE_THRESHOLDS[0]!): Promise<OcrWord[]> {
-    return recognizeWords(await whiteTextImage(screenshot, threshold));
+/**
+ * OCRs the white text of the caption area (handle, caption, hashtags, sound, ad label).
+ * Word boxes are relative to the caption area (see REGION). `pass` names the read in the frame's evidence.
+ */
+export async function readCaptionWords(screenshot: Buffer, threshold = WHITE_THRESHOLDS[0]!, pass = threshold === WHITE_THRESHOLDS[0] ? 'caption' : 'caption-strict'): Promise<OcrWord[]> {
+    const { image, region } = await whiteTextImage(screenshot, threshold);
+    return recognizeWords(image, undefined, { pass, region, preprocess: `white text: min(R,G,B) > ${threshold} as black on white` });
 }
 
 export function adFromWords(words: readonly OcrWord[]): AdDetection {
@@ -81,5 +88,5 @@ export async function detectAd(screenshot: Buffer): Promise<AdDetection> {
  * first one through readCaptionWords.
  */
 export async function detectAdStrict(screenshot: Buffer): Promise<AdDetection> {
-    return adFromWords(await readCaptionWords(screenshot, WHITE_THRESHOLDS[1]!));
+    return adFromWords(await readCaptionWords(screenshot, WHITE_THRESHOLDS[1]!, 'ad-strict'));
 }

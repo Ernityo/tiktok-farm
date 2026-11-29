@@ -7,7 +7,8 @@
 // AGENT_EARLY_DECIDE=0 waits for the OCR and the checks first (the old order).
 
 import { FrameComparer } from './frame-compare.js';
-import type { DecisionInput, ModelDecision, OpenRouterDecider } from './model.js';
+import type { DecisionRecord } from './dataset.js';
+import { ModelReplyError, type DecisionInput, type ModelDecision, type OpenRouterDecider } from './model.js';
 import type { AgentPlan } from './plan.js';
 import type { AgentSession, Frame, Observation, SessionSummary, StepTrace } from './session.js';
 import { earlyDecideEnabled } from './trace.js';
@@ -25,20 +26,57 @@ function modelInput({ video, image, captionImage, engagement }: Frame): Decision
     return { video, image, captionImage, engagement, isAd: false };
 }
 
-async function decide(decider: OpenRouterDecider, observation: DecisionInput, log: (line: string) => void): Promise<ModelDecision> {
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** A model call that failed twice, with what the attempts sent and got (for the dataset row). */
+class ModelFailure extends Error {
+    constructor(readonly cause: unknown, readonly failedAttempts: string[]) {
+        super(message(cause));
+    }
+}
+
+async function decide(decider: OpenRouterDecider, observation: DecisionInput, log: (line: string) => void): Promise<{ decision: ModelDecision; failedAttempts: string[] }> {
     try {
-        return await decider.decide(observation);
+        return { decision: await decider.decide(observation), failedAttempts: [] };
     } catch (first) {
-        log(`model call failed, retrying: ${first instanceof Error ? first.message : String(first)}`);
-        return decider.decide(observation);
+        log(`model call failed, retrying: ${message(first)}`);
+        try {
+            return { decision: await decider.decide(observation), failedAttempts: [message(first)] };
+        } catch (second) {
+            throw new ModelFailure(second, [message(first)]);
+        }
     }
 }
 
 /** The decision, with when its call started and finished (for the run's step timings). */
-async function timedDecide(decider: OpenRouterDecider, observation: DecisionInput, log: (line: string) => void): Promise<{ decision: ModelDecision; trace: StepTrace }> {
+async function timedDecide(
+    decider: OpenRouterDecider, observation: DecisionInput, log: (line: string) => void,
+): Promise<{ decision: ModelDecision; failedAttempts: string[]; trace: StepTrace }> {
     const start = Date.now();
-    const decision = await decide(decider, observation, log);
-    return { decision, trace: { model: { start, end: Date.now() } } };
+    const { decision, failedAttempts } = await decide(decider, observation, log);
+    return { decision, failedAttempts, trace: { model: { start, end: Date.now() } } };
+}
+
+/** How the model decided, for the video's dataset row. */
+function modelDecisionRecord(decision: ModelDecision, failedAttempts: string[], early: boolean): Extract<DecisionRecord, { by: 'model' }> {
+    return {
+        by: 'model', early,
+        ...(failedAttempts.length ? { failedAttempts } : {}),
+        ...(decision.request ? { request: decision.request } : {}),
+        ...(decision.raw !== undefined ? { response: decision.raw } : {}),
+        modelPlan: decision.plan,
+        ...(decision.foreign ? { foreign: true as const } : {}),
+    };
+}
+
+function modelErrorRecord(error: unknown): DecisionRecord {
+    const failedAttempts = error instanceof ModelFailure ? error.failedAttempts : [];
+    const cause = error instanceof ModelFailure ? error.cause : error;
+    return {
+        by: 'model-error', error: message(cause),
+        ...(failedAttempts.length ? { failedAttempts } : {}),
+        ...(cause instanceof ModelReplyError ? { request: cause.request, ...(cause.raw !== undefined ? { response: cause.raw } : {}) } : {}),
+    };
 }
 
 /** A model skip turned into a short watch (see `skipStreak`). */
@@ -103,7 +141,7 @@ export async function runSession(
                     if (seen) return { summary: await session.stopForVerification(MODEL_SAW_VERIFICATION) };
                 }
                 plan = SKIP;
-                extra = { auto: skipReason };
+                extra = { auto: skipReason }; // the session records it as decided by that rule
             } else {
                 try {
                     const timed = await (started ?? timedDecide(decider, modelInput(observation), log));
@@ -112,12 +150,14 @@ export async function runSession(
                     trace = timed.trace;
                     failures = 0;
                     plan = decision.plan;
-                    extra = { model, modelMs: decision.ms, provider: decision.provider, ...(decision.foreign ? { foreign: true } : {}) };
+                    const record = modelDecisionRecord(decision, timed.failedAttempts, started !== undefined);
+                    extra = { model, modelMs: decision.ms, provider: decision.provider, ...(decision.foreign ? { foreign: true } : {}), decision: record };
                     if (!decision.foreign) {
                         if (plan.watch !== 'skip') skipsInRow = 0;
                         else if (++skipsInRow > maxSkips) {
                             plan = unskip(plan);
                             extra.unskipped = true;
+                            record.unskipped = true;
                             skipsInRow = 0;
                             maxSkips = streakLimit();
                         }
@@ -125,9 +165,9 @@ export async function runSession(
                 } catch (error) {
                     failures += 1;
                     if (failures >= MAX_MODEL_FAILURES) throw error;
-                    log(`model failed twice, skipping this video: ${error instanceof Error ? error.message : String(error)}`);
+                    log(`model failed twice, skipping this video: ${message(error)}`);
                     plan = SKIP;
-                    extra = { auto: 'model-error' };
+                    extra = { auto: 'model-error', decision: modelErrorRecord(error) };
                 }
             }
             const where = observation.place === 'search' ? ' [search]' : '';

@@ -15,6 +15,7 @@ import { INSTAGRAM_COMMENT_SHEET } from '../instagram/comment.js';
 const COMMENT_SHEETS: Record<'facebook' | 'instagram', CommentSheetSpec> = { facebook: FACEBOOK_COMMENT_SHEET, instagram: INSTAGRAM_COMMENT_SHEET };
 import { AGENT_APPS, type AgentApp } from './model.js';
 import type { AgentPlan } from './plan.js';
+import type { DecisionRecord } from './dataset.js';
 import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
 import type { Niche } from '../tiktok/niche.js';
 import { SWIPE_STYLES } from '../devices/swipe-profiles.js';
@@ -42,11 +43,15 @@ function formatRemaining(ms: number): string {
     return `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`;
 }
 
+/** The text Claude was last shown with a video's image, for that video's dataset row. */
+let shownText: string | undefined;
+
 function observationContent(observation: Observation): Content[] {
     const caption = observation.caption ? `caption (OCR, noisy): ${observation.caption}` : 'caption: (none read)';
+    shownText = `video ${observation.video} · ${formatRemaining(observation.remainingMs)} left${observation.isAd ? ' · AD' : ''}\n${engagementText(observation)}\n${caption}`;
     return [
         { type: 'image', data: observation.image.toString('base64'), mimeType: 'image/jpeg' },
-        { type: 'text', text: `video ${observation.video} · ${formatRemaining(observation.remainingMs)} left${observation.isAd ? ' · AD' : ''}\n${engagementText(observation)}\n${caption}` },
+        { type: 'text', text: shownText },
     ];
 }
 
@@ -188,7 +193,12 @@ server.registerTool('doomscroll_step', {
             return { content: [{ type: 'text' as const, text: summaryText(summary) }] };
         }
         const plan = { onNiche: on_niche, watch, likeAtMs: like_at_ms ?? null, save: save ?? false, ...(comment ? { comment } : {}) };
-        const result = await skipAutomatic(session, await session.step(plan));
+        const decision: DecisionRecord = {
+            by: 'mcp',
+            shown: [{ type: 'image', image: 'screen' }, ...(shownText !== undefined ? [{ type: 'text' as const, text: shownText }] : [])],
+            reply: { on_niche, watch, like_at_ms: like_at_ms ?? null, save: save ?? false, comment: comment ?? null },
+        };
+        const result = await skipAutomatic(session, await session.step(plan, { decision }));
         if ('summary' in result) {
             session = undefined;
             return { content: [{ type: 'text' as const, text: summaryText(result.summary) }] };

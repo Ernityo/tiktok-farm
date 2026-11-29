@@ -24,11 +24,12 @@ export function appLaunchSettleMs(random: () => number = Math.random): number {
 // size of the button being tapped.
 export async function tapCoordinate(
     touch: PhoneTouch, x: number, y: number, label: string, options: TapOptions = {},
-): Promise<void> {
+): Promise<{ x: number; y: number }> {
     const { point, actions } = humanTap({ x, y }, options);
     emitTouch({ type: 'tap', x: point.x, y: point.y }, { udid: touch.udid });
     await touch.perform(actions);
     console.log(`Tapped ${label} at (${point.x}, ${point.y}) [target (${x}, ${y})]`);
+    return { x: point.x, y: point.y };
 }
 
 // Swipe with randomized start/end, duration, curved path and speed profile.

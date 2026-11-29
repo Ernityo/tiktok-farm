@@ -64,6 +64,8 @@ export const instagramAdapter: AgentAppAdapter = {
         return {
             ...(screen.progress !== undefined ? { progress: screen.progress } : {}),
             ...(screen.reelId ? { reelId: screen.reelId } : {}),
+            // Read off the same frame anyway: after a like tap, it shows whether it took.
+            ...(screen.like ? { liked: screen.like.liked } : {}),
         };
     },
 

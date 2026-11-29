@@ -16,6 +16,7 @@ import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
 
 import { AGENT_ADAPTERS } from './adapters.js';
 import { DEFAULT_AGENT_MODEL, OpenRouterDecider, systemPrompt, type AgentApp, type ScrollGoal } from './model.js';
+import { buildModelImages, type ModelImageParams } from './model-images.js';
 import { autoSkipReason, engagementAllowance, type AgentPlan } from './plan.js';
 import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
 import { nicheForAccount, type Niche } from '../tiktok/niche.js';
@@ -39,6 +40,9 @@ interface RecordedDecision {
     plan: AgentPlan;
     /** Why the run skipped it without the model ('ad', 'card', 'foreign', 'model-error', ...). */
     auto?: string;
+    /** Dataset rows (docs/dataset.md): the full frame and how the model's images were made from it. */
+    frame?: { file: string };
+    modelInput?: ModelImageParams;
 }
 
 const { values, positionals } = parseArgs({
@@ -107,12 +111,16 @@ for (const model of models) {
             watch = 'skip';
             note = `auto: ${skip}`;
         } else {
-            const image = await optional(`${stem}.jpg`);
+            // Dataset rows keep only the full frame: rebuild the model's images from it. Older runs kept them as files.
+            const frame = recorded.frame && recorded.modelInput ? await optional(path.join(runDir, recorded.frame.file)) : undefined;
+            const images = frame && recorded.modelInput
+                ? await buildModelImages(frame, recorded.modelInput)
+                : { image: await optional(`${stem}.jpg`), captionImage: await optional(`${stem}-caption.jpg`) };
+            const { image, captionImage } = images;
             if (!image) {
                 console.log(`#${String(recorded.video).padStart(3)} (no screenshot)`);
                 continue;
             }
-            const captionImage = await optional(`${stem}-caption.jpg`);
             const judged = index + 1;
             try {
                 const decision = await decider.decide({

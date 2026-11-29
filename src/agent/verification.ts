@@ -50,8 +50,10 @@ export function verificationPhrase(text: string): string | undefined {
 /** Reads the whole screenshot and returns the verification phrase on it, if any. Never throws. */
 export async function findVerification(screenshot: Buffer): Promise<string | undefined> {
     try {
-        const gray = await sharp(screenshot).grayscale().png().toBuffer();
-        const words = await recognizeWords(gray);
+        const { data: gray, info } = await sharp(screenshot).grayscale().png().toBuffer({ resolveWithObject: true });
+        const words = await recognizeWords(gray, undefined, {
+            pass: 'verification', region: { x: 0, y: 0, width: info.width, height: info.height }, preprocess: 'greyscale, whole screen',
+        });
         return verificationPhrase(words.map((word) => word.text).join(' '));
     } catch {
         return undefined;

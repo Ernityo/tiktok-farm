@@ -1,5 +1,7 @@
 import { recognize } from 'node-native-ocr';
 
+import { recordOcr, recording, type PixelRect } from '../agent/evidence.js';
+
 // node-native-ocr@0.4.18 ships a stale .d.ts declaring an `output` option,
 // but the installed runtime (src/index.js) actually reads `format` — confirmed
 // by reading the package source directly and testing both against a real
@@ -42,10 +44,29 @@ export function parseTsv(tsv: string, minConfidence = MIN_CONFIDENCE): OcrWord[]
     return words;
 }
 
-/** `minConfidence` lower than the default only when the words are then matched against a known list. */
-export async function recognizeWords(image: Buffer, minConfidence = MIN_CONFIDENCE): Promise<OcrWord[]> {
+/** What a check's OCR pass read, for the frame's dataset row (src/agent/evidence.ts). */
+export interface OcrPassInfo {
+    pass: string;
+    /** Where `image` sits in the frame, in frame pixels: word boxes are recorded in frame pixels. */
+    region: PixelRect;
+    preprocess: string;
+}
+
+/**
+ * `minConfidence` lower than the default only when the words are then matched against a known list.
+ * With `pass`, every word (down to confidence 0) is also recorded in the frame's evidence, if one is being collected.
+ */
+export async function recognizeWords(image: Buffer, minConfidence = MIN_CONFIDENCE, pass?: OcrPassInfo): Promise<OcrWord[]> {
+    const started = Date.now();
     const tsv = await recognizeRaw(image, { format: 'tsv' });
-    return parseTsv(tsv, minConfidence);
+    if (!pass || !recording()) return parseTsv(tsv, minConfidence);
+    const all = parseTsv(tsv, 0);
+    const { x, y } = pass.region;
+    recordOcr({
+        ...pass, minConfidence, ms: Date.now() - started,
+        words: all.map((word) => ({ text: word.text, box: [word.x + x, word.y + y, word.width, word.height], confidence: word.confidence })),
+    });
+    return all.filter((word) => word.confidence >= minConfidence);
 }
 
 function normalizeHandle(handle: string): string {

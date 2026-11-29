@@ -1,5 +1,7 @@
 import sharp from 'sharp';
 
+import { recordPixel, recordTemplate, round } from '../agent/evidence.js';
+
 export interface EngagementControls {
     like: { x: number; y: number };
     comment: { x: number; y: number };
@@ -245,7 +247,13 @@ export async function detectEngagementControls(
             }
         }
     }
-    if (!best) return;
+    if (!best) {
+        recordTemplate({
+            check: 'tiktok.rail', template: 'tiktok/heart+comment+bookmark', x: -1, y: -1, score: -1, threshold: MIN_RAIL_CONFIDENCE, passed: false,
+            search: [x0, y0, x1, y1],
+        });
+        return;
+    }
     const toPoint = ([col, row]: [number, number]) => ({
         x: Math.round((x0 + col * STEP) / scale),
         y: Math.round((y0 + row * STEP) / scale),
@@ -254,12 +262,23 @@ export async function detectEngagementControls(
     const stateRadius = Math.round(STATE_RADIUS_PT * scale);
     const [heartX, heartY] = toPixel(best.heart);
     const [bookmarkX, bookmarkY] = toPixel(best.bookmark);
+    const [commentX, commentY] = toPixel(best.comment);
+    const scoreAt = (map: ScoreMap, [col, row]: [number, number]) => map.scores[row * map.cols + col]!;
+    for (const [name, map, at, x, y] of [
+        ['heart', hearts, best.heart, heartX, heartY], ['comment', comments, best.comment, commentX, commentY], ['bookmark', bookmarks, best.bookmark, bookmarkX, bookmarkY],
+    ] as const) {
+        recordTemplate({ check: `tiktok.rail.${name}`, template: `tiktok/${name}`, x, y, score: scoreAt(map, at), threshold: MIN_RAIL_CONFIDENCE, passed: true, search: [x0, y0, x1, y1] });
+    }
+    const likedShare = colorShare(image, heartX, heartY, stateRadius, isLikedRed);
+    const savedShare = colorShare(image, bookmarkX, bookmarkY, stateRadius, isSavedYellow);
+    recordPixel({ check: 'tiktok.likedRed', value: round(likedShare), threshold: STATE_MIN_SHARE, result: likedShare >= STATE_MIN_SHARE, at: { x: heartX, y: heartY } });
+    recordPixel({ check: 'tiktok.savedYellow', value: round(savedShare), threshold: STATE_MIN_SHARE, result: savedShare >= STATE_MIN_SHARE, at: { x: bookmarkX, y: bookmarkY } });
     return {
         like: toPoint(best.heart),
         comment: toPoint(best.comment),
         save: toPoint(best.bookmark),
         confidence: best.confidence,
-        liked: colorShare(image, heartX, heartY, stateRadius, isLikedRed) >= STATE_MIN_SHARE,
-        saved: colorShare(image, bookmarkX, bookmarkY, stateRadius, isSavedYellow) >= STATE_MIN_SHARE,
+        liked: likedShare >= STATE_MIN_SHARE,
+        saved: savedShare >= STATE_MIN_SHARE,
     };
 }

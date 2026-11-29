@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 
+import { recordPixel, recordTemplate, round } from '../agent/evidence.js';
 import { bestMatch as bestMatchStep, edges, loadTemplate as loadSharedTemplate, toGray, type Gray, type Match, type Template } from '../agent/icon-match.js';
 
 export interface ReelsControls {
@@ -44,8 +45,14 @@ function loadTemplate(name: TemplateName, scale: number): Promise<Template> {
     return loadSharedTemplate(TEMPLATE_DIR, name, scale, TEMPLATE_SCALE);
 }
 
-function bestMatch(image: Gray, template: Template, x0: number, x1: number, y0: number, y1: number): Match {
-    return bestMatchStep(image, template, x0, x1, y0, y1, STEP);
+/** The best match, recorded in the frame's evidence under `check` (see src/agent/evidence.ts). */
+function bestMatch(image: Gray, template: Template, x0: number, x1: number, y0: number, y1: number, record: { check: string; name: TemplateName; threshold: number }): Match {
+    const match = bestMatchStep(image, template, x0, x1, y0, y1, STEP);
+    recordTemplate({
+        check: record.check, template: `facebook/${record.name}`, ...match, threshold: record.threshold, passed: match.score >= record.threshold,
+        search: [x0, y0, x1, y1],
+    });
+    return match;
 }
 
 /** Share of blue pixels in a square of ±radius px around (cx, cy). */
@@ -83,11 +90,11 @@ export async function detectReelsControls(screenshot: Buffer, scale: number): Pr
     // Rail column: the right ~12% of the screen; comment bubble in the middle band.
     const x0 = Math.floor(width * 0.86);
     const x1 = Math.ceil(width * 0.98);
-    const comment = bestMatch(image, commentT, x0, x1, Math.floor(height * 0.4), Math.ceil(height * 0.8));
+    const comment = bestMatch(image, commentT, x0, x1, Math.floor(height * 0.4), Math.ceil(height * 0.8), { check: 'facebook.rail.comment', name: 'comment', threshold: MIN_RAIL_SCORE });
     if (comment.score < MIN_RAIL_SCORE) return;
     const shareY = Math.round(comment.y + SHARE_GAP_PT * scale);
     const slack = Math.round(6 * scale);
-    const share = bestMatch(image, shareT, comment.x - slack, comment.x + slack, shareY - slack, shareY + slack);
+    const share = bestMatch(image, shareT, comment.x - slack, comment.x + slack, shareY - slack, shareY + slack, { check: 'facebook.rail.share', name: 'share', threshold: MIN_RAIL_SCORE });
     if (share.score < MIN_RAIL_SCORE) return;
 
     const likeTop = Math.round(comment.y - LIKE_GAP_MAX_PT * scale);
@@ -102,6 +109,10 @@ export async function detectReelsControls(screenshot: Buffer, scale: number): Pr
         const value = blueShare(rgb, width, height, channels, comment.x, y, discRadius);
         if (value >= 0.4 && (!disc || value > disc.share)) disc = { y, share: value };
     }
+    recordPixel({
+        check: 'facebook.likedDisc', value: disc ? { y: disc.y, blueShare: round(disc.share) } : null, threshold: 0.4, result: Boolean(disc),
+        at: { x: comment.x, y: likeTop },
+    });
     if (disc) {
         // The white thumb fills the disc's centre, so the bluest window sits
         // off-centre. Use the middle of the blue rows in the column instead.
@@ -119,7 +130,7 @@ export async function detectReelsControls(screenshot: Buffer, scale: number): Pr
         return { like: toPoint(comment.x, centreY), comment: toPoint(comment.x, comment.y), liked: true, confidence: railScore };
     }
 
-    const like = bestMatch(image, likeT, comment.x - slack, comment.x + slack, likeTop, likeBottom);
+    const like = bestMatch(image, likeT, comment.x - slack, comment.x + slack, likeTop, likeBottom, { check: 'facebook.rail.like', name: 'like', threshold: MIN_LIKE_SCORE });
     if (like.score < MIN_LIKE_SCORE) return;
     return {
         like: toPoint(like.x, like.y),
@@ -150,6 +161,8 @@ export async function detectTranslatedCaption(screenshot: Buffer, scale: number)
     const cx = Math.round(SHOW_ORIGINAL_CENTRE_X_PT * scale);
     const slack = Math.round(6 * scale);
     // Caption block: below the middle of the video, above the tab bar.
-    const match = bestMatch(image, template, cx - slack, cx + slack, Math.floor(height * 0.5), Math.ceil(height * 0.92));
+    const match = bestMatch(image, template, cx - slack, cx + slack, Math.floor(height * 0.5), Math.ceil(height * 0.92), {
+        check: 'facebook.showOriginal', name: 'show-original', threshold: MIN_SHOW_ORIGINAL_SCORE,
+    });
     return { translated: match.score >= MIN_SHOW_ORIGINAL_SCORE, score: match.score };
 }

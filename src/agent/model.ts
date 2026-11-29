@@ -241,6 +241,18 @@ export function parseReply(text: string, random: () => number = Math.random): { 
     };
 }
 
+/** Which model image an image part of the request carried (see ModelImageParams in session.ts). */
+export type ModelImageRef = 'screen' | 'caption';
+
+/**
+ * The request as sent, with each image replaced by `{ image: 'screen' | 'caption' }`:
+ * the row's `modelInput` says how to rebuild it from the full frame.
+ */
+export interface ModelRequestRecord {
+    endpoint: string;
+    body: Record<string, unknown>;
+}
+
 export interface ModelDecision {
     plan: AgentPlan;
     /** The video is not in the account's language (so the plan is a skip). */
@@ -249,6 +261,49 @@ export interface ModelDecision {
     verification?: true;
     ms: number;
     provider?: string;
+    /** What was sent, images by reference (for the dataset row). */
+    request?: ModelRequestRecord;
+    /** The model's reply text, as received. */
+    raw?: string;
+}
+
+/** An answer that came back but could not be read as a plan; keeps what was sent and received. */
+export class ModelReplyError extends Error {
+    constructor(message: string, readonly request: ModelRequestRecord, readonly raw: string | undefined, readonly ms: number, readonly provider?: string) {
+        super(message);
+        this.name = 'ModelReplyError';
+    }
+}
+
+/**
+ * The OpenRouter request body for one video. `image` turns each model image
+ * into its message part: a data URL to send, a reference to record.
+ */
+export function requestBody(
+    model: string, system: string, observation: DecisionInput,
+    image: (ref: ModelImageRef, bytes: Buffer) => Record<string, unknown>,
+): Record<string, unknown> {
+    return {
+        model,
+        // Room for a short comment on top of the plan.
+        max_tokens: 160,
+        temperature: 0.2,
+        reasoning: { enabled: false },
+        // Route to the provider currently answering fastest.
+        provider: { sort: 'latency' },
+        response_format: { type: 'json_object' },
+        messages: [
+            { role: 'system', content: system },
+            {
+                role: 'user',
+                content: [
+                    image('screen', observation.image),
+                    ...(observation.captionImage ? [image('caption', observation.captionImage)] : []),
+                    { type: 'text', text: userText(observation) },
+                ],
+            },
+        ],
+    };
 }
 
 export class OpenRouterDecider {
@@ -260,33 +315,17 @@ export class OpenRouterDecider {
 
     async decide(observation: DecisionInput): Promise<ModelDecision> {
         const started = performance.now();
+        const request: ModelRequestRecord = {
+            endpoint: ENDPOINT,
+            body: requestBody(this.model, this.system, observation, (ref) => ({ type: 'image_url', image: ref })),
+        };
         const response = await fetch(ENDPOINT, {
             method: 'POST',
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                model: this.model,
-                // Room for a short comment on top of the plan.
-                max_tokens: 160,
-                temperature: 0.2,
-                reasoning: { enabled: false },
-                // Route to the provider currently answering fastest.
-                provider: { sort: 'latency' },
-                response_format: { type: 'json_object' },
-                messages: [
-                    { role: 'system', content: this.system },
-                    {
-                        role: 'user',
-                        content: [
-                            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${observation.image.toString('base64')}` } },
-                            ...(observation.captionImage
-                                ? [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${observation.captionImage.toString('base64')}` } }]
-                                : []),
-                            { type: 'text', text: userText(observation) },
-                        ],
-                    },
-                ],
-            }),
+            body: JSON.stringify(requestBody(this.model, this.system, observation, (_ref, bytes) => ({
+                type: 'image_url', image_url: { url: `data:image/jpeg;base64,${bytes.toString('base64')}` },
+            }))),
         });
         const body = await response.json() as {
             choices?: Array<{ message?: { content?: string } }>;
@@ -294,7 +333,18 @@ export class OpenRouterDecider {
             error?: { message?: string };
         };
         if (!response.ok) throw new Error(`OpenRouter ${response.status}: ${body.error?.message ?? 'request failed'}`);
-        const { plan, foreign, verification } = parseReply(body.choices?.[0]?.message?.content ?? '');
-        return { plan, foreign, ...(verification ? { verification } : {}), ms: Math.round(performance.now() - started), ...(body.provider ? { provider: body.provider } : {}) };
+        const raw = body.choices?.[0]?.message?.content;
+        const ms = Math.round(performance.now() - started);
+        let parsed: ReturnType<typeof parseReply>;
+        try {
+            parsed = parseReply(raw ?? '');
+        } catch (error) {
+            throw new ModelReplyError(`unreadable reply: ${error instanceof Error ? error.message : String(error)}`, request, raw, ms, body.provider);
+        }
+        const { plan, foreign, verification } = parsed;
+        return {
+            plan, foreign, ...(verification ? { verification } : {}), ms, ...(body.provider ? { provider: body.provider } : {}),
+            request, ...(raw !== undefined ? { raw } : {}),
+        };
     }
 }

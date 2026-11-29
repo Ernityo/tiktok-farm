@@ -97,6 +97,6 @@ export class FrameComparer {
             this.log(`  model, MJPEG vs /screenshot:                 ${pair('acted', 'png')}`);
         }
         const grab = rows.map((r) => r.png.grabMs).sort((a, b) => a - b);
-        this.log(`  /screenshot grab median ${grab[Math.floor(grab.length / 2)]} ms; frames in compare.jsonl and NNNN.jpg / NNNN-png.jpg`);
+        this.log(`  /screenshot grab median ${grab[Math.floor(grab.length / 2)]} ms; frames in compare.jsonl and NNNN.jpg (full MJPEG frame) / NNNN-png.jpg (model image of the /screenshot)`);
     }
 }
