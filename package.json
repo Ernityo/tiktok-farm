@@ -25,8 +25,7 @@
     "./worker": "./src/scheduler/worker.ts"
   },
   "scripts": {
-    "appium": "APPIUM_HOME=.appium2 node node_modules/appium/index.js --address 127.0.0.1 --base-path / --port 4725 --log-level info",
-    "appium:install-driver": "APPIUM_HOME=.appium2 appium driver install xcuitest@7.26.3",
+    "wda:fetch-source": "APPIUM_HOME=.appium2 appium driver install xcuitest@7.26.3",
     "wda:prepare": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/wda/prepare.ts",
     "wda:service": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/wda-service.ts",
     "db:up": "docker compose up -d --wait postgres",
@@ -35,7 +34,7 @@
     "db:setup": "node --env-file-if-exists=.env --import tsx src/database/setup.ts",
     "worker": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/scheduler/worker.ts",
     "web": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/api/server.ts",
-    "start:all": "concurrently --names appium,wda,worker,web --prefix-colors blue,magenta,yellow,green --kill-others-on-fail \"npm:appium\" \"npm:wda:service\" \"npm:worker\" \"npm:web\"",
+    "start:all": "concurrently --names wda,worker,web --prefix-colors magenta,yellow,green --kill-others-on-fail \"npm:wda:service\" \"npm:worker\" \"npm:web\"",
     "build:web": "tsc -p tsconfig.web.json",
     "preweb": "npm run build:web",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
@@ -72,7 +71,6 @@
     "pg": "^8.23.0",
     "pg-boss": "^12.27.0",
     "sharp": "^0.35.3",
-    "webdriverio": "9.31.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -91,8 +89,6 @@
     "esbuild@0.28.2": true,
     "appium": false,
     "core-js": false,
-    "edgedriver": false,
-    "geckodriver": false,
     "fsevents": false
   }
 }

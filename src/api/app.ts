@@ -432,7 +432,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         const registered = (await loadRegisteredDevices()).find(({ udid }) => udid === request.params.udid);
         if (!registered) return reply.code(404).send({ error: 'Device is not registered' });
         // Prefer the real per-device state the wda-service supervisor tracks
-        // (physical, wda, appium, retryCount, message).
+        // (physical, wda, retryCount, message).
         try {
             const response = await requestWdaService('/devices', { timeoutMs: 2_000 });
             if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -451,7 +451,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         const port = registered.wdaLocalPort ?? 8100;
         const fallback: DeviceConnectionStatus = {
             udid: registered.udid, physical: connected ? 'connected' : 'disconnected',
-            wda: wda ? 'error' : connected ? 'connecting' : 'disconnected', appium: 'unavailable',
+            wda: wda ? 'error' : connected ? 'connecting' : 'disconnected',
             managed: false,
             message: wda ? `A WDA answers on port ${port}, but the WDA service is not running to confirm it is this phone's; start npm run wda:service`
                 : connected ? 'Waiting for WDA' : 'Reconnect the USB cable',

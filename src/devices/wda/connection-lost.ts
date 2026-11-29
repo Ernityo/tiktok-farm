@@ -1,7 +1,7 @@
 const CONNECTION_LOST = /ECONNREFUSED|ECONNRESET|socket hang up|other side closed|Could not proxy command to the remote server/i;
 
 /**
- * True when an Appium/WDA error means the local WDA port forward went away
+ * True when a WDA error means the local WDA port forward went away
  * (WDA exited on the phone), as opposed to a slow or failed command. Looks
  * through `cause` too: a direct WDA request fails with "fetch failed" and
  * keeps the socket error there.

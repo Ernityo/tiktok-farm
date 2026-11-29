@@ -30,6 +30,8 @@ function run(command: string, args: string[], options: SpawnOptions = {}): Promi
 
 const workspaceRoot = process.cwd();
 const packageRoot = fileURLToPath(new URL('../../../', import.meta.url));
+// WDA's source sits inside an Appium XCUITest driver install, fetched once with
+// npm run wda:fetch-source. Only the source is used: Appium itself never runs.
 const driverPath = path.resolve(process.env.XCUITEST_DRIVER_PATH
     ?? '.appium2/node_modules/appium-xcuitest-driver');
 const wdaRoot = path.join(driverPath, 'node_modules/appium-webdriveragent');

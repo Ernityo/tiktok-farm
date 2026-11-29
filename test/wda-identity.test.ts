@@ -116,7 +116,7 @@ test('WDA_IDENTITY_CHECK=off is the only way to skip the check', () => {
 });
 
 const readyStatus = (extra: Partial<DeviceConnectionStatus> = {}): DeviceConnectionStatus => ({
-    udid: UDID, physical: 'connected', wda: 'ready', appium: 'ready', managed: true,
+    udid: UDID, physical: 'connected', wda: 'ready', managed: true,
     message: 'WDA is ready', retryCount: 0, updatedAt: '', wdaLaunchMarker: MARKER, ...extra,
 });
 const URL_8310 = 'http://127.0.0.1:8310';

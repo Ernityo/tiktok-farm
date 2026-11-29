@@ -3,7 +3,6 @@ export {};
 interface DeviceConnectionStatus {
     physical: 'connected' | 'disconnected';
     wda: 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
-    appium: 'ready' | 'unavailable';
     message: string;
 }
 
@@ -363,8 +362,7 @@ async function pollConnection(reloadWhenReady = false): Promise<void> {
             setStatus('Phone connected', 'ready');
             return;
         }
-        const appium = connection.appium === 'ready' ? '' : ' Appium is unavailable.';
-        setStatus(`${connection.message}.${appium}`.replace('..', '.'), connection.wda === 'error' ? 'error' : '');
+        setStatus(`${connection.message}.`.replace('..', '.'), connection.wda === 'error' ? 'error' : '');
         connectionPoll = window.setTimeout(() => void pollConnection(reloadWhenReady), 2_000);
     } catch (error) {
         setStatus(errorMessage(error), 'error');

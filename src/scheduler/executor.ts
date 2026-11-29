@@ -13,18 +13,8 @@ import type { PluginRegistry } from '../registry.js';
 import type { TaskExecutionResult } from '../types.js';
 import type { SchedulerRepository } from './repository.js';
 
-async function endpointReady(url: string): Promise<boolean> {
-    try {
-        return (await fetch(url, { signal: AbortSignal.timeout(3_000) })).ok;
-    } catch {
-        return false;
-    }
-}
-
 async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevice, signal: AbortSignal): Promise<Device> {
     const wdaPort = registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100);
-    const appiumHost = process.env.APPIUM_HOST ?? '127.0.0.1';
-    const appiumPort = Number(process.env.APPIUM_PORT ?? 4725);
     let lastProblem = 'device is offline';
     while (Date.now() <= execution.deadlineAt.getTime()) {
         if (signal.aborted) throw new Error('Execution stopped while waiting for the device');
@@ -33,7 +23,6 @@ async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevi
         const wdaProblem = device ? await checkWdaTarget(device.udid, `http://127.0.0.1:${wdaPort}`) : undefined;
         if (!device) lastProblem = 'device is offline';
         else if (wdaProblem) lastProblem = wdaProblem;
-        else if (!await endpointReady(`http://${appiumHost}:${appiumPort}/status`)) lastProblem = `Appium is unavailable on port ${appiumPort}`;
         else return device;
         await new Promise((resolve) => setTimeout(resolve, 5_000));
     }
@@ -44,7 +33,7 @@ function mjpegUrlFor(registered: RegisteredDevice): string {
     return `http://127.0.0.1:${registered.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`;
 }
 
-function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation {
+export function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation {
     const udid = registered.udid;
     const remote = new WdaRemoteControl({
         deviceUdid: udid,
@@ -52,16 +41,10 @@ function deviceAutomation(registered: RegisteredDevice, passcode: string | undef
         mjpegUrl: mjpegUrlFor(registered),
         passcode,
     });
-    const appRequest = async (pathname: string, bundleId: string): Promise<void> => {
-        await remote.request(pathname, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ bundleId }),
-        });
-    };
     return {
-        activateApp: (bundleId) => appRequest('/wda/apps/launch', bundleId),
-        terminateApp: (bundleId) => appRequest('/wda/apps/terminate', bundleId),
+        // WDA's app routes need a session: these use the open one or a short-lived one without an app.
+        activateApp: (bundleId) => remote.activateApp(udid, bundleId),
+        terminateApp: async (bundleId) => { await remote.terminateApp(udid, bundleId); },
         pause: (milliseconds, signal) => new Promise((resolve, reject) => {
             if (signal?.aborted) return reject(signal.reason);
             const onAbort = () => { clearTimeout(timer); reject(signal!.reason); };

@@ -144,7 +144,6 @@ export class WdaServiceClient implements DeviceConnections {
                     udid: device.udid,
                     physical: previous?.physical ?? 'disconnected',
                     wda: 'error',
-                    appium: 'unavailable',
                     managed: false,
                     message,
                     retryCount: previous?.retryCount ?? 0,

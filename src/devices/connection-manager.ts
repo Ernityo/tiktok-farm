@@ -5,13 +5,11 @@ import { discoverConnectedDeviceUdids } from './discovery.js';
 import { activeDevices, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
 
 export type DeviceConnectionPhase = 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
-export type AppiumConnectionPhase = 'ready' | 'unavailable';
 
 export interface DeviceConnectionStatus {
     udid: string;
     physical: 'connected' | 'disconnected';
     wda: DeviceConnectionPhase;
-    appium: AppiumConnectionPhase;
     managed: boolean;
     message: string;
     retryCount: number;
@@ -116,7 +114,6 @@ export class DeviceConnectionManager implements DeviceConnections {
     private timer?: NodeJS.Timeout;
     private running = false;
     private closing = false;
-    private appium: AppiumConnectionPhase = 'unavailable';
 
     constructor(options: ManagerOptions = {}) {
         this.loadDevices = options.loadDevices ?? loadRegisteredDevices;
@@ -152,12 +149,7 @@ export class DeviceConnectionManager implements DeviceConnections {
         if (this.running || this.closing) return;
         this.running = true;
         try {
-            const [allDevices, connected, appiumReady] = await Promise.all([
-                this.loadDevices(),
-                this.connectedUdids(),
-                this.endpointReady(`http://${process.env.APPIUM_HOST ?? '127.0.0.1'}:${Number(process.env.APPIUM_PORT ?? 4725)}/status`),
-            ]);
-            this.appium = appiumReady ? 'ready' : 'unavailable';
+            const [allDevices, connected] = await Promise.all([this.loadDevices(), this.connectedUdids()]);
             // Disabled devices are supervised exactly like unregistered ones:
             // their WDA child is stopped and their runtime forgotten.
             const devices = activeDevices(allDevices);
@@ -228,7 +220,6 @@ export class DeviceConnectionManager implements DeviceConnections {
                 udid: device.udid,
                 physical: 'disconnected',
                 wda: 'disconnected',
-                appium: this.appium,
                 managed: true,
                 message: 'Checking USB connection',
                 retryCount: 0,
@@ -242,12 +233,11 @@ export class DeviceConnectionManager implements DeviceConnections {
     private update(runtime: RuntimeState, wda: DeviceConnectionPhase, message: string, marker?: string): void {
         const wdaLaunchMarker = wda === 'ready' ? marker : undefined;
         if (runtime.status.wda === wda && runtime.status.message === message
-            && runtime.status.appium === this.appium && runtime.status.wdaLaunchMarker === wdaLaunchMarker) return;
+            && runtime.status.wdaLaunchMarker === wdaLaunchMarker) return;
         const { wdaLaunchMarker: _previous, ...rest } = runtime.status;
         runtime.status = {
             ...rest,
             wda,
-            appium: this.appium,
             message,
             updatedAt: new Date(this.now()).toISOString(),
             ...(wdaLaunchMarker ? { wdaLaunchMarker } : {}),

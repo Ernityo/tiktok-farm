@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { appSessionCapabilities, openAppSession } from '../src/devices/wda-app-session.js';
 import { AppState, RemoteDeviceError, WdaRemoteControl } from '../src/devices/wda-remote.js';
+import { deviceAutomation } from '../src/scheduler/executor.js';
 
 interface Sent { method: string; path: string; body: unknown }
 
@@ -205,4 +209,53 @@ test('openAppSession surfaces WDA failing to launch the app', async () => {
             : undefined,
     });
     await assert.rejects(openAppSession(remote, 'udid-1', 'com.example.app', { launch: true }), /Cannot launch com\.example\.app/);
+});
+
+test('the plugin automation activates and terminates apps through a WDA session', async (t) => {
+    const sent: Sent[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+        const pathname = new URL(url).pathname;
+        sent.push({ method: init?.method ?? 'GET', path: pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        if (pathname === '/status') return Response.json({ value: {}, sessionId: 'S1' });
+        return Response.json({ value: true });
+    });
+    const automation = deviceAutomation({ udid: 'udid-1', wdaLocalPort: 8310 } as never, undefined);
+    await automation.activateApp('com.example.app');
+    await automation.terminateApp('com.example.app');
+    assert.deepEqual(calls(sent), [
+        'GET /status', 'POST /session/S1/wda/apps/activate',
+        'GET /status', 'POST /session/S1/wda/apps/terminate',
+    ]);
+});
+
+test('nothing in src/ uses Appium or webdriverio', async () => {
+    const ROOT = fileURLToPath(new URL('../', import.meta.url));
+    async function files(directory: string): Promise<string[]> {
+        const entries = await readdir(directory, { withFileTypes: true });
+        const nested = await Promise.all(entries.map((entry) => {
+            const full = path.join(directory, entry.name);
+            if (entry.isDirectory()) return files(full);
+            return Promise.resolve(/\.(ts|js)$/.test(entry.name) ? [full] : []);
+        }));
+        return nested.flat();
+    }
+    const offenders: string[] = [];
+    for (const file of [...await files(path.join(ROOT, 'src')), ...await files(path.join(ROOT, 'static/dashboard/ts'))]) {
+        const lines = (await readFile(file, 'utf8')).split('\n');
+        lines.forEach((line, index) => {
+            if (/^\s*(\/\/|\*)/.test(line)) return;
+            // appium-ios-device (usbmux) and the WDA source path inside .appium2 are not Appium.
+            if (/webdriverio|['"]appium['"]|APPIUM_(PORT|HOST)|appium:|appium-keepalive|\bdriver\.(pause|execute|updateSettings|deleteSession)\b/.test(line)) {
+                offenders.push(`${path.relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
+            }
+        });
+    }
+    assert.deepEqual(offenders, []);
+
+    const manifest = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')) as {
+        dependencies: Record<string, string>; scripts: Record<string, string>;
+    };
+    assert.equal(manifest.dependencies.webdriverio, undefined, 'webdriverio is not a dependency');
+    assert.equal(manifest.scripts.appium, undefined, 'no npm run appium');
+    assert.doesNotMatch(manifest.scripts['start:all'] ?? '', /appium/);
 });

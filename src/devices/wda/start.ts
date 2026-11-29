@@ -192,7 +192,7 @@ function observeOutput(chunk: Buffer, stderr: boolean): void {
 }
 
 async function startRunner(): Promise<void> {
-    // Name whoever holds our ports before trying to bind them; Appium's own
+    // Name whoever holds our ports before trying to bind them; appium-ios-device's own
     // error only says "occupied", and only looks at 127.0.0.1.
     const clash = (await portChecks()).map((check) => portOwnershipProblem(check, process.pid)).find(Boolean);
     if (clash) throw new Error(clash);
