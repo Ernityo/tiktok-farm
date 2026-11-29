@@ -34,7 +34,8 @@ Fastify app on `WEB_PORT` (default 3000).
   assets, remote control).
 - Live device screen: `GET /api/devices/:udid/remote/stream` proxies the
   phone's MJPEG feed (used on the device page; the device **grid** uses
-  periodic `…/remote/screenshot` stills instead). The proxy aborts the
+  periodic `…/remote/screenshot` stills instead, captured like everything
+  else: see *Screen capture* below). The proxy aborts the
   upstream feed when the browser disconnects. `POST …/remote/action` forwards
   tap/swipe to WDA.
 - Loads plugins (`PHONE_FARM_PLUGINS`) and the auth provider
@@ -109,6 +110,22 @@ probe one link (Xcode selected, device visible over usbmux, a signing identity
 present, the DDI mounted, WDA reachable) and surface a specific fix before the
 device is written to `devices.json`. `wda:prepare` is the same signing step
 without the UI, for scripted or bulk (`--all`) setup.
+
+## Screen capture
+
+Everything that reads the phone screen (agent sessions, MCP `phone_look`,
+the plugin scripts, registration, the dashboard's `…/remote/screenshot`)
+calls `WdaRemoteControl.captureScreen` (`src/devices/screen-capture.ts`):
+one JPEG frame off WDA's MJPEG server, opened and closed per capture
+(~40-70 ms), else WDA `/screenshot` (a PNG, ~400 ms). The first capture is a
+`/screenshot`, and a frame is only used when it has the same pixel size as
+it, because OCR crops, templates and pixel checks work in screenshot pixels.
+A failed or wrong-size frame falls back to `/screenshot` (warned once) and
+leaves the stream alone for 10 s. Agent sessions also set the stream to full
+resolution (`mjpegScalingFactor` 100) and put WDA's settings back after.
+Two things stay on lossless `/screenshot`: the on-screen keyboard, compared
+key by key with PNG references, and `phone_screenshot` saving a `.png`
+(fixtures, keyboard references).
 
 ## Data & state
 

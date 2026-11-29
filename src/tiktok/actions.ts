@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Browser } from 'webdriverio';
 
 import {
-    emitTouch, humanSwipe, humanTap, swipeTouch,
+    emitTouch, humanSwipe, humanTap, imageExtension, swipeTouch,
     type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type WdaRemoteControl,
 } from '@git-agni/phone-farm-core';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
@@ -81,7 +81,7 @@ export async function switchTikTokAccount(
     await driver.pause(2000);
 
     const { scale } = await remote.getScreenInfo(udid);
-    const profileWords = await recognizeWords(await remote.getScreenshot(udid));
+    const profileWords = await recognizeWords(await remote.captureScreen(udid));
 
     if (findHandleMatch(profileWords, targetHandle)) {
         console.log(`Already on TikTok account ${targetHandle}`);
@@ -94,7 +94,7 @@ export async function switchTikTokAccount(
     for (let attempt = 1; attempt <= MAX_SWITCHER_OPEN_ATTEMPTS && !opened; attempt += 1) {
         await tapCoordinate(touch, coords.switcherTriggerX, coords.switcherTriggerY, `Account switcher (attempt ${attempt})`);
         await driver.pause(1500);
-        switcherWords = await recognizeWords(await remote.getScreenshot(udid));
+        switcherWords = await recognizeWords(await remote.captureScreen(udid));
         opened = switcherIsOpen(switcherWords);
     }
     if (!opened) {
@@ -115,11 +115,12 @@ export async function switchTikTokAccount(
     await tapCoordinate(touch, coords.profileTabX, coords.profileTabY, 'Profile tab (verify)');
     await driver.pause(1000);
 
-    const verifyWords = await recognizeWords(await remote.getScreenshot(udid));
+    const verifyWords = await recognizeWords(await remote.captureScreen(udid));
     if (!findHandleMatch(verifyWords, targetHandle)) {
-        const screenshotPath = path.resolve('.wda', `account-switch-failed-${udid}.png`);
+        const screenshot = await remote.captureScreen(udid);
+        const screenshotPath = path.resolve('.wda', `account-switch-failed-${udid}.${imageExtension(screenshot)}`);
         await mkdir(path.dirname(screenshotPath), { recursive: true });
-        await writeFile(screenshotPath, await remote.getScreenshot(udid));
+        await writeFile(screenshotPath, screenshot);
         throw new Error(`Switched but could not confirm TikTok account "${targetHandle}" is active afterward. Screenshot saved to ${screenshotPath}`);
     }
     console.log(`Confirmed active TikTok account: ${targetHandle}`);

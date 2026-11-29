@@ -55,25 +55,21 @@ const SETTLE_MS = envInteger('AGENT_SETTLE_MS', 0, 0, 5000);
 /** Width of the JPEG sent to the model; smaller = fewer tokens. */
 const IMAGE_WIDTH = envInteger('AGENT_IMAGE_WIDTH', 384, 160, 1200);
 const IMAGE_QUALITY = envInteger('AGENT_IMAGE_QUALITY', 60, 20, 95);
-/**
- * Where screenshots come from. 'mjpeg' (default): one frame off WDA's MJPEG
- * server, opened per screenshot and closed right after (full-res JPEG, no
- * re-encode; ~40 ms vs ~390 ms on Facebook); falls back to /screenshot if the
- * stream fails. 'screenshot': WDA /screenshot (a full-res PNG re-encoded on
- * the phone, then base64).
+/*
+ * Screenshots are MJPEG frames, falling back to /screenshot
+ * (WdaRemoteControl.captureScreen, src/devices/screen-capture.ts). connectApp
+ * sets the stream to full resolution with these for the session.
  */
-const FRAME_SOURCE = process.env.AGENT_FRAME_SOURCE === 'screenshot' ? 'screenshot' : 'mjpeg';
 /** JPEG quality of MJPEG frames; the OCR and pixel checks read them at full resolution. */
 const FRAME_QUALITY = envInteger('AGENT_FRAME_QUALITY', 80, 30, 100);
 /** WDA only captures while a client is connected; a high rate just shortens the wait for the next tick. */
 const FRAME_RATE = 30;
-const FRAME_TIMEOUT_MS = 2000;
 /**
- * AGENT_FRAME_COMPARE=1 (with MJPEG frames): also take a /screenshot right
- * after each video's frame and read it the same way, so the runner can judge
- * both (src/agent/frame-compare.ts). Slows each video by the extra grab.
+ * AGENT_FRAME_COMPARE=1: also take a /screenshot right after each video's
+ * frame and read it the same way, so the runner can judge both
+ * (src/agent/frame-compare.ts). Slows each video by the extra grab.
  */
-const FRAME_COMPARE = process.env.AGENT_FRAME_COMPARE === '1' && FRAME_SOURCE === 'mjpeg';
+const FRAME_COMPARE = process.env.AGENT_FRAME_COMPARE === '1';
 /**
  * A like or save on a `full` watch never lands sooner than this after the
  * decision, even when the bar is already past its point (a long decision on a
@@ -406,22 +402,6 @@ export function resolveDevice(devices: readonly RegisteredDevice[], udid: string
     throw new Error(`Pass udid: ${active.length} active devices are registered: ${list}`);
 }
 
-/** Screenshots off the MJPEG stream, falling back to /screenshot (and saying so once) when it fails. */
-function streamScreenshot(remoteControl: WdaRemoteControl, udid: string): () => Promise<Buffer> {
-    let warned = false;
-    return async () => {
-        try {
-            return await remoteControl.getStreamFrame(udid, FRAME_TIMEOUT_MS);
-        } catch (error) {
-            if (!warned) {
-                warned = true;
-                console.warn(`[agent] MJPEG frame failed, using /screenshot: ${error instanceof Error ? error.message : String(error)}`);
-            }
-            return remoteControl.getScreenshot(udid);
-        }
-    };
-}
-
 /**
  * Unlocks the phone and opens an Appium session on the app. `launch`
  * relaunches it from cold (a doomscroll); otherwise it attaches to the app
@@ -464,13 +444,12 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
     });
     let mjpegRestore: Record<string, unknown> | undefined;
     try {
-        if (FRAME_SOURCE === 'mjpeg') mjpegRestore = await currentMjpegSettings(driver);
+        mjpegRestore = await currentMjpegSettings(driver);
         await driver.updateSettings({
             defaultActiveApplication: bundleId,
             // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
-            ...(FRAME_SOURCE === 'mjpeg'
-                ? { mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE }
-                : {}),
+            // (captureScreen checks every frame's size anyway, and falls back to /screenshot.)
+            mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE,
         });
         if (launch) await driver.pause(appLaunchSettleMs()); // let a launch ad settle
         // From WDA, not driver.getWindowRect(): that looks up the app element,
@@ -479,7 +458,7 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
         return {
             driver, remoteControl, touch: touchKeepingAppiumAlive(remoteControl.touch(device.udid), driver), device, coordinates, scale,
             window: { width: screenSize.width, height: screenSize.height },
-            screenshot: FRAME_SOURCE === 'mjpeg' ? streamScreenshot(remoteControl, device.udid) : () => remoteControl.getScreenshot(device.udid),
+            screenshot: () => remoteControl.captureScreen(device.udid),
             ...(mjpegRestore ? { mjpegRestore } : {}),
         };
     } catch (error) {
@@ -618,7 +597,7 @@ export class AgentSession {
             const lengthMs = sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
                 app: adapter.app, udid: device.udid, account, niche, personality: options.personality, minutes: options.minutes,
-                frames: FRAME_SOURCE === 'mjpeg' ? { source: FRAME_SOURCE, quality: FRAME_QUALITY, ...(FRAME_COMPARE ? { compare: true } : {}) } : { source: FRAME_SOURCE },
+                frames: { source: 'mjpeg', quality: FRAME_QUALITY, ...(FRAME_COMPARE ? { compare: true } : {}) },
                 goal: options.goal ?? 'niche',
                 ...(options.follows ? { follows: options.follows } : {}),
                 ...(options.search ? { search: options.search } : {}),

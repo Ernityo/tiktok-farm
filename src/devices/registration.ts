@@ -433,14 +433,14 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             const coordinates = coordinatesForProfile(session.coordinateProfile).tiktok;
             const checkTouch = async (touchDriver: Browser) => {
                 const touch = touchKeepingAppiumAlive(control.touch(session.device.udid), touchDriver);
-                const beforeTouch = await control.getScreenshot(session.device.udid);
+                const beforeTouch = await control.captureScreen(session.device.udid);
                 await tapCoordinate(touch, coordinates.profileTab.x, coordinates.profileTab.y, 'Profile tab readiness check');
                 await touchDriver.pause(1_000);
-                const profileScreen = await control.getScreenshot(session.device.udid);
+                const profileScreen = await control.captureScreen(session.device.udid);
                 if (profileScreen.equals(beforeTouch)) throw new Error('The Profile tap produced no visible screen change');
                 await tapCoordinate(touch, coordinates.homeTab.x, coordinates.homeTab.y, 'Home tab readiness check');
                 await touchDriver.pause(1_000);
-                const homeScreen = await control.getScreenshot(session.device.udid);
+                const homeScreen = await control.captureScreen(session.device.udid);
                 if (homeScreen.equals(profileScreen)) throw new Error('The Home tap produced no visible screen change');
             };
             try {

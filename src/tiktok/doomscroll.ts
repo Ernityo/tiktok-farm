@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { remote, type Browser } from 'webdriverio';
 
-import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
@@ -221,8 +221,9 @@ try {
             if (settleMs) await driver!.pause(settleMs);
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
-            const file = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-video${videosViewed}-${label}.png`);
-            await writeFile(file, screenshot ?? await remoteControl.getScreenshot(udid));
+            const image = screenshot ?? await remoteControl.captureScreen(udid);
+            const file = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-video${videosViewed}-${label}.${imageExtension(image)}`);
+            await writeFile(file, image);
             console.log(`[debug] screenshot ${file}`);
         } catch (error) {
             console.log(`[debug] screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -231,7 +232,7 @@ try {
 
     const locateControls = async (): Promise<EngagementControls | undefined> => {
         try {
-            const screenshot = await remoteControl.getScreenshot(udid);
+            const screenshot = await remoteControl.captureScreen(udid);
             await debugShot('detect', screenshot);
             const detected = await detectEngagementControls(
                 screenshot, scale, { expectedGapPt: expectedRailGapPt },
@@ -257,7 +258,7 @@ try {
         await cancellableDelay(1000);
         if (stopRequested) return { isAd: false };
         try {
-            const result = await detectAd(await remoteControl.getScreenshot(udid));
+            const result = await detectAd(await remoteControl.captureScreen(udid));
             if (result.isAd) console.log(`Ad detected (label "${result.label}")`);
             return result;
         } catch (error) {

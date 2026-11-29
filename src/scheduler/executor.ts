@@ -38,11 +38,16 @@ async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevi
     throw new Error(`Execution window expired: ${lastProblem}`);
 }
 
+function mjpegUrlFor(registered: RegisteredDevice): string {
+    return `http://127.0.0.1:${registered.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`;
+}
+
 function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation {
     const udid = registered.udid;
     const remote = new WdaRemoteControl({
         deviceUdid: udid,
         wdaUrl: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
+        mjpegUrl: mjpegUrlFor(registered),
         passcode,
     });
     const onTouch = (touch: TouchEvent) => emitTouch(touch, { udid });
@@ -65,7 +70,7 @@ function deviceAutomation(registered: RegisteredDevice, passcode: string | undef
             }, milliseconds);
             signal?.addEventListener('abort', onAbort, { once: true });
         }),
-        screenshot: () => remote.getScreenshot(udid),
+        screenshot: () => remote.captureScreen(udid),
         // Plugin taps/swipes stay exact; plugins that want variation can
         // randomize their own coordinates.
         tap: (x, y) => remote.performAction(udid, { type: 'tap', x, y }, { onTouch }),
@@ -157,6 +162,8 @@ export async function executeAutomation(
             ...process.env,
             IOS_UDID: device.udid,
             WDA_URL: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
+            // This phone's stream, for the plugin scripts' screen captures (WdaRemoteControl's default otherwise).
+            MJPEG_URL: mjpegUrlFor(registered),
             WDA_REMOTE_PORT: String(registered.wdaRemotePort ?? Number(process.env.WDA_REMOTE_PORT ?? 8100)),
             ...(passcode ? { IOS_PASSCODE: passcode } : {}),
         };

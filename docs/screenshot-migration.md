@@ -6,6 +6,9 @@ off screenshots (OCR, templates, pixels) everywhere except the TikTok post
 flow (below). `test/no-accessibility-tree.test.ts` fails if a tree read comes
 back in `src/`.
 
+How the screen is captured (MJPEG frame, `/screenshot` fallback) is in
+`docs/architecture.md`, *Screen capture*.
+
 Fixtures are real screenshots from an iPhone XR (2x), French UI, 2026-11-28,
 except where noted.
 

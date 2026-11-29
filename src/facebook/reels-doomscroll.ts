@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { remote, type Browser } from 'webdriverio';
 
-import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
@@ -179,8 +179,9 @@ try {
             if (settleMs) await driver!.pause(settleMs);
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
-            const file = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-reel${reelsViewed}-${label}.png`);
-            await writeFile(file, screenshot ?? await remoteControl.getScreenshot(udid));
+            const image = screenshot ?? await remoteControl.captureScreen(udid);
+            const file = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-reel${reelsViewed}-${label}.${imageExtension(image)}`);
+            await writeFile(file, image);
             console.log(`[debug] screenshot ${file}`);
         } catch (error) {
             console.log(`[debug] screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -189,7 +190,7 @@ try {
 
     const locateControls = async (label: string): Promise<ReelsControls | undefined> => {
         try {
-            const screenshot = await remoteControl.getScreenshot(udid);
+            const screenshot = await remoteControl.captureScreen(udid);
             await debugShot(label, screenshot);
             return await detectReelsControls(screenshot, scale);
         } catch (error) {
@@ -203,7 +204,7 @@ try {
     // French (keep watching) rather than skipping blindly.
     const isTranslated = async (): Promise<boolean> => {
         try {
-            const screenshot = await remoteControl.getScreenshot(udid);
+            const screenshot = await remoteControl.captureScreen(udid);
             await debugShot('caption', screenshot);
             const { translated, score } = await detectTranslatedCaption(screenshot, scale);
             if (translated) console.log(`Caption shows "Afficher l'original" (score ${score.toFixed(2)}): translated, not French`);
@@ -230,7 +231,7 @@ try {
             }
             let progress: number | undefined;
             try {
-                progress = await readReelProgress(await remoteControl.getScreenshot(udid), scale);
+                progress = await readReelProgress(await remoteControl.captureScreen(udid), scale);
             } catch (error) {
                 console.log(`Progress read failed: ${error instanceof Error ? error.message : String(error)}`);
             }

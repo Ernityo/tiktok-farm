@@ -14,6 +14,7 @@ import {
     CALIBRATABLE_POINTS, POINT_LABELS, coordinatesForProfile, resolveDeviceCoordinates, validateCoordinateOverrides,
 } from '../devices/coordinates.js';
 import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
+import { imageMimeType } from '../devices/screen-capture.js';
 import type {
     DeviceRegistrationManager, RegistrationAction, RegistrationUpdate,
 } from '../devices/registration.js';
@@ -415,7 +416,8 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
     });
     app.get<{ Params: { udid: string } }>('/api/devices/:udid/remote/screenshot', async (request, reply) => {
         try {
-            return reply.header('cache-control', 'no-store').type('image/png').send(await remote.getScreenshot(request.params.udid));
+            const image = await remote.captureScreen(request.params.udid);
+            return reply.header('cache-control', 'no-store').type(imageMimeType(image)).send(image);
         } catch {
             // A flapping device shouldn't spew 500s into the log every 5s from the grid poll.
             return reply.code(503).header('cache-control', 'no-store').send();

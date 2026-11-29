@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { remote, type Browser } from 'webdriverio';
 
-import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
@@ -191,9 +191,10 @@ try {
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
             const base = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-reel${reelsViewed}-${label}`);
-            await writeFile(`${base}.png`, read?.screenshot ?? await remoteControl.getScreenshot(udid));
+            const image = read?.screenshot ?? await remoteControl.captureScreen(udid);
+            await writeFile(`${base}.${imageExtension(image)}`, image);
             if (read) await writeFile(`${base}.json`, JSON.stringify(read.screen));
-            console.log(`[debug] screenshot ${base}.png`);
+            console.log(`[debug] screenshot ${base}.${imageExtension(image)}`);
         } catch (error) {
             console.log(`[debug] screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -202,7 +203,7 @@ try {
     /** Undefined when the screen couldn't be read: never tap on that. */
     const readScreen = async (label: string): Promise<ReelScreen | undefined> => {
         try {
-            const screenshot = await remoteControl.getScreenshot(udid);
+            const screenshot = await remoteControl.captureScreen(udid);
             const screen = await readReelScreenshot(screenshot, scale);
             await debugShot(label, { screenshot, screen });
             return screen;

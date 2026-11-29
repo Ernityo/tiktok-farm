@@ -111,7 +111,7 @@ async function ensureCheckboxState(
 ): Promise<void> {
     const { scale } = await remote.getScreenInfo(udid);
     for (let attempt = 1; attempt <= CHECKBOX_RETRY_ATTEMPTS; attempt += 1) {
-        const checked = await isRedCheckboxChecked(await remote.getScreenshot(udid), point, scale);
+        const checked = await isRedCheckboxChecked(await remote.captureScreen(udid), point, scale);
         if (checked === desired) {
             console.log(`"${label}" confirmed ${desired ? 'on' : 'off'}`);
             return;

@@ -1,6 +1,7 @@
 import { coordinatesForProfile } from './coordinates.js';
 import { humanSwipe, humanTap, pathFromActions, type PointerAction, type Random } from './humanize.js';
 import type { TouchEvent } from './touch-events.js';
+import { ScreenCapture } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
 
@@ -96,6 +97,8 @@ interface W3cPointerSource {
 export interface RemoteControl {
     getScreenInfo(udid: string): Promise<ScreenInfo>;
     getScreenshot(udid: string): Promise<Buffer>;
+    /** The screen now, full resolution: an MJPEG frame (JPEG), else /screenshot (PNG). See screen-capture.ts. */
+    captureScreen(udid: string): Promise<Buffer>;
     /** `signal` should be tied to the client request so the upstream device stream closes when the viewer leaves. */
     getMjpegStream(udid: string, signal?: AbortSignal): Promise<Response>;
     performAction(udid: string, action: RemoteAction, hooks?: PerformActionHooks): Promise<void>;
@@ -255,6 +258,19 @@ export class WdaRemoteControl {
             clearTimeout(timer);
             abort.abort();
         }
+    }
+
+    private screenCapture: ScreenCapture | undefined;
+
+    /**
+     * The screen now, full resolution: one MJPEG frame (JPEG), or /screenshot
+     * (PNG) when the stream fails or isn't full-res (screen-capture.ts). Use
+     * this to read the screen; getScreenshot only where lossless pixels matter.
+     */
+    captureScreen(udid: string): Promise<Buffer> {
+        this.assertTarget(udid);
+        this.screenCapture ??= new ScreenCapture(this, udid);
+        return this.screenCapture.grab();
     }
 
     async getMjpegStream(udid: string, signal?: AbortSignal): Promise<Response> {
@@ -451,7 +467,7 @@ export class WdaRemoteControl {
         try {
             const { scale } = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
             const keyboard = new ScreenKeyboard({
-                // Full-resolution PNG: the references were made from these, and MJPEG frames are lossier.
+                // /screenshot, not captureScreen: keys must match the PNG references exactly, and JPEG artefacts would break that.
                 screenshot: () => this.getScreenshot(udid),
                 scale,
                 perform: (actions) => this.performPointerActions(actions),

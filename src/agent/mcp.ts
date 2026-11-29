@@ -346,7 +346,7 @@ server.registerTool('phone_screenshot', {
     description: 'Saves a full-resolution screenshot of the phone to a file (e.g. a test fixture) and returns its path and size, plus a small preview. '
         + 'No accessibility tree is read. Attaches to the app as it is on screen.',
     inputSchema: {
-        path: z.string().optional().describe('Where to save it, relative to the repo or absolute; .png or .jpg (default logs/screenshots/<app>-<time>.png)'),
+        path: z.string().optional().describe('Where to save it, relative to the repo or absolute; .png (lossless, for fixtures and keyboard references) or .jpg (a stream frame) (default logs/screenshots/<app>-<time>.png)'),
         app: APP_ARG,
         udid: z.string().optional().describe('Device UDID; only needed when several phones are registered'),
     },

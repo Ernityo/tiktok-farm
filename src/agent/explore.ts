@@ -62,11 +62,15 @@ export async function look(context: AppContext, { words = true }: { words?: bool
     return { image, text };
 }
 
-/** Writes a full-resolution screenshot to `path` (PNG or JPEG by extension); returns where, its size and a small preview. */
+/**
+ * Writes a full-resolution screenshot to `path` (PNG or JPEG by extension); returns where, its size and a small preview.
+ * A .png comes from /screenshot, lossless: such files become test fixtures and keyboard references
+ * (keyboard:calibrate), which JPEG artefacts would spoil. A .jpg is a normal capture (a stream frame).
+ */
 export async function saveScreenshot(context: AppContext, path: string) {
     const format = /\.jpe?g$/i.test(path) ? 'jpeg' : /\.png$/i.test(path) ? 'png' : undefined;
     if (!format) throw new Error(`Screenshot path must end in .png or .jpg: ${path}`);
-    const screenshot = sharp(await context.screenshot());
+    const screenshot = sharp(format === 'png' ? await context.remoteControl.getScreenshot(context.device.udid) : await context.screenshot());
     const file = resolve(path);
     await mkdir(dirname(file), { recursive: true });
     const { width, height } = await (format === 'png' ? screenshot.clone().png() : screenshot.clone().jpeg({ quality: 95 })).toFile(file);

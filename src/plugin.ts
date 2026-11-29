@@ -16,6 +16,7 @@ export interface DeviceAutomation {
     activateApp(bundleId: string): Promise<void>;
     terminateApp(bundleId: string): Promise<void>;
     pause(milliseconds: number, signal?: AbortSignal): Promise<void>;
+    /** The screen at full resolution: a JPEG stream frame, or a PNG when the stream isn't usable. */
     screenshot(): Promise<Buffer>;
     tap(x: number, y: number): Promise<void>;
     swipe(startX: number, startY: number, endX: number, endY: number, durationMs: number): Promise<void>;
