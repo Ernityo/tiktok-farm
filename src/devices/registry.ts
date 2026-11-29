@@ -16,7 +16,7 @@ export interface RegisteredDevice {
     mjpegRemotePort?: number;
     /** Device unlock passcode. Lives here (devices.json is 0600 and git-ignored), never in an API response. */
     passcode?: string;
-    /** Per-device single-tap coordinate overrides (dashboard calibration). */
+    /** Per-device single-tap coordinate overrides, hand-edited in devices.json; merged over the profile by resolveDeviceCoordinates. */
     coordinates?: DeviceCoordinateOverrides;
     /** When true the farm keeps the entry but stops supervising it — no WDA, no worker, no discovery polling. */
     disabled?: boolean;

@@ -192,23 +192,16 @@ export function coordinatesForProfile(profile: string = DEFAULT_COORDINATE_PROFI
     return DEVICE_COORDINATES[profile as CoordinateProfile];
 }
 
-// The single-tap TikTok targets an operator can re-point from the dashboard.
-// (picker grid, swipe vector and the passcode keypad are not single points and
-// stay profile-level for now.)
+// The single-tap TikTok targets a devices.json entry may re-point with its
+// `coordinates` map (hand-edited; there is no dashboard editor). The picker
+// grid, swipe vector and passcode keypad are not single points and stay
+// profile-level.
 export const CALIBRATABLE_POINTS = [
     'profileTab', 'homeTab', 'accountSwitcher', 'create', 'upload', 'selectMultiple', 'useLayout',
     'pickerNext', 'editorNext', 'caption', 'keyboardBack', 'draft', 'finish', 'like', 'save',
 ] as const;
 
 export type CalibratablePoint = typeof CALIBRATABLE_POINTS[number];
-
-export const POINT_LABELS: Record<CalibratablePoint, string> = {
-    profileTab: 'TikTok: Profile tab', homeTab: 'TikTok: Home tab', accountSwitcher: 'TikTok: Account switcher',
-    create: 'TikTok: Create (+)', upload: 'TikTok: Upload', selectMultiple: 'TikTok: Select multiple', useLayout: 'TikTok: Use layout',
-    pickerNext: 'TikTok: Media picker · Next', editorNext: 'TikTok: Editor · Next', caption: 'TikTok: Caption field',
-    keyboardBack: 'TikTok: Keyboard · back', draft: 'TikTok: Save draft', finish: 'TikTok: Post / Finish',
-    like: 'TikTok: Like button', save: 'TikTok: Save/bookmark button',
-};
 
 /** Per-device overrides for the calibratable points, stored on the devices.json entry. */
 export type DeviceCoordinateOverrides = Partial<Record<CalibratablePoint, Point>>;

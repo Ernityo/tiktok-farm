@@ -9,9 +9,6 @@ import path from 'node:path';
 
 import { discoverConnectedDevices } from '../devices/discovery.js';
 import { loadRegisteredDevices, mutateRegisteredDevices, saveRegisteredDevices, redactDevice, validatePhonePorts, PASSCODE_PATTERN, type RegisteredDevice } from '../devices/registry.js';
-import {
-    CALIBRATABLE_POINTS, POINT_LABELS, coordinatesForProfile, resolveDeviceCoordinates, validateCoordinateOverrides,
-} from '../devices/coordinates.js';
 import { LastFrameStore, sharedLastFrameStore } from '../devices/last-frame.js';
 import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
 import { imageMimeType } from '../devices/screen-capture.js';
@@ -330,9 +327,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
             return reply.code(201).send(redactDevice(created));
         },
     );
-    app.patch<{ Params: { udid: string }; Body: { name?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; coordinates?: unknown; disabled?: boolean; coordinateProfile?: string; pluginData?: Record<string, JsonObject> } }>(
+    app.patch<{ Params: { udid: string }; Body: { name?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; disabled?: boolean; coordinateProfile?: string; pluginData?: Record<string, JsonObject> } }>(
         '/api/devices/:udid', async (request, reply) => {
-            const { passcode, coordinates, name, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, disabled, coordinateProfile, pluginData } = request.body;
+            const { passcode, name, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, disabled, coordinateProfile, pluginData } = request.body;
             if (passcode !== undefined && passcode !== '' && !PASSCODE_PATTERN.test(passcode)) {
                 return reply.code(400).send({ error: 'Device passcode must contain at least four digits' });
             }
@@ -359,12 +356,6 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                 // passcode: a value sets it, '' clears it, omitting it leaves it
                 if (passcode === '') delete device.passcode;
                 else if (passcode !== undefined) device.passcode = passcode;
-                // coordinates: the object replaces the whole override map; {} clears it
-                if (coordinates !== undefined) {
-                    const overrides = validateCoordinateOverrides(coordinates, device.coordinateProfile);
-                    if (Object.keys(overrides).length === 0) delete device.coordinates;
-                    else device.coordinates = overrides;
-                }
                 assertPhonePorts(devices);
                 return device;
             });
@@ -372,21 +363,6 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
             return redactDevice(updated);
         },
     );
-    app.get<{ Params: { udid: string } }>('/api/devices/:udid/coordinates', async (request, reply) => {
-        const device = (await loadRegisteredDevices()).find(({ udid }) => udid === request.params.udid);
-        if (!device) return reply.code(404).send({ error: 'Device not found' });
-        const base = coordinatesForProfile(device.coordinateProfile).tiktok;
-        const effective = resolveDeviceCoordinates(device.coordinateProfile, device.coordinates).tiktok;
-        return {
-            profile: device.coordinateProfile ?? 'iphone8',
-            screenSize: coordinatesForProfile(device.coordinateProfile).screenSize,
-            points: CALIBRATABLE_POINTS.map((name) => ({
-                name, label: POINT_LABELS[name],
-                default: base[name], current: effective[name],
-                overridden: Boolean(device.coordinates?.[name]),
-            })),
-        };
-    });
     app.delete<{ Params: { udid: string } }>('/api/devices/:udid', async (request, reply) => {
         const exists = (await loadRegisteredDevices()).some(({ udid }) => udid === request.params.udid);
         if (!exists) return reply.code(404).send({ error: 'Device not found' });

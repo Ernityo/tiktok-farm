@@ -101,17 +101,6 @@ const elements = {
     mjpegRemotePort: element('#mjpeg-remote-port'),
     portsRandom: element('#ports-random'),
     portsResult: element('#ports-result'),
-    openCalibrate: element('#open-calibrate'),
-    calibrateDialog: element('#calibrate-dialog'),
-    closeCalibrate: element('#close-calibrate'),
-    calScreen: element('#cal-screen'),
-    calMarkers: element('#cal-markers'),
-    calPoints: element('#cal-points'),
-    calStatus: element('#cal-status'),
-    calProfile: element('#cal-profile'),
-    calResetAll: element('#cal-reset-all'),
-    calCancel: element('#cal-cancel'),
-    calSave: element('#cal-save'),
     removeDevice: element('#remove-device'),
     removeResult: element('#remove-result'),
 };
@@ -762,87 +751,6 @@ elements.openNiches.addEventListener('click', () => {
     elements.nichesDialog.showModal();
 });
 elements.closeNiches.addEventListener('click', () => elements.nichesDialog.close());
-const cal = {
-    screen: undefined,
-    points: [],
-    overrides: {},
-    armed: undefined,
-};
-function calValue(name) {
-    const point = cal.points.find((entry) => entry.name === name);
-    return cal.overrides[name] ?? point.default;
-}
-function renderCalPoints() {
-    elements.calPoints.replaceChildren(...cal.points.map((point) => {
-        const value = calValue(point.name);
-        const overridden = point.name in cal.overrides;
-        const li = document.createElement('li');
-        li.className = `cal-point${overridden ? ' overridden' : ''}${cal.armed === point.name ? ' armed' : ''}`;
-        const pick = document.createElement('button');
-        pick.type = 'button';
-        pick.className = 'cal-pick';
-        pick.textContent = cal.armed === point.name ? `${point.label} — click the screen` : point.label;
-        pick.addEventListener('click', () => { cal.armed = cal.armed === point.name ? undefined : point.name; renderCal(); });
-        const xy = document.createElement('span');
-        xy.className = 'cal-xy';
-        xy.textContent = `${value.x}, ${value.y}`;
-        const reset = document.createElement('button');
-        reset.type = 'button';
-        reset.className = 'cal-reset';
-        reset.title = 'Reset to profile';
-        reset.textContent = '↺';
-        reset.addEventListener('click', () => { delete cal.overrides[point.name]; renderCal(); });
-        li.append(pick, xy, reset);
-        return li;
-    }));
-}
-function renderCalMarkers() {
-    if (!cal.screen)
-        return;
-    elements.calMarkers.replaceChildren(...cal.points.map((point) => {
-        const value = calValue(point.name);
-        const marker = document.createElement('span');
-        marker.className = `m${point.name in cal.overrides ? ' overridden' : ''}${cal.armed === point.name ? ' armed' : ''}`;
-        marker.style.left = `${(value.x / cal.screen.width) * 100}%`;
-        marker.style.top = `${(value.y / cal.screen.height) * 100}%`;
-        marker.title = point.label;
-        return marker;
-    }));
-}
-function renderCal() {
-    renderCalPoints();
-    renderCalMarkers();
-}
-async function openCalibrate() {
-    elements.calStatus.textContent = 'Loading…';
-    elements.calibrateDialog.showModal();
-    try {
-        const data = await jsonRequest(`/api/devices/${encodeURIComponent(udid)}/coordinates`);
-        cal.screen = data.screenSize;
-        cal.points = data.points;
-        cal.overrides = {};
-        for (const point of data.points)
-            if (point.overridden)
-                cal.overrides[point.name] = point.current;
-        cal.armed = undefined;
-        elements.calProfile.textContent = data.profile;
-        // Being removed in a later step: it just shows the last frame (use
-        // "Take new frame" on the page first for a current one).
-        elements.calScreen.src = `/api/devices/${encodeURIComponent(udid)}/last-frame?t=${Date.now()}`;
-        elements.calStatus.textContent = '';
-        renderCal();
-    }
-    catch (error) {
-        elements.calStatus.textContent = errorMessage(error);
-    }
-}
-function closeCalibrate() {
-    elements.calScreen.src = '';
-    elements.calibrateDialog.close();
-}
-elements.openCalibrate.addEventListener('click', () => void openCalibrate());
-elements.closeCalibrate.addEventListener('click', closeCalibrate);
-elements.calCancel.addEventListener('click', closeCalibrate);
 elements.openTasks.addEventListener('click', () => {
     void loadDeviceTasks();
     elements.tasksDialog.showModal();
@@ -860,49 +768,6 @@ elements.openRemove.addEventListener('click', () => {
     elements.removeDialog.showModal();
 });
 elements.closeRemove.addEventListener('click', () => elements.removeDialog.close());
-elements.calResetAll.addEventListener('click', () => {
-    if (!confirm('Reset all touch points to the profile defaults?'))
-        return;
-    cal.overrides = {};
-    cal.armed = undefined;
-    renderCal();
-});
-function calPointFromEvent(event) {
-    const rect = elements.calScreen.getBoundingClientRect();
-    return {
-        x: Math.round((event.clientX - rect.left) * cal.screen.width / rect.width),
-        y: Math.round((event.clientY - rect.top) * cal.screen.height / rect.height),
-    };
-}
-elements.calScreen.addEventListener('click', (event) => {
-    if (!cal.armed || !cal.screen)
-        return;
-    cal.overrides[cal.armed] = calPointFromEvent(event);
-    cal.armed = undefined;
-    renderCal();
-});
-elements.calSave.addEventListener('click', async () => {
-    elements.calSave.disabled = true;
-    elements.calStatus.textContent = 'Saving…';
-    try {
-        await jsonRequest(`/api/devices/${encodeURIComponent(udid)}`, {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ coordinates: cal.overrides }),
-        });
-        const count = Object.keys(cal.overrides).length;
-        elements.calStatus.textContent = count ? `Saved ${count} override${count === 1 ? '' : 's'}.` : 'Cleared all overrides.';
-        for (const point of cal.points)
-            point.overridden = point.name in cal.overrides;
-        renderCal();
-    }
-    catch (error) {
-        elements.calStatus.textContent = errorMessage(error);
-    }
-    finally {
-        elements.calSave.disabled = false;
-    }
-});
 async function patchPasscode(passcode, pending, done) {
     elements.passcodeResult.textContent = pending;
     try {

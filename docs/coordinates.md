@@ -72,29 +72,41 @@ Take a frame on the device page (**Take new frame**), or
 screen scale (2× or 3×) to get points. Read off each target's centre. Verify
 by tapping it with the agent's `phone_tap` MCP tool and taking a new frame.
 
-## Per‑device overrides (dashboard calibration)
+## Changing a coordinate
+
+There is no editor in the dashboard (the old **Touch points** screen is gone).
+Coordinates are changed by hand:
+
+- **For every phone on a profile** — edit the value in the profile in
+  `src/devices/coordinates.ts`, and the same value in `src/tiktok/coordinates.ts`
+  if it is in the `tiktok` block or `passcodeKeypad`. Measure it as in
+  [Measuring coordinates](#measuring-coordinates). Then `npm run typecheck &&
+  npm test` and restart the services that tap the phone (`web`, `worker`, and
+  any running agent/MCP server).
+- **For one phone only** — add a `coordinates` map to its `devices.json` entry
+  (see below). Runs read `devices.json` when they start, so the next run
+  picks it up; restart anything that holds a phone session open (e.g. the
+  agent/MCP server) to apply it there.
+
+## Per‑device overrides (`devices.json`)
 
 The **15 single‑tap TikTok targets** — `profileTab`, `homeTab`,
 `accountSwitcher`, `create`, `upload`, `selectMultiple`, `useLayout`,
 `pickerNext`, `editorNext`, `caption`, `keyboardBack`, `draft`, `finish`,
-`like`, `save` — can be re‑pointed per device without a code change, from the
-device page → **Touch points**: pick a target, click where it belongs
-on the phone's last frame, Save. Reset one point or all of them back to the
-profile. To calibrate a target on another screen, get the phone there first
-(e.g. with the MCP tools) and press **Take new frame**.
-
-Overrides are stored on the `devices.json` entry and merge over the selected
-profile at runtime (`resolveDeviceCoordinates`):
+`like`, `save` — can be re‑pointed for one device with a `coordinates` map on
+its `devices.json` entry. It is merged over the selected profile at runtime
+(`resolveDeviceCoordinates`); targets you leave out use the profile value:
 
 ```jsonc
 { "name": "Phone 12", "coordinateProfile": "iphone8",
   "coordinates": { "like": { "x": 350, "y": 320 }, "create": { "x": 190, "y": 642 } } }
 ```
 
-API: `GET /api/devices/:udid/coordinates` (effective values + which are
-overridden), `PATCH /api/devices/:udid` with `{ "coordinates": { … } }` — the
-object **replaces** the whole override map; `{}` clears it. Points are validated
-against the profile's screen bounds.
+The map is checked when `devices.json` is loaded: unknown keys or points off
+the profile's screen are an error. There is no API to edit it —
+`PATCH /api/devices/:udid` ignores a `coordinates` field and keeps whatever
+map is in the file. Removing the device deletes its map with the rest of its
+entry.
 
 The `picker` grid, `swipe` vector and `passcodeKeypad` are not single points and
 stay profile‑level — add a new profile for a materially different layout.

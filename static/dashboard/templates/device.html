@@ -22,7 +22,6 @@
                 <button id="open-niches" class="button secondary" type="button">Niches</button>
                 <button id="open-passcode" class="button secondary" type="button">Passcode</button>
                 <button id="open-ports" class="button secondary" type="button">Ports</button>
-                <button id="open-calibrate" class="button secondary" type="button">Touch points</button>
                 <button id="open-remove" class="button danger" type="button">Remove device</button>
                 __PLUGIN_NAV____AUTH_NAV__
             </nav>
@@ -174,30 +173,10 @@
                 <div><span class="eyebrow">This device</span><h2>Remove device</h2></div>
                 <button id="close-remove" class="icon-button" type="button">Close</button>
             </div>
-            <p>This cancels every schedule for the device and forgets its configuration (passcode, accounts, touch points). WebDriverAgent stays installed on the phone.</p>
+            <p>This cancels every schedule for the device and forgets its configuration (passcode, accounts, any coordinate overrides). WebDriverAgent stays installed on the phone.</p>
             <div class="form-actions">
                 <span id="remove-result" class="run-meta" aria-live="polite"></span><span class="spacer"></span>
                 <button id="remove-device" class="button danger" type="button">Remove device</button>
-            </div>
-        </form>
-    </dialog>
-    <dialog id="calibrate-dialog">
-        <form id="calibrate-form" class="modal calibrate-modal" method="dialog">
-            <div class="modal-head">
-                <div><span class="eyebrow">This device</span><h2>Calibrate touch points</h2></div>
-                <button id="close-calibrate" class="icon-button" type="button">Close</button>
-            </div>
-            <p>Pick a target, then click where it belongs on the phone's last frame. Untouched targets use the <strong id="cal-profile">…</strong> profile.</p>
-            <div class="calibrate-body">
-                <div class="calibrate-screen"><img id="cal-screen" alt="Last frame from the phone"><div id="cal-markers" class="cal-markers" aria-hidden="true"></div></div>
-                <ul id="cal-points" class="cal-points"></ul>
-            </div>
-            <p id="cal-status" class="run-meta" aria-live="polite"></p>
-            <div class="form-actions">
-                <button id="cal-reset-all" class="button secondary" type="button">Reset all</button>
-                <span class="spacer"></span>
-                <button id="cal-cancel" class="button secondary" type="button">Cancel</button>
-                <button id="cal-save" class="button primary" type="button">Save</button>
             </div>
         </form>
     </dialog>

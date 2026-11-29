@@ -13,7 +13,7 @@ export * from './instagram-plugin.js';
 export * from './dashboard-theme.js';
 export { activeDevices, loadRegisteredDevices, saveRegisteredDevices } from './devices/registry.js';
 export {
-    CALIBRATABLE_POINTS, POINT_LABELS, resolveDeviceCoordinates, validateCoordinateOverrides,
+    CALIBRATABLE_POINTS, resolveDeviceCoordinates, validateCoordinateOverrides,
     type CalibratablePoint, type DeviceCoordinateOverrides,
 } from './devices/coordinates.js';
 export {
