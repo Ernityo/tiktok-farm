@@ -60,8 +60,13 @@ xcrun xctrace list devices      # your iPhone must be under "Devices", not "Devi
 git clone <this-repo> phone-farm
 cd phone-farm
 npm install
-npm run appium:install-driver     # installs the XCUITest driver into ./.appium2
+npm run wda:fetch-source          # WebDriverAgent's source, into ./.appium2 (see below)
 ```
+
+`wda:fetch-source` uses Appium's driver installer (the `appium` dev
+dependency) to download the pinned XCUITest driver package, only because it
+bundles the WebDriverAgent source this repo patches and builds. Appium itself is
+never started: everything talks to WebDriverAgent directly.
 
 ## 3. Configure
 
@@ -99,7 +104,7 @@ npm run wda:prepare -- --udid <udid> # a specific device
 npm run wda:prepare -- --all        # every device in devices.json
 ```
 
-This patches the Appium‑bundled `appium-webdriveragent`, then runs
+This patches the `appium-webdriveragent` source fetched into `.appium2`, then runs
 `xcodebuild build-for-testing` signed with your team, once per target device.
 It ends with `** TEST BUILD SUCCEEDED **`.
 
@@ -110,15 +115,14 @@ It ends with `** TEST BUILD SUCCEEDED **`.
 > and `security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k <pw>
 > ~/Library/Keychains/login.keychain-db` first.
 
-## 6. Run the four processes
+## 6. Run the three processes
 
-Each is long‑lived. In development that's four terminals; for an always‑on host,
+Each is long‑lived. In development that's three terminals; for an always‑on host,
 wrap each in a `launchd` agent (macOS) or systemd unit with your own process
 manager — they need no arguments, just the repo as the working directory and
 `.env` on the path.
 
 ```sh
-npm run appium         # Appium 3 + XCUITest on :4725
 npm run wda:service    # per-device WebDriverAgent supervisor (Unix socket + :8100+/:9100+)
 npm run worker         # scheduler worker — runs due tasks
 npm run web            # dashboard + API on :3000
@@ -183,9 +187,8 @@ Registered devices live in `devices.json` (git‑ignored):
 | --- | --- |
 | `wda: error … stale or corrupted` | Re‑run `npm run wda:prepare`; delete `~/Library/Developer/Xcode/DerivedData/WebDriverAgent-*` if it keeps producing an empty `.app`. |
 | `wda: unlock-required` | Physically unlock the iPhone once. |
-| `Appium is unavailable on port 4725` | `npm run appium` not running, or a stale process on the port. |
 | web returns 401 everywhere | An auth provider is configured — sign in, or unset `PHONE_FARM_AUTH_PLUGIN` on loopback. |
-| `sh: appium: command not found` in an agent | Invoke via `node node_modules/appium/index.js …` if npm did not link the bin. |
+| `sh: appium: command not found` from `wda:fetch-source` | Run `npm install` first (it installs the `appium` dev dependency); or `APPIUM_HOME=.appium2 node node_modules/appium/index.js driver install xcuitest@7.26.3`. |
 
 `GET /health` lists the loaded plugins and versions. `wda:service`'s socket
 has `/health` with per‑device state.

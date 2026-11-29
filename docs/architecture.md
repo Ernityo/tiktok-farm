@@ -1,6 +1,6 @@
 # Architecture — what does what
 
-Phone Farm iOS is four cooperating processes over one PostgreSQL database and a
+Phone Farm iOS is three cooperating processes over one PostgreSQL database and a
 few local state files. There is no client framework: the dashboard is
 server‑rendered HTML with HTMX. There is no live video or remote control in
 the browser: the dashboard shows the last frame any process captured from each
@@ -20,13 +20,13 @@ phone, and can ask for one new frame.
         │  drizzle.*                 │   │  forwards :8100+ / :9100+ │
         └───────▲────────────────────┘   └───────────┬──────────────┘
                 │ SQL / pg-boss                      │ USB
-        ┌───────┴────────────┐              ┌────────▼─────────┐
-        │ worker             │── Appium ───▶│ Appium :4725     │──▶ iPhone
-        │  runs due tasks    │   (webdriverio in task procs)   │
-        └────────────────────┘              └──────────────────┘
+        ┌───────┴────────────┐                        ▼
+        │ worker             │── HTTP to WDA ────▶ iPhone (WebDriverAgent)
+        │  runs due tasks    │   (task procs too: WdaRemoteControl,
+        └────────────────────┘    openAppSession)
 ```
 
-## The four processes
+## The three processes
 
 ### `web` — `src/api/server.ts` → `startServer()` → `src/api/app.ts`
 Fastify app on `WEB_PORT` (default 3000).
@@ -64,7 +64,7 @@ Headless. Owns task execution.
 - Every 5 s, `materializeDue()` turns due schedules into `executions` rows and
   enqueues jobs; every 30 s it picks up newly registered devices.
 - For each job: `executeAutomation()` (`src/scheduler/executor.ts`) waits for
-  the device + WDA + Appium to be ready, builds a `TaskExecutionContext`, and
+  the device and its verified WDA to be ready, builds a `TaskExecutionContext`, and
   calls the task's `execute()`. Handles attempts, retry policy, stop requests,
   and the run‑window deadline.
 - Must load the **same plugin versions** as `web`.
@@ -76,7 +76,7 @@ Persistent WebDriverAgent supervisor, controlled over a Unix socket
 - Keeps one WDA session alive per registered device, (re)launching
   `xcodebuild test-without-building` as needed and USB‑forwarding WDA
   (`8100`, `8101`, …) and MJPEG (`9100`, `9101`, …).
-- `GET /health` on the socket reports per‑device `{ physical, wda, appium,
+- `GET /health` on the socket reports per‑device `{ physical, wda,
   message }`. States: `ready`, `unlock-required`, `error`, …
 - Single‑supervisor by design; a lock prevents duplicates.
 - **Identity check** (`src/devices/wda/identity.ts`). "Something answers
@@ -97,11 +97,21 @@ Persistent WebDriverAgent supervisor, controlled over a Unix socket
   control re-checks at most once a minute). `WDA_IDENTITY_CHECK=off` turns the
   check off on both sides, as a last resort.
 
-### `appium` — `appium --address 127.0.0.1 --port 4725`
-Appium 3 with the XCUITest driver, isolated in `APPIUM_HOME=.appium2`. Task
-subprocesses (e.g. `src/tiktok/doomscroll.ts`) connect to it with
-`webdriverio`. Taps, swipes and captures do **not** go through Appium — they
-go to WDA directly. Binds loopback only.
+### No Appium
+There is no Appium server. Everything talks to each phone's WDA over HTTP
+(`WdaRemoteControl`, `src/devices/wda-remote.ts`): taps and swipes on the
+patched `/wda/absolute-actions`, captures from MJPEG / `/screenshot`, and app
+control on WDA's own session routes (`/session/:id/wda/apps/launch|activate|
+terminate|state`, `/session/:id/url`, `/session/:id/wda/keys`,
+`/session/:id/appium/settings` — WDA's settings route despite its name).
+Task code that needs an app open (the doomscroll and post scripts, agent
+sessions, registration) opens a **WDA app session** with `openAppSession`
+(`src/devices/wda-app-session.ts`): the same capabilities the Appium XCUITest
+driver used to send WDA (bundleId, no reset, relaunch or attach, close the app
+on exit or not). WDA keeps one session per phone, so opening one ends the
+previous one, and it never times a session out: it ends on `close()` or when
+the next session replaces it. Only WDA's *source* still comes from Appium's
+XCUITest driver package (see `.appium2/` below).
 
 ## Xcode, signing, and device pairing
 
@@ -174,7 +184,7 @@ directory; `LAST_FRAME_DIR=off` turns recording off (`npm test` does).
 | `.env` | Configuration and secrets (DB URL, signing IDs, auth keys). Git‑ignored. Device passcodes live in `devices.json`, not here. |
 | `.scheduler-data/assets/` | Uploaded media for `post`‑style tasks, content‑addressed. |
 | `.wda/` | wda-service socket and locks; `last-frame/<udid>.jpg\|png`, the last frame captured from each phone. |
-| `.appium2/` | Isolated Appium home with the pinned XCUITest driver. |
+| `.appium2/` | WDA's source: the pinned XCUITest driver package (`npm run wda:fetch-source`), whose bundled `appium-webdriveragent` is patched by `wda:prepare` and built/launched by `wda-service`. Appium itself is never started. |
 
 ## The task model
 

@@ -9,3 +9,5 @@ A task definition must validate untrusted JSON before persistence, bound duratio
 Device-specific values belong in `device.pluginData[plugin.id]`. Global credentials belong in protected environment/secret storage. Neither belongs in task summaries, logs, HTML fragments, or a public repository.
 
 Panels and namespaced routes are served inside the authenticated host. Panel HTML is trusted and therefore requires the same review as server code. Avoid remote scripts and never interpolate device/user values without escaping them.
+
+There is no Appium server: plugin code drives the phone through `context.automation` or, in a subprocess, through `WdaRemoteControl` and `openAppSession` talking to WebDriverAgent directly (`WDA_URL` in the subprocess environment). Plugins that used `webdriverio` against `APPIUM_PORT` must move to those; see "Breaking change: Appium removed" in `docs/plugins.md`.

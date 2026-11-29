@@ -85,7 +85,7 @@ export const likeTask: TaskDefinition<LikePayload> = {
         }
         return { exitCode: 0, stopped: false };
 
-        // Option B: hand off to a subprocess (webdriverio, OCR, ffmpeg …).
+        // Option B: hand off to a subprocess (WdaRemoteControl + openAppSession, OCR, ffmpeg …).
         // return context.runProcess({
         //     entrypoint: fileURLToPath(new URL('./like-feed.ts', import.meta.url)),
         //     env: { LIKE_COUNT: String(payload.count) },
@@ -103,7 +103,7 @@ export const likeTask: TaskDefinition<LikePayload> = {
 | `executionId`, `attempt` | Identity / retry number |
 | `device` | `{ udid, name, osVersion?, productType? }` |
 | `devicePluginData` | `devices.json` → `pluginData[yourPluginId]` for this device |
-| `automation` | `activateApp`, `terminateApp`, `pause(ms, signal)`, `screenshot`, `tap(x,y)`, `swipe(x1,y1,x2,y2,ms)` — points, via WDA |
+| `automation` | `activateApp` (bring to front, launching if needed), `terminateApp`, `pause(ms, signal)`, `screenshot`, `tap(x,y)`, `swipe(x1,y1,x2,y2,ms)` — points, via WDA |
 | `assets` | `StoredAsset[]` — uploaded files for this task, already on disk (`asset.path`) |
 | `workspaceDirectory` | Private temp dir, deleted after the run |
 | `signal` | `AbortSignal` — fires on stop request or deadline. **Check it and return `{ stopped: true }` promptly.** |
@@ -112,6 +112,62 @@ export const likeTask: TaskDefinition<LikePayload> = {
 
 `execute` returns `TaskExecutionResult`: `{ exitCode: number | null, stopped:
 boolean, error?: string }`. `exitCode === 0 && !error` is success.
+
+### Driving the phone from a subprocess
+
+There is **no Appium server** (breaking change, see below). A subprocess
+started with `runProcess` gets `IOS_UDID`, `WDA_URL`, `MJPEG_URL` and
+`IOS_PASSCODE` (when set) in its environment and talks to the phone's
+WebDriverAgent directly with the core package's exports:
+
+```ts
+import { openAppSession, WdaRemoteControl } from '@git-agni/phone-farm-core';
+
+const udid = process.env.IOS_UDID!;
+const remote = new WdaRemoteControl({ deviceUdid: udid }); // WDA_URL / MJPEG_URL from the env
+await remote.unlock(udid);
+// Relaunch the app from cold; close() closes it again (launch: false attaches instead and leaves it open).
+const app = await openAppSession(remote, udid, 'com.burbn.instagram', { launch: true });
+try {
+    const touch = remote.touch(udid);          // tap/swipe pointer actions (see humanTap / humanSwipe)
+    const frame = await remote.captureScreen(udid);
+    await remote.openUrl(udid, 'https://www.instagram.com/reels/', { bundleId: app.bundleId, sessionId: app.sessionId });
+    await app.typeKeys('hello');               // XCTest keyboard input into the focused field
+} finally {
+    await app.close();
+}
+```
+
+`WdaRemoteControl` also has `launchApp`, `activateApp`, `terminateApp`,
+`appState`, `updateSettings` / `getSettings`, `typeText` (human typing on the
+on-screen keyboard), `lock` / `unlock` and `isLocked`. WDA keeps one session per
+phone: opening one ends the previous one, and sessions never time out.
+
+#### Breaking change: Appium removed
+
+Up to this release the farm ran an Appium 3 server (`npm run appium`, port
+`APPIUM_PORT` 4725) and plugin subprocesses could connect to it with
+`webdriverio`. That server, the `webdriverio` dependency and `APPIUM_HOST` /
+`APPIUM_PORT` are gone, and the worker no longer waits for Appium before a
+task. A plugin that created a webdriverio session must switch to
+`openAppSession` / `WdaRemoteControl` as above:
+
+| webdriverio / Appium | Now |
+| --- | --- |
+| `remote({ capabilities: { 'appium:bundleId', 'appium:forceAppLaunch', 'appium:shouldTerminateApp', 'appium:noReset': true } })` | `openAppSession(remote, udid, bundleId, { launch, terminateOnClose })` |
+| `driver.deleteSession()` | `app.close()` |
+| `driver.activateApp` / `terminateApp` / `execute('mobile: queryAppState')` | `remote.activateApp` / `terminateApp` / `appState` |
+| `execute('mobile: deepLink', { url, bundleId })` | `remote.openUrl(udid, url, { bundleId })` |
+| `driver.keys(text)` | `app.typeKeys(text)` (or `remote.typeText` to tap keys like a person) |
+| `driver.updateSettings` / `getSettings` | `remote.updateSettings` / `getSettings` |
+| `driver.getWindowRect()` | `(await remote.getScreenInfo(udid)).screenSize` |
+| `driver.pause(ms)` | `setTimeout` from `node:timers/promises` |
+| `newCommandTimeout` | none: a session lasts until `close()` (close it in `finally`) |
+
+Element lookups (`$`, accessibility tree) have no replacement on purpose: the
+farm reads the screen with captures and OCR. `TaskExecutionContext` itself is
+unchanged; `automation.activateApp` now really activates the app through a WDA
+session (it used to call a session-less WDA route).
 
 ## Versioning (the one rule that matters)
 

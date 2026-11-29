@@ -2,7 +2,7 @@
 
 > Built at [Agniverse](https://agniverse.co), by [An Nayal](https://annayal.com) · used at [Handler](https://gethandler.ai) · more free tools at [annayal.com/open-source](https://annayal.com/open-source)
 
-An open-source, standalone application for operating physical iOS devices and running scheduled TikTok workflows. It includes guided device registration, WDA/Appium supervision, the last frame captured from each phone, PostgreSQL-backed scheduling, recurring jobs, uploads, execution history, the dashboard/API server, and a built-in TikTok automation plugin.
+An open-source, standalone application for operating physical iOS devices and running scheduled TikTok workflows. It includes guided device registration, WebDriverAgent supervision, the last frame captured from each phone, PostgreSQL-backed scheduling, recurring jobs, uploads, execution history, the dashboard/API server, and a built-in TikTok automation plugin.
 
 It runs locally as-is; authentication is optional on a loopback bind. Harden it for a shared or exposed deployment by supplying your own `AuthProvider` (`PHONE_FARM_AUTH_PLUGIN`) and process supervision — no fork required. Tasks are persisted as `pluginId`, `taskType`, `taskVersion`, and a JSON payload, so an old schedule can never silently execute a new contract.
 
@@ -13,7 +13,7 @@ It runs locally as-is; authentication is optional on a loopback bind. Harden it 
 ## Documentation
 
 - [docs/getting-started.md](docs/getting-started.md) — install, configure, run, register a device
-- [docs/architecture.md](docs/architecture.md) — the four processes, data stores, task model, source map
+- [docs/architecture.md](docs/architecture.md) — the three processes, data stores, task model, source map
 - [docs/plugins.md](docs/plugins.md) — write a plugin: tasks, execution context, versioning, panels, routes
 - [docs/coordinates.md](docs/coordinates.md) — tap-layout profiles and how to add one
 - [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) — plugin trust and compatibility rules
@@ -21,12 +21,12 @@ It runs locally as-is; authentication is optional on a loopback bind. Harden it 
 
 ## Run the standalone application
 
-Requirements are Node 22+, PostgreSQL, Xcode, a signed real-device WebDriverAgent, and Appium's XCUITest driver.
+Requirements are Node 22+, PostgreSQL, Xcode, and a signed real-device WebDriverAgent. Everything talks to WebDriverAgent directly; Appium is not run (its installer only fetches WDA's source, see below).
 
 ```sh
 npm install
 cp .env.example .env
-npm run appium:install-driver
+npm run wda:fetch-source     # WDA's source, via Appium's XCUITest driver installer, into ./.appium2
 npm run db:up
 npm run db:migrate
 npm run wda:prepare
@@ -35,7 +35,6 @@ npm run wda:prepare
 Run these long-lived processes (wrap each in a `launchd` agent or systemd unit for an always-on host):
 
 ```sh
-npm run appium
 npm run wda:service
 npm run worker
 npm run web
