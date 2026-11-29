@@ -69,6 +69,24 @@ export interface ChecksRecord {
     reelId?: string;
     /** The verification phrase the whole-screen OCR found, or null. */
     verification: string | null;
+    /** One-off app screens got past before this video (e.g. TikTok's ads choice); never counted as videos or ads. */
+    handledScreens?: HandledScreenRecord[];
+}
+
+/** A one-off app screen (consent prompt) the session tapped past, see passAppScreens in session.ts. */
+export interface HandledScreenRecord {
+    /** e.g. 'tiktok-ads-choice'. */
+    screen: string;
+    /** The option chosen, e.g. 'Pubs génériques'. */
+    choice: string;
+    /** The frame that showed it, kept in the run folder (NNNN-screen-<screen>.jpg). */
+    file: string;
+    /** What was tapped (points), and the OCR word it came from ([x, y, w, h] in frame pixels). */
+    target: { x: number; y: number; box?: [number, number, number, number] };
+    /** Where each tap landed (points): a second one only when the first didn't take. */
+    taps: Array<{ x: number; y: number }>;
+    /** From the frame showing it to the frame confirming it was gone. */
+    ms: number;
 }
 
 export type DecisionRecord =

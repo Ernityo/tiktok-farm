@@ -26,10 +26,10 @@ import type { OcrWord } from '../tiktok/ocr.js';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { followAllowance } from '../tiktok/warmup.js';
 import { writeRunReport } from './report.js';
-import { datasetRow, frameRecord, type ArrivalRecord, type DecisionRecord, type FrameRecord, type TapRecord } from './dataset.js';
+import { datasetRow, frameRecord, type ArrivalRecord, type DecisionRecord, type FrameRecord, type HandledScreenRecord, type TapRecord } from './dataset.js';
 import { FrameEvidence, withEvidence } from './evidence.js';
 import { buildModelImages, modelImageParams, type CaptionCrop, type ModelImageParams } from './model-images.js';
-import { AccountPausedError, findVerification, loadPauses, pauseAccount, pauseFor } from './verification.js';
+import { AccountPausedError, loadPauses, pauseAccount, pauseFor, readWholeScreen } from './verification.js';
 import { earlyDecideEnabled, type SessionSource, type Span, type VideoSpans } from './trace.js';
 
 // One agentic doomscroll session on one phone, for any short-video feed
@@ -132,6 +132,26 @@ export interface EngagementTargets {
 
 export type { CaptionCrop } from './model-images.js';
 
+/**
+ * A one-off full-screen app prompt (e.g. TikTok's ads consent choice) that
+ * swipes don't get past. The session taps the chosen option before the frame
+ * is treated as a video (see passAppScreens).
+ */
+export interface AppScreen {
+    /** In the dataset and file names, e.g. 'tiktok-ads-choice'. */
+    readonly name: string;
+    /** In the log, e.g. 'TikTok ads-choice screen'. */
+    readonly label: string;
+    /** The option tapped, e.g. 'Pubs génériques'. */
+    readonly choice: string;
+    /** The error that stops the session when the screen stays. */
+    readonly failure: string;
+    /** Cheap look at the caption-area OCR text (run on every frame anyway): worth reading the whole-screen words? */
+    hint(captionText: string): boolean;
+    /** On the whole-screen OCR words: the tap (points) that chooses `choice`, or undefined when it isn't this screen. */
+    detect(words: readonly OcrWord[], scale: number): (TapTarget & { radius?: number; box?: [number, number, number, number] }) | undefined;
+}
+
 export interface AgentAppAdapter {
     readonly app: AgentApp;
     readonly label: string;
@@ -143,6 +163,8 @@ export interface AgentAppAdapter {
     readonly captionCrop: CaptionCrop;
     /** Caps how far taps land from the button centre, in points. */
     readonly tapRadius?: number;
+    /** One-off prompts the session taps past before treating a frame as a video. */
+    readonly screens?: readonly AppScreen[];
     /** Shortest recorded-style swipe, in points, for apps that ignore short flicks. */
     readonly minSwipeTravel?: number;
     /** Throws when `account` can't be used on this device. */
@@ -369,11 +391,93 @@ interface CurrentVideo {
         adapterAd: boolean;
         captionAdLabel?: string;
         autoSkip?: string;
+        handledScreens?: HandledScreenRecord[];
         noControls?: boolean;
         arrival: ArrivalRecord;
     };
     /** Whole-screen OCR for a verification screen, read alongside the model; checked before any tap. */
     verification: Promise<string | undefined>;
+}
+
+/** What passAppScreens needs to know about a capture. */
+export interface AppScreenFrame {
+    screenshot: Buffer;
+    /** The caption-area OCR words. */
+    words: readonly OcrWord[];
+    /** The whole-screen OCR words (the verification pass). */
+    screenWords: Promise<readonly OcrWord[]>;
+    verification: Promise<string | undefined>;
+}
+
+/** Taps per screen before giving up: the first, and one retry. */
+export const MAX_SCREEN_TAPS = 2;
+
+/**
+ * Gets past one-off app prompts (`screens`) on `frame`: taps the chosen
+ * option, captures again and checks the prompt is gone, tapping once more if
+ * not; still there after that, it throws the screen's `failure`. The
+ * whole-screen OCR is only waited for when a screen's `hint` matches the
+ * caption text (or with `always`, on the session's first frame), so a normal
+ * video costs a regex. Never on a verification screen: the session stops there.
+ */
+export async function passAppScreens<T extends AppScreenFrame>(
+    frame: T,
+    screens: readonly AppScreen[],
+    io: {
+        scale: number;
+        always?: boolean;
+        capture(): Promise<T>;
+        tap(target: TapTarget, label: string, radius?: number): Promise<TapTarget>;
+        wait(ms: number): Promise<void>;
+        /** Keeps the frame that showed `screen`; returns its file name. */
+        keep(frame: T, screen: AppScreen): string;
+        log(message: string): void;
+    },
+): Promise<{ frame: T; handled: HandledScreenRecord[] }> {
+    const handled: HandledScreenRecord[] = [];
+    if (!screens.length) return { frame, handled };
+    const match = async (candidate: T, force: boolean) => {
+        const text = candidate.words.map((word) => word.text).join(' ');
+        const hinted = screens.filter((screen) => force || screen.hint(text));
+        if (!hinted.length) return undefined;
+        const words = await candidate.screenWords;
+        for (const screen of hinted) {
+            const target = screen.detect(words, io.scale);
+            if (target) return { screen, target };
+        }
+        return undefined;
+    };
+    let found = await match(frame, Boolean(io.always));
+    // A screen leading to another is fine; the same one over and over is not (each stops after MAX_SCREEN_TAPS).
+    while (found && handled.length < screens.length * 2) {
+        if (await frame.verification) break;
+        const { screen, target: first } = found;
+        let target = first;
+        const startedAt = Date.now();
+        const file = io.keep(frame, screen);
+        const taps: TapTarget[] = [];
+        let next: Awaited<ReturnType<typeof match>> = undefined;
+        do {
+            if (next) {
+                target = next.target;
+                io.log(`${screen.label} is still there; tapping ${screen.choice} again`);
+            }
+            const point = await io.tap(target, `${screen.label}: ${screen.choice}`, target.radius);
+            taps.push({ x: point.x, y: point.y });
+            await io.wait(1200 + Math.random() * 600);
+            frame = await io.capture();
+            next = await match(frame, true);
+        } while (next?.screen === screen && taps.length < MAX_SCREEN_TAPS);
+        if (next?.screen === screen) throw new Error(screen.failure);
+        io.log(`${screen.label}: chose ${screen.choice}`);
+        handled.push({
+            screen: screen.name, choice: screen.choice, file,
+            target: { x: first.x, y: first.y, ...(first.box ? { box: first.box } : {}) },
+            taps, ms: Date.now() - startedAt,
+        });
+        found = next;
+    }
+    return { frame, handled };
 }
 
 /** When each part of a capture finished (Date.now()). */
@@ -746,13 +850,16 @@ export class AgentSession {
         // Still rejects into the Promise.all below; this only stops an early failure counting as unhandled.
         inspection.catch(() => undefined);
         // Not awaited here: it only has to be done before the next tap (see step).
-        const verification = withEvidence(evidence, () => findVerification(screenshot));
+        // Its words are also what passAppScreens matches, when a screen's hint asks for them.
+        const wholeScreen = withEvidence(evidence, () => readWholeScreen(screenshot));
+        const verification = wholeScreen.then((read) => read.phrase);
+        const screenWords = wholeScreen.then((read) => read.words);
         const [captionWords, inspected] = await Promise.all([words, inspection]);
         const caption = captionWords.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
         const marks: CaptureMarks = { startedAt, settledAt, shotAt, imagesAt, ocrAt, inspectAt };
         const grabMs = shotAt - settledAt;
         return {
-            screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks, verification,
+            screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks, verification, screenWords,
             reelId: inspected.reelId, grabMs, evidence, modelInput,
             info: { width, height, scale: this.context.scale, grabMs, capturedAt: shotAt },
         };
@@ -807,7 +914,7 @@ export class AgentSession {
         // A swipe can fail to move the feed on (seen on TikTok Shop posts):
         // the same video is still there, so swipe again from higher up.
         const number = String(this.videos + 1).padStart(4, '0');
-        const { frame, retrySwipes, staleRechecks, retriedAt } = await captureAfterSwipe(previous, {
+        const swiped = await captureAfterSwipe(previous, {
             capture: () => this.capture(),
             swipeAgain: () => this.swipe(true),
             saveStale: async (stale, n) => {
@@ -818,7 +925,25 @@ export class AgentSession {
             wait: sleep,
             log: (message) => console.log(`[agent] ${message}`),
         });
+        const { retrySwipes, staleRechecks, retriedAt } = swiped;
         if (retriedAt !== undefined) arrivedAt = retriedAt;
+        // One-off prompts (TikTok's ads choice) before anything treats the frame as a video or an ad.
+        // On the first frame the whole-screen words are always looked at; later only when the caption hints at one.
+        const passed = await passAppScreens(swiped.frame, this.adapter.screens ?? [], {
+            scale: this.context.scale,
+            always: this.videos === 0,
+            capture: () => this.capture(),
+            tap: (target, label, radius) => tapCoordinate(this.context.touch, target.x, target.y, label, radius !== undefined ? { radius } : {}),
+            wait: sleep,
+            keep: (shown, screen) => {
+                const file = `${number}-screen-${screen.name}.${imageExtension(shown.screenshot)}`;
+                this.keep(file, shown.screenshot);
+                return file;
+            },
+            log: (message) => console.log(`[agent] ${message}`),
+        });
+        const { frame, handled } = passed;
+        if (handled.length) arrivedAt = Date.now();
         const { screenshot, words, image, captionImage, inspection, caption, marks, verification } = frame;
         const captionAd = adFromWords(words);
         const isAd = inspection.isAd || captionAd.isAd;
@@ -847,6 +972,7 @@ export class AgentSession {
                 ...(autoSkip ? { autoSkip } : {}),
                 ...(inspection.noControls ? { noControls: true } : {}),
                 arrival: previous ? { afterSwipe: true, feedMoved: !feedDidNotMove(previous, frame) } : { afterSwipe: false },
+                ...(handled.length ? { handledScreens: handled } : {}),
             },
         };
         const stem = path.join(this.logDirectory, String(this.videos).padStart(4, '0'));
@@ -1080,6 +1206,7 @@ export class AgentSession {
                     ...(record.noControls ? { noControls: true } : {}),
                     ...(video.reelId ? { reelId: video.reelId } : {}),
                     verification: blocker ?? null,
+                    ...(record.handledScreens ? { handledScreens: record.handledScreens } : {}),
                 },
                 ...(decision ? { decision } : {}),
                 actions: {

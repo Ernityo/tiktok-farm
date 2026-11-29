@@ -11,6 +11,7 @@ Files in the folder:
 |---|---|
 | `NNNN.jpg` / `NNNN.png` | The full-resolution frame the decision was made on, byte for byte as captured: an MJPEG frame (JPEG) or the `/screenshot` fallback (PNG). Nothing else is stored per video. |
 | `NNNN-stale.jpg` / `.png` | A frame from right after a swipe that still showed the previous video (see `staleRechecks`). Also full resolution. |
+| `NNNN-screen-<name>.jpg` / `.png` | A one-off app prompt tapped past before video NNNN (e.g. `tiktok-ads-choice`, see `checks.handledScreens`). Not a video. |
 | `decisions.jsonl` | One row per video (below). |
 | `session.json`, `summary.json`, `report.html` | The run's settings, its totals, and the latency report. The report shows each frame with the caption crop cut out of it. |
 
@@ -33,7 +34,7 @@ adds these sections:
 | `ocr[]` | One entry per OCR pass run on this frame: `pass` (`caption`, `ad-strict` on TikTok, `verification` on all apps, `instagram-caption-band`), `region` (frame pixels), `preprocess` (polarity and threshold), `minConfidence` (the confidence the check used), `ms`, and `words[]` (`text`, `box` [x, y, w, h] in frame pixels, `confidence`). All words down to confidence 0 are kept. |
 | `templates[]` | Icon matches: `check` (e.g. `facebook.rail.comment`, `instagram.rail.heart`, `facebook.showOriginal`), `template`, best centre `x`, `y` (pixels), `score`, `threshold`, `passed`, `search` box. |
 | `pixels[]` | Pixel checks: `check`, measured `value`, `threshold`, `result`, `at`. Examples: `instagram.reelsTab`, `instagram.progressBar`, `instagram.likedRed`, `facebook.likedDisc`, `instagram.screen`. |
-| `checks` | What the session concluded: `ad` (`isAd`, the caption OCR's `captionLabel`, the app's own flag `adapter`, `strict` = only the second pass saw it), `shop`, `autoSkip`, `noControls`, `reelId`, `verification`. |
+| `checks` | What the session concluded: `ad` (`isAd`, the caption OCR's `captionLabel`, the app's own flag `adapter`, `strict` = only the second pass saw it), `shop`, `autoSkip`, `noControls`, `reelId`, `verification`, and `handledScreens[]` when a one-off prompt was tapped past before this video (`screen`, `choice`, the kept `file`, `target` in points with the OCR `box` in pixels, finger `taps`, `ms`). |
 | `decision` | `by: "model"`: `early` (the call started on the frame), `failedAttempts`, `request` (`endpoint`, the exact body with every image replaced by `{"type":"image_url","image":"screen"\|"caption"}`), `response` (the raw reply text), `modelPlan` (before the session's caps), `foreign`, `unskipped`. `by: "rule"`: `rule` (ad, shop, card, foreign). `by: "model-error"`: `error`, plus `request`/`response` when a reply came back unreadable. `by: "mcp"`: `shown` (image reference and the exact text Claude saw) and `reply`. |
 | `actions` | `watch` (`plannedMs`, `actualMs`, `by`), `progress` (progress bar readings `[ms since arrival, share]`), `taps[]` (`kind`, `atMs`, `target` button in points and whether it was already `on`, finger `point`, `result`: tapped / already-on / not-found). The swipe and its retries stay in `swipe`, `retrySwipes` and `staleRechecks`. |
 | `outcome` | `likedAfterTap` / `savedAfterTap`: the state on the first frame that was read anyway after the tap (a later control lookup; on Instagram, every progress reading). Absent when no frame was read. |

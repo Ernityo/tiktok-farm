@@ -42,6 +42,15 @@ except where noted.
    New keyboard: `npm run keyboard:calibrate -- --set <name> --layer <layer>
    --screenshot <file>` proposes labels; check them and run again with
    `--row` ×4 to write the reference.
+7. **TikTok ads-choice screen** — `src/tiktok/consent-screen.ts`. The
+   one-time full-screen "Choisir comment afficher les publicités" prompt
+   (cards "Pubs personnalisées" / "Pubs génériques", each with a red
+   "Sélectionner"; swipes don't dismiss it). Recognised from the
+   whole-screen OCR the session already runs (title and both headings, one
+   OCR slip allowed per word); the session taps the "Sélectionner" under
+   "Pubs génériques", checks it is gone (one retry, then the session stops)
+   and records it in the next video's `checks.handledScreens`. Never a video
+   or an ad. French UI only. Fixture `test/fixtures/tiktok-consent/`.
 
 ## Still to check on the phone
 

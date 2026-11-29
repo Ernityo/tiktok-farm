@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import sharp from 'sharp';
 
-import { recognizeWords } from '../tiktok/ocr.js';
+import { recognizeWords, type OcrWord } from '../tiktok/ocr.js';
 
 /**
  * Phrases of the apps' verification and block screens, normalized (see
@@ -47,17 +47,29 @@ export function verificationPhrase(text: string): string | undefined {
     return VERIFICATION_PHRASES.find((phrase) => normalized.includes(` ${phrase} `));
 }
 
-/** Reads the whole screenshot and returns the verification phrase on it, if any. Never throws. */
-export async function findVerification(screenshot: Buffer): Promise<string | undefined> {
+/** What the whole-screen OCR read: the verification phrase, if any, and the words (for other one-off screens, see session.ts). */
+export interface WholeScreenRead {
+    phrase?: string;
+    words: OcrWord[];
+}
+
+/** Reads the whole screenshot once, for the verification check and app screens like TikTok's ads choice. Never throws. */
+export async function readWholeScreen(screenshot: Buffer): Promise<WholeScreenRead> {
     try {
         const { data: gray, info } = await sharp(screenshot).grayscale().png().toBuffer({ resolveWithObject: true });
         const words = await recognizeWords(gray, undefined, {
             pass: 'verification', region: { x: 0, y: 0, width: info.width, height: info.height }, preprocess: 'greyscale, whole screen',
         });
-        return verificationPhrase(words.map((word) => word.text).join(' '));
+        const phrase = verificationPhrase(words.map((word) => word.text).join(' '));
+        return { words, ...(phrase ? { phrase } : {}) };
     } catch {
-        return undefined;
+        return { words: [] };
     }
+}
+
+/** Reads the whole screenshot and returns the verification phrase on it, if any. Never throws. */
+export async function findVerification(screenshot: Buffer): Promise<string | undefined> {
+    return (await readWholeScreen(screenshot)).phrase;
 }
 
 export interface AccountPause {

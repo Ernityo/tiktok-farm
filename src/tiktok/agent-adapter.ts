@@ -7,6 +7,7 @@ import type { AgentAppAdapter, AppContext } from '../agent/session.js';
 import { swipeCoordinates, tapCoordinate } from './actions.js';
 import { ensureTikTokAccount } from './account.js';
 import { detectAdStrict } from './ad-detection.js';
+import { TIKTOK_ADS_CHOICE_SCREEN } from './consent-screen.js';
 import { detectEngagementControls } from './engagement-controls.js';
 import { followFromProfile } from './creator-profile.js';
 import { detectFollowPlus } from './follow-button.js';
@@ -34,6 +35,8 @@ export const tiktokAdapter: AgentAppAdapter = {
     // Left of the button rail, above the tab bar: small grey text such as the
     // translation link ("Voir l'original") is unreadable in the small screenshot.
     captionCrop: { left: 0, top: 0.62, width: 0.85, height: 0.3 },
+    // The one-time ads consent choice: "Pubs génériques" is chosen (src/tiktok/consent-screen.ts).
+    screens: [TIKTOK_ADS_CHOICE_SCREEN],
 
     checkAccount(device, account) {
         if (!registeredAccounts(device).map(normalizeHandle).includes(account)) {
