@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 
 import type { PhoneFarmPlugin, TaskDefinition, TaskExecutionContext } from './plugin.js';
 import type { JsonObject, JsonValue, ScheduleTiming } from './types.js';
+import { SOUND_POSTING_UNSUPPORTED } from './tiktok/post-manifest.js';
 import { accountNiches, nicheForAccount, nichesToJson, normalizeHandle, parseNiche, pruneNiches } from './tiktok/niche.js';
 import {
     accountWarmups, pruneWarmups, WARMUP_PLAN, warmupApps, warmupDay, warmupPhase, warmupStartDate, warmupsToJson,
@@ -168,12 +169,8 @@ function createPostTask(configuration: TikTokPluginConfiguration): TaskDefinitio
             const caption = optionalString(input.caption, 'caption');
             if (caption && caption.length > 2200) throw new Error('Caption must be 2,200 characters or fewer');
             const musicUrl = optionalString(input.musicUrl, 'musicUrl');
-            if (musicUrl) {
-                const parsed = new URL(musicUrl);
-                if (parsed.protocol !== 'https:' || !/(^|\.)tiktok\.com$/i.test(parsed.hostname)) {
-                    throw new Error('Music URL must be an HTTPS TikTok URL');
-                }
-            }
+            // The "Use this sound" step isn't built yet (TODO in src/tiktok/post.ts).
+            if (musicUrl) throw new Error(SOUND_POSTING_UNSUPPORTED);
             const recurring = context.timingKind === 'daily' || context.timingKind === 'weekly';
             if (recurring && input.destination === 'publish' && input.recurringPublishConfirmed !== true) {
                 throw new Error('Recurring public posts require explicit confirmation');

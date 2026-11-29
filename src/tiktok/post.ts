@@ -3,7 +3,7 @@ import path from 'node:path';
 import { remote, type Browser } from 'webdriverio';
 
 import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type PhoneTouch } from '@git-agni/phone-farm-core';
-import type { PostManifest } from './post-manifest.js';
+import { SOUND_POSTING_UNSUPPORTED, type PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { switchTikTokAccount, tapCoordinate } from './actions.js';
@@ -46,47 +46,32 @@ async function importMedia(manifest: PostManifest): Promise<number> {
     return assetCount;
 }
 
-// TODO: still uses the accessibility tree; move to OCR (docs/screenshot-migration.md, "Later").
-async function firstDisplayed(driver: Browser, selectors: string[]) {
-    for (const selector of selectors) {
-        const candidate = await driver.$(selector);
-        if (await candidate.isExisting() && await candidate.isDisplayed()) return candidate;
-    }
-    return undefined;
-}
-
-async function clickOne(driver: Browser, label: string, selectors: string[]): Promise<void> {
-    const element = await firstDisplayed(driver, selectors);
-    if (!element) throw new Error(`TikTok control not found: ${label}`);
-    await element.click();
-    console.log(`Tapped ${label}`);
-}
-
 async function openComposer(
     driver: Browser,
     touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
-    musicUrl?: string,
 ): Promise<void> {
-    if (musicUrl) {
-        console.log(`Opening music URL: ${musicUrl}`);
-        await driver.execute('mobile: deepLink', { url: musicUrl });
-        await driver.pause(4000);
-        await clickOne(driver, 'Use this sound', [
-            '~Use this sound', '~Use sound', '-ios predicate string:(label CONTAINS[c] "Use this sound") OR (name CONTAINS[c] "Use this sound")',
-        ]);
-    } else {
-        await driver.activateApp(process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically');
-        await driver.pause(2500);
-        // TikTok's live feed can make accessibility queries hang. The center
-        // bottom navigation button is stable on the configured device layout.
-        await tapCoordinate(
-            touch,
-            coordinates.create.x,
-            coordinates.create.y,
-            'Create',
-        );
-    }
+    // TODO: posting with a sound (manifest.musicUrl). It used to open the
+    // music page by deep link (`mobile: deepLink`) and find "Use this sound"
+    // in the accessibility tree, which is gone (docs/screenshot-migration.md).
+    // Screenshot version: after the deep link, capture the screen
+    // (`remote.captureScreen(udid)`), OCR it with `recognizeWords` from
+    // src/tiktok/ocr.ts, find the words of the red button's label ("Use this
+    // sound"; take the French wording off a real screenshot), and tap their
+    // centre (`pointFromWord`), as the account rows in `switchTikTokAccount`
+    // (src/tiktok/actions.ts) do.
+    // That lands on the composer, so skip the Create tap below. Until then a
+    // sound is refused up front (SOUND_POSTING_UNSUPPORTED, here and in the
+    // post task's validate in src/tiktok-plugin.ts).
+    await driver.activateApp(process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically');
+    await driver.pause(2500);
+    // The centre bottom navigation button is stable on the configured device layout.
+    await tapCoordinate(
+        touch,
+        coordinates.create.x,
+        coordinates.create.y,
+        'Create',
+    );
     await driver.pause(2500);
     await tapCoordinate(touch, coordinates.upload.x, coordinates.upload.y, 'Upload');
     await driver.pause(2500);
@@ -180,6 +165,9 @@ const manifestPath = process.argv[2];
 if (!manifestPath) throw new Error('A post manifest path is required');
 const manifest = JSON.parse(await readFile(path.resolve(manifestPath), 'utf8')) as PostManifest;
 
+// Before unlocking or importing anything: the sound step isn't built (TODO in openComposer).
+if (manifest.musicUrl) throw new Error(SOUND_POSTING_UNSUPPORTED);
+
 const switchAccountName = manifest.account?.trim() || undefined;
 const registeredDevice = (await loadRegisteredDevices()).find((device) => device.udid === manifest.device.udid);
 const coordinates = resolveDeviceCoordinates(coordinateProfile(registeredDevice), registeredDevice?.coordinates);
@@ -243,7 +231,7 @@ for (let attempt = 1; attempt <= REACH_CAPTION_SCREEN_ATTEMPTS && !reachedCaptio
             await driver.pause(2000);
             await switchTikTokAccount(driver, deviceRemote, manifest.device.udid, switchAccountName, accountSwitchCoords);
         }
-        await openComposer(driver, touch, tiktokCoordinates, manifest.musicUrl);
+        await openComposer(driver, touch, tiktokCoordinates);
         await chooseRecentMedia(driver, touch, deviceRemote, manifest.device.udid, manifest.files.length, assetCount, tiktokCoordinates);
         reachedCaptionScreen = true;
     } catch (error) {

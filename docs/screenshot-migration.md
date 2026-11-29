@@ -2,9 +2,9 @@
 
 WDA's page source (`mobile: source`, `/source`, `$('~id')` lookups) is slow
 on busy screens (4-15 s) and can hang WDA and the app. Screens are now read
-off screenshots (OCR, templates, pixels) everywhere except the TikTok post
-flow (below). `test/no-accessibility-tree.test.ts` fails if a tree read comes
-back in `src/`.
+off screenshots (OCR, templates, pixels) everywhere; nothing in `src/` reads
+the tree. `test/no-accessibility-tree.test.ts` fails if a tree read comes
+back anywhere in `src/` (no exceptions).
 
 How the screen is captured (MJPEG frame, `/screenshot` fallback) is in
 `docs/architecture.md`, *Screen capture*.
@@ -59,9 +59,23 @@ except where noted.
 - Instagram cards (Threads posts, suggestions, surveys): no screenshot of one
   yet; with no rail found they read as "other" and are skipped.
 
-## Later: TikTok post — `src/tiktok/post.ts`
+## TikTok post — `src/tiktok/post.ts`
 
-Not in this round. `firstDisplayed`/`clickOne` still find "Use this sound"
-by accessibility id / predicate. To do: OCR the label on the red button and
-tap the word's centre, like the account switcher rows. Then remove it from
-the guard test's allowed list.
+Tree-free. Posting without a sound works as before (Create → Upload →
+picker → caption → Post/Drafts, all by coordinates and pixels). The old
+"Use this sound" step found its button by accessibility id / predicate; it
+was removed, not rewritten. A post with a music URL is now refused: the post
+task's validation rejects it when it is scheduled, and `post.ts` refuses a
+manifest with `musicUrl` before unlocking the phone. Both say "Posting with
+a sound isn't supported yet…".
+
+## To do
+
+- **Posting with a sound** (TODO in `openComposer`, `src/tiktok/post.ts`):
+  after the music deep link, capture the screen, OCR it with
+  `recognizeWords` (`src/tiktok/ocr.ts`), find the red button's label
+  ("Use this sound", plus the French wording off a real screenshot) and tap
+  the word's centre, like the account switcher rows in
+  `switchTikTokAccount`. Then drop the refusal in `post.ts` and in the post
+  task's `validate` (`src/tiktok-plugin.ts`). The dashboard's "TikTok music
+  URL" field stays; filling it gets the refusal message for now.

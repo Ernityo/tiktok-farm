@@ -33,3 +33,20 @@ test('recurring public posts require confirmation', () => {
         timing: { kind: 'weekly', localTime: '10:00', timezone: 'Asia/Kolkata', weekdays: [1] },
     }), /explicit confirmation/);
 });
+
+test('posts with a sound are refused until the OCR step is built', () => {
+    const registry = new PluginRegistry([plugin]);
+    const post = (extra: Record<string, string>) => registry.validate({
+        deviceUdid: 'device-12345678',
+        task: {
+            pluginId: plugin.id, taskType: 'post', taskVersion: 1,
+            payload: {
+                media: [{ assetId: 'asset-1', name: 'video.mp4', mimeType: 'video/mp4' }],
+                destination: 'draft', account: '@internal', ...extra,
+            },
+        },
+        timing: { kind: 'now' },
+    });
+    assert.throws(() => post({ musicUrl: 'https://www.tiktok.com/music/x-123' }), /Posting with a sound isn't supported yet/);
+    assert.equal(post({}).task.payload.destination, 'draft');
+});

@@ -10,11 +10,9 @@ import { fileURLToPath } from 'node:url';
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const PATTERNS: Array<[string, RegExp]> = [
     ['page source', /mobile: source|\/source\b|getPageSource/],
-    ['element lookup', /\bdriver\.\$\$?\(|\.\$\$?\(\s*['"`]|findElements?\(|\/elements?\b['"`]|getElementRect|getElementAttribute|isDisplayed\(/],
-    ['element query', /predicate string|class chain|accessibility id/i],
+    ['element lookup', /\bdriver\.\$\$?\(|\.\$\$?\(\s*['"`]|findElements?\(|\/elements?\b['"`]|getElementRect|getElementAttribute|isDisplayed\(|isExisting\(|waitFor(Displayed|Exist)\(/],
+    ['element query', /predicate string|class chain|accessibility id|['"`]~\w|-ios /i],
 ];
-// Not moved yet: "Use this sound" when posting (docs/screenshot-migration.md, "Later").
-const ALLOWED = new Set(['tiktok/post.ts']);
 
 async function sourceFiles(directory: string): Promise<string[]> {
     const entries = await readdir(directory, { withFileTypes: true });
@@ -30,7 +28,6 @@ test('nothing in src/ reads the accessibility tree', async () => {
     const offenders: string[] = [];
     for (const file of await sourceFiles(SRC)) {
         const relative = path.relative(SRC, file).split(path.sep).join('/');
-        if (ALLOWED.has(relative)) continue;
         const lines = (await readFile(file, 'utf8')).split('\n');
         lines.forEach((line, index) => {
             if (/^\s*(\/\/|\*)/.test(line)) return; // comments may mention it
