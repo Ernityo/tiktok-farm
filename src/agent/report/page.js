@@ -240,17 +240,36 @@
         </div>`;
     }
 
+    // Dataset rows keep only the full frame: the table shows it scaled down, and
+    // the caption area the model got as a CSS crop of the same file.
+    const THUMB_WIDTH = 54;
+    const CROP_WIDTH = 150;
+    function frameCell(v) {
+        if (!v.frame) return '<td></td>';
+        const src = encodeURI(v.frame.file);
+        const thumbHeight = Math.round(THUMB_WIDTH * v.frame.height / v.frame.width);
+        const thumb = `<a href="${esc(src)}" target="_blank"><img class="thumb" src="${esc(src)}" width="${THUMB_WIDTH}" height="${thumbHeight}" loading="lazy" alt="Frame of video ${v.video}"></a>`;
+        const r = v.captionRect;
+        if (!r || !r.width || !r.height) return `<td>${thumb}</td>`;
+        const k = CROP_WIDTH / r.width;
+        const crop = `<div class="crop" role="img" aria-label="Caption area of video ${v.video}" style="width:${CROP_WIDTH}px;height:${Math.round(r.height * k)}px;`
+            + `background-image:url('${esc(src)}');background-size:${(v.frame.width * k).toFixed(1)}px ${(v.frame.height * k).toFixed(1)}px;`
+            + `background-position:${(-r.x * k).toFixed(1)}px ${(-r.y * k).toFixed(1)}px"></div>`;
+        return `<td><div class="frame">${thumb}${crop}</div></td>`;
+    }
+
     function videoTable(run) {
+        const frames = run.videos.some((v) => v.frame);
         const rows = run.videos.map((v) => {
             const s = v.spans;
             const plan = v.auto ? `auto: ${v.auto}` : `${v.watch ?? ''} ${v.onNiche ?? ''}`;
             const acts = [v.liked && 'like', v.saved && 'save', v.commented && 'comment', v.followed && 'follow'].filter(Boolean).join(' ');
-            return `<tr><td class="num">${v.video}</td><td>${esc(plan)}${acts ? ` · ${acts}` : ''}</td>
+            return `<tr><td class="num">${v.video}</td>${frames ? frameCell(v) : ''}<td>${esc(plan)}${acts ? ` · ${acts}` : ''}</td>
                 <td class="num">${fmt(s?.decided)}</td><td class="num">${fmt(dur(s?.screenshot))}</td><td class="num">${fmt(dur(s?.ocr))}</td>
                 <td class="num">${fmt(v.modelMs)}</td><td class="num">${fmt(v.screenMs)}</td><td>${esc(v.provider ?? '')}</td><td class="caption">${esc(v.caption)}</td></tr>`;
         }).join('');
         return `<section class="card"><details><summary>All videos (${run.videos.length})</summary><div class="scroll"><table>
-            <thead><tr><th class="num">#</th><th>Plan</th><th class="num">Time to decision</th><th class="num">Screenshot</th><th class="num">OCR</th><th class="num">Model</th><th class="num">On screen</th><th>Provider</th><th>Caption</th></tr></thead>
+            <thead><tr><th class="num">#</th>${frames ? '<th>Frame · caption crop</th>' : ''}<th>Plan</th><th class="num">Time to decision</th><th class="num">Screenshot</th><th class="num">OCR</th><th class="num">Model</th><th class="num">On screen</th><th>Provider</th><th>Caption</th></tr></thead>
             <tbody>${rows}</tbody></table></div></details></section>`;
     }
 

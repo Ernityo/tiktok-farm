@@ -33,6 +33,11 @@ export interface ReportVideo {
     followed?: boolean;
     retries?: number;
     spans?: VideoSpans;
+    /** Dataset rows: the full frame (in the run folder) and the caption crop the model got, in its pixels. */
+    frame?: { file: string; width: number; height: number };
+    captionRect?: { x: number; y: number; width: number; height: number };
+    /** Dataset rows: how it was decided ('model', 'rule', 'mcp', 'model-error'). */
+    decidedBy?: string;
 }
 
 export interface ReportRun {
@@ -62,6 +67,25 @@ async function readJson(file: string): Promise<Record<string, unknown> | undefin
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
+const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
+
+/** The frame and caption crop of a dataset row (schemaVersion 2+), when they are well formed. */
+function frameParts(line: Record<string, unknown>): Pick<ReportVideo, 'frame' | 'captionRect'> {
+    const frame = object(line.frame);
+    const file = text(frame.file);
+    const width = number(frame.width);
+    const height = number(frame.height);
+    // A file name only: the page loads it next to report.html.
+    if (!file || !/^[\w.-]+$/.test(file) || width === undefined || height === undefined) return {};
+    const crop = object(object(object(line.modelInput).caption).crop);
+    const rect = { x: number(crop.x), y: number(crop.y), width: number(crop.width), height: number(crop.height) };
+    const complete = Object.values(rect).every((value) => value !== undefined);
+    return {
+        frame: { file, width, height },
+        ...(complete ? { captionRect: rect as NonNullable<ReportVideo['captionRect']> } : {}),
+    };
+}
+
 function reportVideo(line: Record<string, unknown>): ReportVideo {
     const plan = (line.plan ?? {}) as Record<string, unknown>;
     const timed = (line.timed ?? {}) as Record<string, unknown>;
@@ -83,6 +107,8 @@ function reportVideo(line: Record<string, unknown>): ReportVideo {
         ...(line.followed ? { followed: true } : {}),
         ...(Array.isArray(line.retrySwipes) && line.retrySwipes.length ? { retries: line.retrySwipes.length } : {}),
         ...(line.spans && typeof line.spans === 'object' ? { spans: line.spans as VideoSpans } : {}),
+        ...frameParts(line),
+        ...pick('decidedBy', text(object(line.decision).by)),
     };
 }
 
