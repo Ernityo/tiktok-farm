@@ -56,10 +56,21 @@ xcrun devicectl device process launch --device $UDID com.example.swipetrainer
 2. Open **Finder**, click the iPhone in the sidebar, then the **Files** tab.
 3. Open **Swipe Trainer** and drag the `trainer-….json` file to `trainer-app/recordings/` in the repo.
 
+## Contact size check
+
+Compares what an app can read from a real finger and from a WDA tap.
+
+1. On the first screen, tap **Contact size check**.
+2. Leave **Me** selected and tap and swipe in the coloured area about 10 times each.
+3. Switch to **WDA**, then have WDA tap and swipe inside the coloured area.
+4. The table at the top counts taps and swipes and shows, for each side, every distinct contact size, size tolerance, touch type and pressure seen while the finger was down. Identical columns mean an app can't tell the two apart from these values.
+
+Each check is saved as `touchcheck-<udid>-<time>.json` (share icon at the top, or copy it off with Finder like a session file).
+
 ## What is in the file
 
 - `phoneUDID`, `startedAt`, screen size, and the step list.
-- `gestures`: one entry per gesture, with the step's position and hands, the gesture asked for, what was detected (`swipe_up`, `swipe_down`, `swipe_side`, `tap`, `double_tap`, `other`), whether it counted, and the raw touch samples (time, x/y in points, x/y as a 0–1 fraction of the screen, finger radius, and force if the phone reports it).
+- `gestures`: one entry per gesture, with the step's position and hands, the gesture asked for, what was detected (`swipe_up`, `swipe_down`, `swipe_side`, `tap`, `double_tap`, `other`), whether it counted, and the raw touch samples (time, x/y in points, x/y as a 0–1 fraction of the screen, finger radius and its tolerance, touch type, and force if the phone reports it).
 - A double tap is saved twice: once as a `tap` for each finger-down, and once as a `double_tap` combining both. Use `double_tap` for training.
 
 ## Limits

@@ -14,6 +14,7 @@ struct ContentView: View {
 
 struct SetupView: View {
     @ObservedObject var trainer: Trainer
+    @State private var showTouchCheck = false
 
     var body: some View {
         NavigationStack {
@@ -37,8 +38,17 @@ struct SetupView: View {
                     Button("Start") { trainer.start() }
                         .disabled(trainer.udid.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+
+                Section {
+                    Button("Contact size check") { showTouchCheck = true }
+                } footer: {
+                    Text("Tap yourself, then let WDA tap, and compare the touch values side by side.")
+                }
             }
             .navigationTitle("Swipe Trainer")
+            .fullScreenCover(isPresented: $showTouchCheck) {
+                TouchCheckView(udid: trainer.udid.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
         }
     }
 }

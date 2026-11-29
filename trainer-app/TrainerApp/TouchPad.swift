@@ -10,9 +10,12 @@ struct TouchSample: Codable {
     let ny: Double       // 0–1 across the screen height
     let radius: Double?  // finger contact radius
     let force: Double?   // nil when the phone has no pressure sensor
+    var radiusTolerance: Double? = nil  // how far off iOS says the radius may be
+    var touchType: String? = nil        // direct, indirect, pencil or pointer
 
     func shifted(by ms: Double) -> TouchSample {
-        TouchSample(tMs: tMs + ms, x: x, y: y, nx: nx, ny: ny, radius: radius, force: force)
+        TouchSample(tMs: tMs + ms, x: x, y: y, nx: nx, ny: ny, radius: radius, force: force,
+                    radiusTolerance: radiusTolerance, touchType: touchType)
     }
 }
 
@@ -162,7 +165,19 @@ final class CaptureView: UIView {
             nx: Double(p.x / width),
             ny: Double(p.y / height),
             radius: Double(touch.majorRadius),
-            force: touch.maximumPossibleForce > 0 ? Double(touch.force) : nil
+            force: touch.maximumPossibleForce > 0 ? Double(touch.force) : nil,
+            radiusTolerance: Double(touch.majorRadiusTolerance),
+            touchType: Self.typeName(touch.type)
         )
+    }
+
+    private static func typeName(_ type: UITouch.TouchType) -> String {
+        switch type {
+        case .direct: return "direct"
+        case .indirect: return "indirect"
+        case .pencil: return "pencil"
+        case .indirectPointer: return "pointer"
+        @unknown default: return "unknown"
+        }
     }
 }
