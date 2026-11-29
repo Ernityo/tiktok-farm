@@ -79,7 +79,13 @@ const REACTION_MIN_DELAY_MS = 1500;
 const CAPTION_MAX_CHARS = 400;
 const CAPTION_CROP_WIDTH = 640;
 /** Extra swipes when the feed did not move on (same video as before). */
-const MAX_SWIPE_RETRIES = 2;
+export const MAX_SWIPE_RETRIES = 2;
+/**
+ * Wait before looking again when a swipe seems not to have moved the feed:
+ * a slow grab can return a frame from before the swipe, and swiping again
+ * on it would skip a video unseen.
+ */
+export const STALE_RECHECK_MS = 400;
 /** Screens in a row without the feed's controls before stopping: we probably left the feed. */
 const MAX_CARDS_IN_A_ROW = 6;
 
@@ -345,6 +351,8 @@ interface CurrentVideo {
     place: FeedPlace;
     /** Extra swipes it took to get here because the previous swipe didn't move the feed on. */
     retrySwipes: SwipeRecord[];
+    /** Frames that still showed the previous video, each looked at again before any extra swipe. */
+    staleRechecks: StaleRecheck[];
     /** Timings of the capture that observed it (the last one, after a retried swipe). */
     marks: CaptureMarks;
     /** Whole-screen OCR for a verification screen, read alongside the model; checked before any tap. */
@@ -386,6 +394,71 @@ export function feedDidNotMove(
 ): boolean {
     if (before.reelId && after.reelId && before.reelId !== after.reelId) return false;
     return sameCaption(before.caption, after.caption);
+}
+
+/** A frame that still showed the video swiped away, and what the second look found. */
+export interface StaleRecheck {
+    /** The rejected frame (small JPEG), in the run folder. */
+    file: string;
+    /** How long grabbing it took. */
+    grabMs: number;
+    /** How long grabbing the second look took. */
+    recheckGrabMs: number;
+    /** The second look still showed the previous video: the swipe really didn't move the feed on (swiped again, unless a verification screen). */
+    confirmed: boolean;
+}
+
+/** What captureAfterSwipe needs to know about a capture. */
+export interface SwipeCheckFrame {
+    caption: string;
+    reelId?: string | undefined;
+    grabMs: number;
+    /** Resolves to a phrase when the frame shows a verification screen. */
+    verification: Promise<string | undefined>;
+}
+
+/**
+ * Captures the video a swipe brought in. When it still looks like
+ * `previous` (the video swiped away), it waits STALE_RECHECK_MS and looks
+ * again: the first frame can predate the swipe. Only when the second look
+ * agrees does it swipe again (up to MAX_SWIPE_RETRIES), from higher up.
+ * Never on a verification screen, which also looks like a feed that didn't
+ * move: step stops there. A normal swipe costs nothing extra.
+ */
+export async function captureAfterSwipe<T extends SwipeCheckFrame>(
+    previous: { caption: string; reelId?: string | undefined } | undefined,
+    io: {
+        capture(): Promise<T>;
+        swipeAgain(): Promise<SwipeRecord>;
+        /** Keeps a rejected frame (the `n`th for this video); returns its file name. */
+        saveStale(frame: T, n: number): Promise<string>;
+        wait(ms: number): Promise<void>;
+        log(message: string): void;
+    },
+): Promise<{ frame: T; retrySwipes: SwipeRecord[]; staleRechecks: StaleRecheck[]; retriedAt?: number }> {
+    let frame = await io.capture();
+    const retrySwipes: SwipeRecord[] = [];
+    const staleRechecks: StaleRecheck[] = [];
+    let retriedAt: number | undefined;
+    const stillPrevious = (candidate: T) => previous !== undefined && feedDidNotMove(previous, candidate);
+    while (retrySwipes.length < MAX_SWIPE_RETRIES && stillPrevious(frame) && !(await frame.verification)) {
+        const stale = frame;
+        await io.wait(STALE_RECHECK_MS);
+        frame = await io.capture();
+        const confirmed = stillPrevious(frame);
+        const file = await io.saveStale(stale, staleRechecks.length + 1);
+        staleRechecks.push({ file, grabMs: stale.grabMs, recheckGrabMs: frame.grabMs, confirmed });
+        if (!confirmed) {
+            io.log(`the frame after the swipe was stale (grab ${stale.grabMs} ms, saved as ${file}); the feed had moved on`);
+            break;
+        }
+        if (await frame.verification) break;
+        io.log(`swipe did not move the feed on; swiping again (${retrySwipes.length + 1}/${MAX_SWIPE_RETRIES})`);
+        retrySwipes.push(await io.swipeAgain());
+        retriedAt = Date.now();
+        frame = await io.capture();
+    }
+    return { frame, retrySwipes, staleRechecks, ...(retriedAt !== undefined ? { retriedAt } : {}) };
 }
 
 export function resolveDevice(devices: readonly RegisteredDevice[], udid: string | undefined): RegisteredDevice {
@@ -682,7 +755,10 @@ export class AgentSession {
         const [captionWords, inspected] = await Promise.all([words, inspection]);
         const caption = captionWords.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
         const marks: CaptureMarks = { startedAt, settledAt, shotAt, imagesAt, ocrAt, inspectAt };
-        return { screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks, verification };
+        return {
+            screenshot, words: captionWords, image, captionImage, inspection: inspected, caption, marks, verification,
+            reelId: inspected.reelId, grabMs: shotAt - settledAt,
+        };
     }
 
     /** AGENT_FRAME_COMPARE: a /screenshot of the same video, read exactly like the MJPEG frame. */
@@ -731,17 +807,22 @@ export class AgentSession {
 
     /** `previous` is the video swiped away, to notice a swipe that didn't move the feed on. */
     private async observe(arrivedAt: number, previous?: { caption: string; reelId?: string }): Promise<Observation> {
-        let { screenshot, words, image, captionImage, inspection, caption, marks, verification } = await this.capture();
-        const retrySwipes: SwipeRecord[] = [];
         // A swipe can fail to move the feed on (seen on TikTok Shop posts):
         // the same video is still there, so swipe again from higher up.
-        // Never on a verification screen, which also looks like a feed that didn't move: step stops there.
-        for (let retry = 1; retry <= MAX_SWIPE_RETRIES && previous && feedDidNotMove(previous, { caption, reelId: inspection.reelId }) && !(await verification); retry++) {
-            console.log(`[agent] swipe did not move the feed on; swiping again (${retry}/${MAX_SWIPE_RETRIES})`);
-            retrySwipes.push(await this.swipe(true));
-            arrivedAt = Date.now();
-            ({ screenshot, words, image, captionImage, inspection, caption, marks, verification } = await this.capture());
-        }
+        const number = String(this.videos + 1).padStart(4, '0');
+        const { frame, retrySwipes, staleRechecks, retriedAt } = await captureAfterSwipe(previous, {
+            capture: () => this.capture(),
+            swipeAgain: () => this.swipe(true),
+            saveStale: async (stale, n) => {
+                const file = `${number}-stale${n > 1 ? `-${n}` : ''}.jpg`;
+                await writeFile(path.join(this.logDirectory, file), stale.image).catch(() => undefined);
+                return file;
+            },
+            wait: sleep,
+            log: (message) => console.log(`[agent] ${message}`),
+        });
+        if (retriedAt !== undefined) arrivedAt = retriedAt;
+        const { screenshot, words, image, captionImage, inspection, caption, marks, verification } = frame;
         const isAd = inspection.isAd || adFromWords(words).isAd;
         if (inspection.noControls || inspection.autoSkip === 'card') {
             this.cardsInARow += 1;
@@ -753,7 +834,7 @@ export class AgentSession {
         }
         this.videos += 1;
         this.current = {
-            index: this.videos, arrivedAt, observedAt: Date.now(), caption, isAd, retrySwipes, place: this.place, marks, verification,
+            index: this.videos, arrivedAt, observedAt: Date.now(), caption, isAd, retrySwipes, staleRechecks, place: this.place, marks, verification,
             strictAd: isAd || !this.adapter.strictAd ? Promise.resolve(isAd) : this.adapter.strictAd(screenshot).catch(() => false),
             ...(inspection.reelId ? { reelId: inspection.reelId } : {}),
         };
@@ -951,6 +1032,7 @@ export class AgentSession {
                 ...(this.advancedOnItsOwn ? { advancedOnItsOwn: true } : {}),
                 decisionMs: decidedAt - video.observedAt, screenMs: arrivedAt - video.arrivedAt, swipe,
                 ...(video.retrySwipes.length ? { retrySwipes: video.retrySwipes } : {}),
+                ...(video.staleRechecks.length ? { staleRechecks: video.staleRechecks } : {}),
                 ...(accountCheck ? { accountCheck } : {}), ...logExtra,
                 ...(last ? { last: true } : {}),
                 spans,
