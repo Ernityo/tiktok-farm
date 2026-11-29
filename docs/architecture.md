@@ -71,6 +71,23 @@ Persistent WebDriverAgent supervisor, controlled over a Unix socket
 - `GET /health` on the socket reports per‑device `{ physical, wda, appium,
   message }`. States: `ready`, `unlock-required`, `error`, …
 - Single‑supervisor by design; a lock prevents duplicates.
+- **Identity check** (`src/devices/wda/identity.ts`). "Something answers
+  `/status` on the port" is not "ready": another project can forward a
+  different iPhone's WDA to the same Mac port. Each launch passes a fresh
+  `UPGRADE_TIMESTAMP=tiktok-farm:<udid>:<nonce>` to xcodebuild; WDA's scheme
+  hands it to the runner and `/status` echoes it as `value.build.upgradedAt`
+  (no WDA rebuild needed). The supervisor reports `ready` only when that marker
+  matches, and when `lsof` shows no other process listening on the device's
+  `wdaLocalPort` / `mjpegLocalPort` (checked before binding, on the way to
+  ready, then every 30 s). Otherwise the device is `error` with e.g. "Port 8310
+  is used by another process (pid 123, node); quit it or change wdaLocalPort in
+  devices.json". A ready device's status carries `wdaLaunchMarker`.
+- Clients (`connectApp`, the executor, the dashboard/MCP remote control,
+  registration) call `src/devices/verify-wda.ts` before their first touch: the
+  service must report the phone ready with a marker, and the WDA at the URL
+  they use must carry the same one. One check per session (the cached remote
+  control re-checks at most once a minute). `WDA_IDENTITY_CHECK=off` turns the
+  check off on both sides, as a last resort.
 
 ### `appium` — `appium --address 127.0.0.1 --port 4725`
 Appium 3 with the XCUITest driver, isolated in `APPIUM_HOME=.appium2`. Task

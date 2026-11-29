@@ -16,6 +16,13 @@ export interface DeviceConnectionStatus {
     message: string;
     retryCount: number;
     updatedAt: string;
+    /**
+     * Set only while `wda` is 'ready': the launch marker the supervisor
+     * verified the WDA against (it is also in the WDA's own /status as
+     * build.upgradedAt). Clients compare the two before their first touch;
+     * see verify-wda.ts.
+     */
+    wdaLaunchMarker?: string;
 }
 
 export interface DeviceConnections {
@@ -29,6 +36,7 @@ export interface DeviceConnections {
 interface SupervisorMessage {
     state: DeviceConnectionPhase;
     message: string;
+    marker?: string;
 }
 
 interface RuntimeState {
@@ -39,6 +47,8 @@ interface RuntimeState {
     childPorts?: string;
     outputBuffer: string;
     retryAt: number;
+    /** What the supervisor last said: only its `ready` counts as verified. */
+    supervisor?: SupervisorMessage;
 }
 
 interface ManagerOptions {
@@ -59,6 +69,7 @@ export function parseSupervisorMessage(line: string): SupervisorMessage | undefi
         const value = JSON.parse(line.slice(marker + supervisorPrefix.length)) as Partial<SupervisorMessage>;
         if (!['disconnected', 'connecting', 'unlock-required', 'ready', 'error'].includes(value.state ?? '')) return;
         if (typeof value.message !== 'string') return;
+        if (value.marker !== undefined && typeof value.marker !== 'string') return;
         return value as SupervisorMessage;
     } catch {
         return;
@@ -168,11 +179,18 @@ export class DeviceConnectionManager implements DeviceConnections {
                 runtime.status.physical = attached.has(device.udid) ? 'connected' : 'disconnected';
                 if (!runtime.child && this.now() >= runtime.retryAt) this.startChild(runtime);
                 const wdaPort = device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100);
-                const ready = attached.has(device.udid)
+                const answering = attached.has(device.udid)
                     && await this.endpointReady(`http://127.0.0.1:${wdaPort}/status`);
-                if (ready) this.update(runtime, 'ready', 'WDA is ready');
-                else if (!attached.has(device.udid)) this.update(runtime, 'disconnected', 'Reconnect the USB cable');
-                else if (runtime.status.wda === 'ready' || runtime.status.wda === 'disconnected') {
+                // Something answering on the port is not enough: only the
+                // supervisor knows whether it is the WDA it launched on this
+                // phone (launch marker + port owner, wda/identity.ts).
+                const verified = runtime.child !== undefined && runtime.supervisor?.state === 'ready';
+                if (answering && verified) {
+                    this.update(runtime, 'ready', runtime.supervisor!.message, runtime.supervisor!.marker);
+                } else if (!attached.has(device.udid)) this.update(runtime, 'disconnected', 'Reconnect the USB cable');
+                else if (answering && runtime.supervisor && runtime.supervisor.state !== 'ready') {
+                    this.update(runtime, runtime.supervisor.state, runtime.supervisor.message);
+                } else if (runtime.status.wda === 'ready' || runtime.status.wda === 'disconnected') {
                     this.update(runtime, 'connecting', 'Starting WDA');
                 }
             }));
@@ -221,15 +239,18 @@ export class DeviceConnectionManager implements DeviceConnections {
         return runtime;
     }
 
-    private update(runtime: RuntimeState, wda: DeviceConnectionPhase, message: string): void {
+    private update(runtime: RuntimeState, wda: DeviceConnectionPhase, message: string, marker?: string): void {
+        const wdaLaunchMarker = wda === 'ready' ? marker : undefined;
         if (runtime.status.wda === wda && runtime.status.message === message
-            && runtime.status.appium === this.appium) return;
+            && runtime.status.appium === this.appium && runtime.status.wdaLaunchMarker === wdaLaunchMarker) return;
+        const { wdaLaunchMarker: _previous, ...rest } = runtime.status;
         runtime.status = {
-            ...runtime.status,
+            ...rest,
             wda,
             appium: this.appium,
             message,
             updatedAt: new Date(this.now()).toISOString(),
+            ...(wdaLaunchMarker ? { wdaLaunchMarker } : {}),
         };
     }
 
@@ -240,6 +261,7 @@ export class DeviceConnectionManager implements DeviceConnections {
             runtime.child = child;
             runtime.childPorts = portSignature(runtime.device);
             runtime.outputBuffer = '';
+            runtime.supervisor = undefined;
             this.update(runtime, runtime.status.physical === 'connected' ? 'connecting' : 'disconnected',
                 runtime.status.physical === 'connected' ? 'Starting WDA' : 'Waiting for the USB cable');
             const consume = (chunk: Buffer | string) => this.consumeOutput(runtime, chunk.toString());
@@ -249,6 +271,7 @@ export class DeviceConnectionManager implements DeviceConnections {
             child.once('exit', (code, signal) => {
                 if (runtime.child !== child) return;
                 runtime.child = undefined;
+                runtime.supervisor = undefined;
                 if (this.closing) return;
                 runtime.status.retryCount += 1;
                 const seconds = [2, 5, 10, 30][Math.min(runtime.status.retryCount - 1, 3)]!;
@@ -274,13 +297,15 @@ export class DeviceConnectionManager implements DeviceConnections {
             if (!state) continue;
             if (state.state === 'error') runtime.status.retryCount += 1;
             if (state.state === 'ready') runtime.status.retryCount = 0;
-            this.update(runtime, state.state, state.message);
+            runtime.supervisor = state;
+            this.update(runtime, state.state, state.message, state.marker);
         }
     }
 
     private async stopChild(runtime: RuntimeState): Promise<void> {
         const child = runtime.child;
         runtime.child = undefined;
+        runtime.supervisor = undefined;
         if (!child || child.exitCode !== null || child.killed) return;
         child.kill('SIGTERM');
         await Promise.race([

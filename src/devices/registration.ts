@@ -13,6 +13,9 @@ import { allocatePhonePorts, loadRegisteredDevices, mutateRegisteredDevices, typ
 import { passcodeForDevice, setDevicePasscode } from './secrets.js';
 import { touchKeepingAppiumAlive } from './appium-keepalive.js';
 import { WdaRemoteControl } from './wda-remote.js';
+import { parseSupervisorMessage } from './connection-manager.js';
+import { checkWdaTarget } from './verify-wda.js';
+import { classifyWdaStatus, fetchWdaStatus, identityCheckEnabled } from './wda/identity.js';
 import { diagnoseWdaLaunchFailure } from './wda/diagnostics.js';
 import { isWdaConnectionLost, WDA_LOST_DURING_VERIFY } from './wda/connection-lost.js';
 
@@ -148,6 +151,8 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
     private readonly stateDirectory: string;
     private readonly fetch: typeof fetch;
     private readonly sessions = new Map<string, RegistrationSession>();
+    /** Launch marker of each registration supervisor's verified WDA, by UDID (see wda/identity.ts). */
+    private readonly supervisorMarkers = new Map<string, string>();
     private activePreparation?: string;
 
     constructor(options: RegistrationManagerOptions = {}) {
@@ -378,7 +383,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
         session.checks.signing = check('passed', 'Xcode signing and provisioning succeeded');
         session.checks.developer = check('passed', 'The device accepted an Xcode development build');
         await this.startSupervisor(session);
-        const ready = await this.waitForEndpoint(`http://127.0.0.1:${session.wdaLocalPort}/status`, 120_000);
+        const ready = await this.waitForWda(session, 120_000);
         if (!ready) {
             session.checks.wda = check('blocked', 'WDA did not become ready; unlock the phone and trust WebDriverAgent under VPN & Device Management if prompted');
             return;
@@ -451,7 +456,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
                 // it back once, with a fresh Appium session, before failing.
                 this.log(session, 'WDA dropped during the touch check; restarting it and retrying once');
                 if (!session.supervisor) await this.startSupervisor(session);
-                if (!await this.waitForEndpoint(`${wdaUrl}/status`, 120_000)) throw new Error(WDA_LOST_DURING_VERIFY);
+                if (!await this.waitForWda(session, 120_000)) throw new Error(WDA_LOST_DURING_VERIFY);
                 await driver.deleteSession().catch(() => undefined);
                 driver = undefined;
                 driver = await createDriver();
@@ -512,7 +517,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
         }
         session.checks.wda = check('checking', 'Handing WDA ownership to the persistent fleet service');
         await this.stopSupervisor(session);
-        if (!(await this.waitForEndpoint(`http://127.0.0.1:${session.wdaLocalPort}/status`, 30_000))) {
+        if (!(await this.waitForWda(session, 30_000))) {
             session.checks.wda = check('blocked', 'The device is saved, but the fleet WDA service is not ready yet; recheck and finish again');
             this.recalculate(session);
             await this.persist(session);
@@ -526,7 +531,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
     }
 
     private async inspectWda(session: RegistrationSession): Promise<void> {
-        const ready = await this.waitForEndpoint(`http://127.0.0.1:${session.wdaLocalPort}/status`, 5_000);
+        const ready = await this.waitForWda(session, 5_000);
         session.checks.wda = ready ? check('passed', 'WebDriverAgent is reachable') : check('pending', 'Prepare WebDriverAgent for this device');
         if (ready) await this.refreshScreenProfiles(session);
     }
@@ -592,8 +597,15 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             stdio: ['ignore', 'pipe', 'pipe'],
         });
         session.supervisor = child;
+        this.supervisorMarkers.delete(session.device.udid);
         const append = (chunk: Buffer) => {
-            for (const line of chunk.toString().split(/\r?\n/).filter(Boolean)) this.log(session, line);
+            for (const line of chunk.toString().split(/\r?\n/).filter(Boolean)) {
+                this.log(session, line);
+                const state = parseSupervisorMessage(line);
+                if (!state || session.supervisor !== child) continue;
+                if (state.state === 'ready' && state.marker) this.supervisorMarkers.set(session.device.udid, state.marker);
+                else this.supervisorMarkers.delete(session.device.udid);
+            }
         };
         child.stdout?.on('data', append);
         child.stderr?.on('data', append);
@@ -603,6 +615,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
     private async stopSupervisor(session: RegistrationSession): Promise<void> {
         const child = session.supervisor;
         session.supervisor = undefined;
+        this.supervisorMarkers.delete(session.device.udid);
         if (!child || child.exitCode !== null || child.killed) return;
         child.kill('SIGTERM');
         await Promise.race([
@@ -637,12 +650,38 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
         }
     }
 
-    private async waitForEndpoint(url: string, timeoutMs: number): Promise<boolean> {
+    /**
+     * Why the WDA on the session's port can't be trusted as this phone's, or
+     * undefined when it can: it must be the one the registration supervisor
+     * launched (its launch marker in /status), or, with no supervisor of our
+     * own, the one wda-service vouches for.
+     */
+    private async wdaProblem(session: RegistrationSession): Promise<string | undefined> {
+        const wdaUrl = `http://127.0.0.1:${session.wdaLocalPort}`;
+        if (!identityCheckEnabled()) {
+            return await this.endpointReady(`${wdaUrl}/status`) ? undefined : `WDA at ${wdaUrl} is not answering`;
+        }
+        if (session.supervisor) {
+            const marker = this.supervisorMarkers.get(session.device.udid);
+            if (!marker) return 'The WDA supervisor has not verified the WDA yet';
+            const { ok, body } = await fetchWdaStatus(wdaUrl, this.fetch);
+            const identity = classifyWdaStatus(ok, body, marker);
+            if (identity.kind === 'verified') return;
+            return identity.kind === 'unreachable' || identity.kind === 'stale' ? `WDA at ${wdaUrl} is not answering yet`
+                : `WDA at ${wdaUrl} is not the one launched on ${session.device.udid}; another WDA may be forwarded to port ${session.wdaLocalPort}`;
+        }
+        return checkWdaTarget(session.device.udid, wdaUrl, { fetchImpl: this.fetch });
+    }
+
+    private async waitForWda(session: RegistrationSession, timeoutMs: number): Promise<boolean> {
         const deadline = Date.now() + timeoutMs;
+        let problem: string | undefined;
         while (Date.now() < deadline) {
-            if (await this.endpointReady(url)) return true;
+            problem = await this.wdaProblem(session);
+            if (!problem) return true;
             await new Promise((resolve) => setTimeout(resolve, 2_000));
         }
+        if (problem) this.log(session, problem);
         return false;
     }
 

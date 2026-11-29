@@ -8,6 +8,7 @@ import { loadRegisteredDevices, type RegisteredDevice } from '../devices/registr
 import { passcodeForDevice } from '../devices/secrets.js';
 import { emitTouch, type TouchEvent } from '../devices/touch-events.js';
 import { WdaRemoteControl } from '../devices/wda-remote.js';
+import { checkWdaTarget } from '../devices/verify-wda.js';
 import type { ExecutionRow } from '../database/schema.js';
 import type { PluginRegistry } from '../registry.js';
 import type { TaskExecutionResult } from '../types.js';
@@ -29,8 +30,10 @@ async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevi
     while (Date.now() <= execution.deadlineAt.getTime()) {
         if (signal.aborted) throw new Error('Execution stopped while waiting for the device');
         const device = (await discoverConnectedDevices()).find(({ udid }) => udid === execution.deviceUdid);
+        // Ready and verified as this phone's WDA, not just "something answers on the port".
+        const wdaProblem = device ? await checkWdaTarget(device.udid, `http://127.0.0.1:${wdaPort}`) : undefined;
         if (!device) lastProblem = 'device is offline';
-        else if (!await endpointReady(`http://127.0.0.1:${wdaPort}/status`)) lastProblem = `WDA is unavailable on port ${wdaPort}`;
+        else if (wdaProblem) lastProblem = wdaProblem;
         else if (!await endpointReady(`http://${appiumHost}:${appiumPort}/status`)) lastProblem = `Appium is unavailable on port ${appiumPort}`;
         else return device;
         await new Promise((resolve) => setTimeout(resolve, 5_000));

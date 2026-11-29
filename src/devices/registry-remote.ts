@@ -2,16 +2,45 @@ import { coordinatesForProfile } from './coordinates.js';
 import { loadRegisteredDevices } from './registry.js';
 import { WdaRemoteControl, type PerformActionHooks, type RemoteAction, type RemoteControl, type ScreenInfo } from './wda-remote.js';
 import { passcodeForDevice } from './secrets.js';
+import { verifyWdaTarget } from './verify-wda.js';
+
+/** How long a WDA identity check stays good for a cached client (the dashboard keeps them for hours). */
+const REVERIFY_AFTER_MS = 60_000;
 
 export class RegistryWdaRemoteControl implements RemoteControl {
     private readonly controls = new Map<string, WdaRemoteControl>();
+    private readonly verifiedAt = new Map<string, number>();
+    private readonly verify: (udid: string, wdaUrl: string) => Promise<void>;
+    private readonly now: () => number;
+
+    constructor(options: { verify?: (udid: string, wdaUrl: string) => Promise<void>; now?: () => number } = {}) {
+        this.verify = options.verify ?? ((udid, wdaUrl) => verifyWdaTarget(udid, wdaUrl));
+        this.now = options.now ?? Date.now;
+    }
 
     /** Forget the cached client so the next call rebuilds it from devices.json (passcode, ports, profile). */
     forget(udid: string): void {
         this.controls.delete(udid);
+        this.verifiedAt.delete(udid);
     }
 
+    /**
+     * The client for `udid`, once its WDA is confirmed to be the one
+     * wda-service launched on that phone (verify-wda.ts). The check is
+     * repeated at most once a minute, not per call.
+     */
     async control(udid: string): Promise<WdaRemoteControl> {
+        const control = await this.client(udid);
+        if (control.deviceUdid !== udid) return control; // unregistered: every call fails assertTarget
+        const verifiedAt = this.verifiedAt.get(udid);
+        if (verifiedAt === undefined || this.now() - verifiedAt >= REVERIFY_AFTER_MS) {
+            await this.verify(udid, control.wdaUrl);
+            this.verifiedAt.set(udid, this.now());
+        }
+        return control;
+    }
+
+    private async client(udid: string): Promise<WdaRemoteControl> {
         const cached = this.controls.get(udid);
         if (cached) return cached;
         const device = (await loadRegisteredDevices()).find((candidate) => candidate.udid === udid);

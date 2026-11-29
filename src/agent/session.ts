@@ -9,6 +9,7 @@ import {
 } from '@git-agni/phone-farm-core';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import type { RegisteredDevice } from '../devices/registry.js';
+import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
 import { ReelWatchTracker } from '../facebook/reels-progress.js';
 import { appLaunchSettleMs, performSwipe, tapCoordinate } from '../tiktok/actions.js';
@@ -490,6 +491,9 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
         passcode: device.passcode ?? process.env.IOS_PASSCODE,
         passcodeKeypadLayout: coordinates.passcodeKeypad,
     });
+    // Before anything reaches the phone: the WDA on this port must be the one
+    // wda-service launched on this device (not another project's forward).
+    await verifyWdaTarget(device.udid, wdaUrl);
     console.log(`[agent] unlocking ${device.udid}`);
     await remoteControl.unlock(device.udid);
     const driver = await remote({

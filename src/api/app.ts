@@ -480,10 +480,15 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         try {
             wda = (await fetch(`http://127.0.0.1:${registered.wdaLocalPort ?? 8100}/status`, { signal: AbortSignal.timeout(2_000) })).ok;
         } catch { /* WDA not up */ }
+        // Something answering on the port is never "ready" here: without the
+        // service nothing confirms it is this phone's WDA (verify-wda.ts).
+        const port = registered.wdaLocalPort ?? 8100;
         const fallback: DeviceConnectionStatus = {
             udid: registered.udid, physical: connected ? 'connected' : 'disconnected',
-            wda: wda ? 'ready' : connected ? 'connecting' : 'disconnected', appium: 'unavailable',
-            managed: false, message: wda ? 'WDA is ready' : connected ? 'Waiting for WDA' : 'Reconnect the USB cable',
+            wda: wda ? 'error' : connected ? 'connecting' : 'disconnected', appium: 'unavailable',
+            managed: false,
+            message: wda ? `A WDA answers on port ${port}, but the WDA service is not running to confirm it is this phone's; start npm run wda:service`
+                : connected ? 'Waiting for WDA' : 'Reconnect the USB cable',
             retryCount: 0, updatedAt: new Date().toISOString(),
         };
         return fallback;

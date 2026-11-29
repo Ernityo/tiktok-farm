@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
 import sharp from 'sharp';
 
+import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { WdaRemoteControl } from '../devices/wda-remote.js';
 import { detectReelsControls, detectTranslatedCaption } from '../facebook/reels-controls.js';
 import { readReelProgress } from '../facebook/reels-progress.js';
@@ -40,9 +41,11 @@ const qualities = (values.quality?.length ? values.quality : ['80']).map(Number)
 
 const device = resolveDevice(await loadRegisteredDevices(), values.udid);
 const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
+const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
+await verifyWdaTarget(device.udid, wdaUrl);
 const remote = new WdaRemoteControl({
     deviceUdid: device.udid,
-    wdaUrl: process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
+    wdaUrl,
     mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
 });
 const { scale } = await remote.getScreenInfo(device.udid);

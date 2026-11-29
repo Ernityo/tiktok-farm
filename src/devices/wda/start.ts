@@ -4,6 +4,16 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { diagnoseWdaLaunchFailure, wdaUnavailableTooLong } from './diagnostics.js';
+import {
+    classifyWdaStatus,
+    createLaunchMarker,
+    fetchWdaStatus,
+    identityCheckEnabled,
+    listPortListeners,
+    portOwnershipProblem,
+    wdaIdentityVerdict,
+    type PortCheck,
+} from './identity.js';
 import { resolveDeveloperDir } from './xcode-env.js';
 import { resolveTargetUdid } from './target-device.js';
 
@@ -20,8 +30,9 @@ function delay(milliseconds: number): Promise<void> {
 type WdaState = 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
 
 let lastState = '';
-function report(state: WdaState, message: string): void {
-    const value = JSON.stringify({ state, message });
+/** `marker` goes with `ready` only: the launch marker the WDA was verified against. */
+function report(state: WdaState, message: string, marker?: string): void {
+    const value = JSON.stringify(marker ? { state, message, marker } : { state, message });
     if (value === lastState) return;
     lastState = value;
     console.log(`[wda-state] ${value}`);
@@ -127,6 +138,24 @@ let lastReadyAt: number | undefined;
 let failures = 0;
 let retryAt = 0;
 let launchFailure: string | undefined;
+// Fresh per launch; WDA echoes it in /status (see identity.ts).
+let launchMarker = '';
+let portsCheckedAt = 0;
+let verifiedReady = false;
+const checkIdentity = identityCheckEnabled();
+const PORT_RECHECK_MS = 30_000;
+
+async function portChecks(): Promise<PortCheck[]> {
+    if (!checkIdentity) return [];
+    const [wdaListeners, mjpegListeners] = await Promise.all([
+        listPortListeners(localPort),
+        listPortListeners(mjpegLocalPort),
+    ]);
+    return [
+        { port: localPort, setting: 'wdaLocalPort', listeners: wdaListeners },
+        { port: mjpegLocalPort, setting: 'mjpegLocalPort', listeners: mjpegListeners },
+    ];
+}
 
 function releaseForwarding(): void {
     if (!forwarding) return;
@@ -163,6 +192,10 @@ function observeOutput(chunk: Buffer, stderr: boolean): void {
 }
 
 async function startRunner(): Promise<void> {
+    // Name whoever holds our ports before trying to bind them; Appium's own
+    // error only says "occupied", and only looks at 127.0.0.1.
+    const clash = (await portChecks()).map((check) => portOwnershipProblem(check, process.pid)).find(Boolean);
+    if (clash) throw new Error(clash);
     await deviceConnections.requestConnection(udid, localPort, {
         usePortForwarding: true,
         devicePort: remotePort,
@@ -181,6 +214,8 @@ async function startRunner(): Promise<void> {
     launchFailure = undefined;
     startedAt = Date.now();
     lastReadyAt = undefined;
+    launchMarker = createLaunchMarker(udid);
+    verifiedReady = false;
     report('connecting', 'Starting WDA');
     const running = spawn('xcodebuild', args, {
         // The WDA scheme forwards these to the runner as $(USE_PORT) / $(MJPEG_SERVER_PORT),
@@ -190,6 +225,8 @@ async function startRunner(): Promise<void> {
             DEVELOPER_DIR: developerDir,
             USE_PORT: String(remotePort),
             MJPEG_SERVER_PORT: String(mjpegRemotePort),
+            // The WDA scheme passes this to the runner too, and /status echoes it as build.upgradedAt.
+            UPGRADE_TIMESTAMP: launchMarker,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -211,13 +248,18 @@ async function startRunner(): Promise<void> {
     });
 }
 
-async function wdaReady(): Promise<boolean> {
-    try {
-        const response = await fetch(`http://127.0.0.1:${localPort}/status`, { signal: AbortSignal.timeout(2_000) });
-        return response.ok;
-    } catch {
-        return false;
-    }
+/** Whether the WDA on our port is the one launched above, on this phone, with both ports ours. */
+async function wdaVerdict(): Promise<ReturnType<typeof wdaIdentityVerdict>> {
+    const { ok, body } = await fetchWdaStatus(`http://127.0.0.1:${localPort}`);
+    if (!checkIdentity) return ok ? { state: 'ready', message: 'WDA is ready (identity check off)' } : { state: 'waiting' };
+    const identity = classifyWdaStatus(ok, body, launchMarker);
+    // lsof costs ~100ms: run it on the way to ready, on trouble, then every 30s.
+    const due = !verifiedReady || Date.now() - portsCheckedAt >= PORT_RECHECK_MS;
+    const ports = identity.kind !== 'unreachable' && due ? await portChecks() : [];
+    if (ports.length) portsCheckedAt = Date.now();
+    const verdict = wdaIdentityVerdict({ udid, wdaPort: localPort, identity, ports, ownPid: process.pid });
+    verifiedReady = verdict.state === 'ready';
+    return verdict;
 }
 
 async function shutdown(): Promise<void> {
@@ -244,11 +286,16 @@ while (!stopping) {
         retryAt = 0;
         report('disconnected', 'Reconnect the USB cable');
     } else if (child) {
-        if (await wdaReady()) {
+        const verdict = await wdaVerdict();
+        if (verdict.state === 'ready') {
             failures = 0;
             locked = false;
             lastReadyAt = Date.now();
-            report('ready', 'WDA is ready');
+            report('ready', verdict.message, checkIdentity ? launchMarker : undefined);
+        } else if (verdict.state === 'error') {
+            // Never ready while the port is someone else's; the runner itself
+            // is fine, so keep it and look again on the next round.
+            report('error', verdict.message);
         } else if (wdaUnavailableTooLong({
             now: Date.now(),
             launchedAt: startedAt,
