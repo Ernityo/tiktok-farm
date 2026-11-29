@@ -6,6 +6,7 @@ import { remote, type Browser } from 'webdriverio';
 import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
+import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
@@ -179,7 +180,6 @@ try {
     });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
-    const touch = remoteControl.touch(udid);
 
     console.log(`Opening TikTok on ${udid}`);
     driver = await remote({
@@ -191,6 +191,7 @@ try {
         connectionRetryTimeout: 180000,
         capabilities,
     });
+    const touch = touchKeepingAppiumAlive(remoteControl.touch(udid), driver);
 
     await driver.updateSettings({ defaultActiveApplication: tiktokBundleId });
     await driver.pause(appLaunchSettleMs()); // let a launch ad settle

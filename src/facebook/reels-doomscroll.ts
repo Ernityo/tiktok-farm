@@ -6,6 +6,7 @@ import { remote, type Browser } from 'webdriverio';
 import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
+import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
@@ -152,7 +153,6 @@ try {
     const remoteControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
-    const touch = remoteControl.touch(udid);
 
     console.log(`Opening Facebook on ${udid}`);
     driver = await remote({
@@ -164,6 +164,7 @@ try {
         connectionRetryTimeout: 180000,
         capabilities,
     });
+    const touch = touchKeepingAppiumAlive(remoteControl.touch(udid), driver);
     await driver.updateSettings({ defaultActiveApplication: facebookBundleId });
     await driver.pause(4000);
     const { scale } = await remoteControl.getScreenInfo(udid);

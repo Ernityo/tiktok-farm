@@ -11,6 +11,7 @@ import { coordinateProfiles, coordinatesForProfile, profileForProductType, type 
 import { discoverConnectedDevices, type Device } from './discovery.js';
 import { allocatePhonePorts, loadRegisteredDevices, mutateRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { passcodeForDevice, setDevicePasscode } from './secrets.js';
+import { touchKeepingAppiumAlive } from './appium-keepalive.js';
 import { WdaRemoteControl } from './wda-remote.js';
 import { diagnoseWdaLaunchFailure } from './wda/diagnostics.js';
 import { isWdaConnectionLost, WDA_LOST_DURING_VERIFY } from './wda/connection-lost.js';
@@ -430,15 +431,15 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             if (first.done || !first.value?.length) throw new Error('The WDA video stream returned no frames');
             session.checks.video = check('passed', 'WDA returned a live MJPEG frame');
             const coordinates = coordinatesForProfile(session.coordinateProfile).tiktok;
-            const touch = control.touch(session.device.udid);
-            const checkTouch = async (pauseDriver: Browser) => {
+            const checkTouch = async (touchDriver: Browser) => {
+                const touch = touchKeepingAppiumAlive(control.touch(session.device.udid), touchDriver);
                 const beforeTouch = await control.getScreenshot(session.device.udid);
                 await tapCoordinate(touch, coordinates.profileTab.x, coordinates.profileTab.y, 'Profile tab readiness check');
-                await pauseDriver.pause(1_000);
+                await touchDriver.pause(1_000);
                 const profileScreen = await control.getScreenshot(session.device.udid);
                 if (profileScreen.equals(beforeTouch)) throw new Error('The Profile tap produced no visible screen change');
                 await tapCoordinate(touch, coordinates.homeTab.x, coordinates.homeTab.y, 'Home tab readiness check');
-                await pauseDriver.pause(1_000);
+                await touchDriver.pause(1_000);
                 const homeScreen = await control.getScreenshot(session.device.udid);
                 if (homeScreen.equals(profileScreen)) throw new Error('The Home tap produced no visible screen change');
             };

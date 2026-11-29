@@ -7,6 +7,7 @@ import { remote, type Browser } from 'webdriverio';
 import {
     activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
+import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
 import { ReelWatchTracker } from '../facebook/reels-progress.js';
@@ -476,7 +477,7 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
         // which hangs on TikTok's constantly updating feed.
         const { scale, screenSize } = await remoteControl.getScreenInfo(device.udid);
         return {
-            driver, remoteControl, touch: remoteControl.touch(device.udid), device, coordinates, scale,
+            driver, remoteControl, touch: touchKeepingAppiumAlive(remoteControl.touch(device.udid), driver), device, coordinates, scale,
             window: { width: screenSize.width, height: screenSize.height },
             screenshot: FRAME_SOURCE === 'mjpeg' ? streamScreenshot(remoteControl, device.udid) : () => remoteControl.getScreenshot(device.udid),
             ...(mjpegRestore ? { mjpegRestore } : {}),

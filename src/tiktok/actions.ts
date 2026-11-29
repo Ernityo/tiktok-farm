@@ -6,6 +6,7 @@ import {
     emitTouch, humanSwipe, humanTap, swipeTouch,
     type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type WdaRemoteControl,
 } from '@git-agni/phone-farm-core';
+import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import { findHandleMatch, pointFromWord, recognizeWords, type OcrWord } from './ocr.js';
 
 // TikTok can open on a full-screen launch ad ("Passer la pub") that turns
@@ -70,7 +71,7 @@ export async function switchTikTokAccount(
     targetHandle: string,
     coords: AccountSwitchCoords,
 ): Promise<void> {
-    const touch = remote.touch(udid);
+    const touch = touchKeepingAppiumAlive(remote.touch(udid), driver);
     await tapCoordinate(touch, coords.profileTabX, coords.profileTabY, 'Profile tab');
     // Longer than the other settle pauses here: a fresh app launch can pop
     // up a transient tooltip/announcement bubble over the profile header

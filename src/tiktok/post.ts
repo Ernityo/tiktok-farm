@@ -7,6 +7,7 @@ import type { PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { switchTikTokAccount, tapCoordinate } from './actions.js';
+import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import { recentPickerTargets } from './post-layout.js';
 import { isRedCheckboxChecked } from './pixel.js';
 
@@ -101,13 +102,13 @@ const CHECKBOX_RETRY_ATTEMPTS = 3;
 // mode). Check the actual on-screen color before deciding whether to tap.
 async function ensureCheckboxState(
     driver: Browser,
+    touch: PhoneTouch,
     remote: WdaRemoteControl,
     udid: string,
     point: { x: number; y: number },
     label: string,
     desired: boolean,
 ): Promise<void> {
-    const touch = remote.touch(udid);
     const { scale } = await remote.getScreenInfo(udid);
     for (let attempt = 1; attempt <= CHECKBOX_RETRY_ATTEMPTS; attempt += 1) {
         const checked = await isRedCheckboxChecked(await remote.getScreenshot(udid), point, scale);
@@ -122,13 +123,12 @@ async function ensureCheckboxState(
 }
 
 async function chooseRecentMedia(
-    driver: Browser, remote: WdaRemoteControl, udid: string, count: number, assetCount: number,
+    driver: Browser, touch: PhoneTouch, remote: WdaRemoteControl, udid: string, count: number, assetCount: number,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
-    const touch = remote.touch(udid);
     const latestIndex = assetCount - 1;
     if (count > 1) {
-        await ensureCheckboxState(driver, remote, udid, {
+        await ensureCheckboxState(driver, touch, remote, udid, {
             x: coordinates.selectMultiple.x,
             y: coordinates.selectMultiple.y,
         }, 'Select multiple', true);
@@ -143,7 +143,7 @@ async function chooseRecentMedia(
             await tapCoordinate(touch, x, y, `media ${selection + 1}/${count}`);
             await driver.pause(600);
         }
-        await ensureCheckboxState(driver, remote, udid, {
+        await ensureCheckboxState(driver, touch, remote, udid, {
             x: coordinates.useLayout.x,
             y: coordinates.useLayout.y,
         }, 'Use layout', false);
@@ -205,7 +205,6 @@ const deviceRemote = new WdaRemoteControl({
 });
 console.log('Checking device lock state');
 await deviceRemote.unlock(manifest.device.udid);
-const deviceTouch = deviceRemote.touch(manifest.device.udid);
 
 const assetCount = await importMedia(manifest);
 
@@ -238,13 +237,14 @@ for (let attempt = 1; attempt <= REACH_CAPTION_SCREEN_ATTEMPTS && !reachedCaptio
     try {
         driver = await remote({ hostname: process.env.APPIUM_HOST ?? '127.0.0.1', port: positiveInteger('APPIUM_PORT', 4725), path: '/', logLevel: 'info', connectionRetryCount: 0, connectionRetryTimeout: 180000, capabilities });
         await driver.updateSettings({ defaultActiveApplication: bundleId });
+        const touch = touchKeepingAppiumAlive(deviceRemote.touch(manifest.device.udid), driver);
         if (switchAccountName) {
             console.log(`Switching to TikTok account "${switchAccountName}"`);
             await driver.pause(2000);
             await switchTikTokAccount(driver, deviceRemote, manifest.device.udid, switchAccountName, accountSwitchCoords);
         }
-        await openComposer(driver, deviceTouch, tiktokCoordinates, manifest.musicUrl);
-        await chooseRecentMedia(driver, deviceRemote, manifest.device.udid, manifest.files.length, assetCount, tiktokCoordinates);
+        await openComposer(driver, touch, tiktokCoordinates, manifest.musicUrl);
+        await chooseRecentMedia(driver, touch, deviceRemote, manifest.device.udid, manifest.files.length, assetCount, tiktokCoordinates);
         reachedCaptionScreen = true;
     } catch (error) {
         lastAttemptError = error;
@@ -262,16 +262,17 @@ if (!reachedCaptionScreen || !driver) {
         : new Error(`Could not reach the TikTok caption screen after ${REACH_CAPTION_SCREEN_ATTEMPTS} attempts`);
 }
 
+const formTouch = touchKeepingAppiumAlive(deviceRemote.touch(manifest.device.udid), driver);
 try {
-    await addCaption(driver, deviceTouch, tiktokCoordinates, manifest.caption);
+    await addCaption(driver, formTouch, tiktokCoordinates, manifest.caption);
     if (manifest.destination === 'publish') {
-        await tapCoordinate(deviceTouch, tiktokCoordinates.finish.x, tiktokCoordinates.finish.y, 'Post');
+        await tapCoordinate(formTouch, tiktokCoordinates.finish.x, tiktokCoordinates.finish.y, 'Post');
         console.log('TikTok post submitted');
         // The upload to TikTok continues in the background after this tap —
         // tearing down the session too soon can interrupt it.
         await driver.pause(60_000);
     } else {
-        await tapCoordinate(deviceTouch, tiktokCoordinates.draft.x, tiktokCoordinates.draft.y, 'Drafts');
+        await tapCoordinate(formTouch, tiktokCoordinates.draft.x, tiktokCoordinates.draft.y, 'Drafts');
         console.log('TikTok draft saved');
         await driver.pause(2500);
     }
