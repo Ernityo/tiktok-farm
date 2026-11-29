@@ -179,6 +179,7 @@ try {
     });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
+    const touch = remoteControl.touch(udid);
 
     console.log(`Opening TikTok on ${udid}`);
     driver = await remote({
@@ -199,7 +200,7 @@ try {
         await switchTikTokAccount(driver, remoteControl, udid, switchAccountName, accountSwitchCoords);
         // switchTikTokAccount leaves the app on the Profile tab; the loop
         // below expects the Home feed.
-        await tapCoordinate(driver, homeTabX, homeTabY, 'Home tab');
+        await tapCoordinate(touch, homeTabX, homeTabY, 'Home tab');
         await driver.pause(1500);
     }
 
@@ -280,7 +281,7 @@ try {
         if (wantLike && controls && !controls.liked) {
             await cancellableDelay(clampToDeadline(Date.now(), deadline, interactionPauseMs()));
             if (stopRequested || !hasTimeRemaining(Date.now(), deadline)) break;
-            await tapCoordinate(driver, controls.like.x, controls.like.y, 'Like');
+            await tapCoordinate(touch, controls.like.x, controls.like.y, 'Like');
             likes += 1;
             await debugShot('after-like', undefined, 800);
         }
@@ -289,7 +290,7 @@ try {
         if (wantSave && controls && !controls.saved) {
             await cancellableDelay(clampToDeadline(Date.now(), deadline, interactionPauseMs()));
             if (stopRequested || !hasTimeRemaining(Date.now(), deadline)) break;
-            await tapCoordinate(driver, controls.save.x, controls.save.y, 'Save');
+            await tapCoordinate(touch, controls.save.x, controls.save.y, 'Save');
             saves += 1;
             await debugShot('after-save', undefined, 800);
         }
@@ -311,9 +312,9 @@ try {
         const durationMs = isAd ? adSwipeDurationMs : swipeDurationMs;
         await debugShot(isAd ? 'before-swipe-ad' : 'before-swipe');
         const swipe = !isAd && swipeGenerator
-            ? await performSwipe(driver, swipeGenerator.next())
+            ? await performSwipe(touch, swipeGenerator.next())
             : await swipeCoordinates(
-                driver,
+                touch,
                 { x: swipeX, y: startY },
                 { x: swipeX, y: swipeEndY },
                 durationMs,

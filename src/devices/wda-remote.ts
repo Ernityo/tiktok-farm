@@ -106,6 +106,16 @@ export interface RemoteControl {
 
 export class RemoteDeviceError extends Error {}
 
+/**
+ * A phone's touch screen as automation sees it: `perform` plays one
+ * finger's pointer actions on the device straight through WDA (never
+ * through an Appium session). Get one from WdaRemoteControl.touch(udid).
+ */
+export interface PhoneTouch {
+    readonly udid: string;
+    perform(actions: readonly PointerAction[]): Promise<void>;
+}
+
 const HEADER_END = Buffer.from('\r\n\r\n');
 
 /**
@@ -187,7 +197,9 @@ export class WdaRemoteControl {
                 signal: AbortSignal.timeout(this.timeoutMs),
             });
         } catch (error) {
-            throw new RemoteDeviceError(`WebDriverAgent is unavailable: ${errorMessage(error)}`);
+            // Keep the cause: Node's fetch only says "fetch failed", the
+            // ECONNREFUSED of a closed port forward is in error.cause.
+            throw new RemoteDeviceError(`WebDriverAgent is unavailable: ${errorMessage(error)}`, { cause: error });
         }
         if (!response.ok) {
             const detail = await response.text();
@@ -309,11 +321,7 @@ export class WdaRemoteControl {
             }
             const { x, y } = passcodeDigitPoint(digit, this.passcodeKeypadLayout);
             const { actions } = planTouchGesture({ type: 'tap', x, y, humanize: true }, { width: Infinity, height: Infinity });
-            await this.request('/wda/absolute-actions', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ actions: pointerSource(actions.map(withViewportOrigin)) }),
-            });
+            await this.performPointerActions(actions);
             await new Promise((resolve) => setTimeout(resolve, 250));
         }
         if (await this.isLocked(udid)) {
@@ -413,11 +421,7 @@ export class WdaRemoteControl {
             type: 'swipe', startX: x, startY: height - 8, endX: x, endY: Math.round(height * 0.45),
             durationMs: 250, humanize: 'path',
         }, { width, height });
-        await this.request('/wda/absolute-actions', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ actions: pointerSource(gesture.actions.map(withViewportOrigin)) }),
-        });
+        await this.performPointerActions(gesture.actions);
     }
 
     /**
@@ -450,7 +454,7 @@ export class WdaRemoteControl {
                 // Full-resolution PNG: the references were made from these, and MJPEG frames are lossier.
                 screenshot: () => this.getScreenshot(udid),
                 scale,
-                perform: (actions) => this.performKeyActions(actions),
+                perform: (actions) => this.performPointerActions(actions),
                 performSequence: (actions) => this.performKeySequence(actions),
             });
             await keyboard.open(options.field, onTap);
@@ -461,12 +465,25 @@ export class WdaRemoteControl {
         }
     }
 
-    private async performKeyActions(actions: PointerAction[]): Promise<void> {
+    /**
+     * Plays one finger's pointer actions on WDA's patched coordinate route
+     * (Patches/appium-webdriveragent-8.9.1-absolute-touch.patch), exactly as
+     * given: no validation, clamping or randomization here. Coordinate
+     * actions skip XCTest's application-element lookup, which can hang on
+     * TikTok's continuously updating feed.
+     */
+    private async performPointerActions(actions: readonly PointerAction[]): Promise<void> {
         await this.request('/wda/absolute-actions', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ actions: pointerSource(actions.map(withViewportOrigin)) }),
         });
+    }
+
+    /** This device's touch screen, for automation that plans its own gestures (src/tiktok/actions.ts). */
+    touch(udid: string): PhoneTouch {
+        this.assertTarget(udid);
+        return { udid, perform: (actions) => this.performPointerActions(actions) };
     }
 
     /**
@@ -532,11 +549,7 @@ export class WdaRemoteControl {
         validateAction(action, screen.screenSize);
         const gesture = planTouchGesture(action, screen.screenSize);
         hooks.onTouch?.(gesture.touch);
-        await this.request('/wda/absolute-actions', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ actions: pointerSource(gesture.actions.map(withViewportOrigin)) }),
-        });
+        await this.performPointerActions(gesture.actions);
     }
 }
 

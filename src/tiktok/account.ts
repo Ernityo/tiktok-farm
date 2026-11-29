@@ -151,7 +151,7 @@ const SWITCHER_ATTEMPTS = 3;
 export async function ensureTikTokAccount(context: AppContext, target: string): Promise<AccountCheck> {
     const started = Date.now();
     const tiktok = context.coordinates.tiktok;
-    await tapCoordinate(context.driver, tiktok.profileTab.x, tiktok.profileTab.y, 'Profile tab', { radius: 6 });
+    await tapCoordinate(context.touch, tiktok.profileTab.x, tiktok.profileTab.y, 'Profile tab', { radius: 6 });
     await sleep(1500 + Math.random() * 1000);
 
     const profile = await readProfile(context, 8000);
@@ -169,7 +169,7 @@ export async function ensureTikTokAccount(context: AppContext, target: string): 
         for (let attempt = 1; attempt <= SWITCHER_ATTEMPTS && !opened; attempt++) {
             const button = current.switcher;
             if (!button) throw new Error('Could not find TikTok\'s "Changer de compte" button on the Profile tab');
-            await tapCoordinate(context.driver, button.x, button.y, `Account switcher (attempt ${attempt})`, { radius: 3 });
+            await tapCoordinate(context.touch, button.x, button.y, `Account switcher (attempt ${attempt})`, { radius: 3 });
             await sleep(1500);
             words = await recognizeWords(await context.screenshot());
             opened = switcherOpen(words, heightPx) || switcherRow(words, target, heightPx) !== undefined;
@@ -183,7 +183,7 @@ export async function ensureTikTokAccount(context: AppContext, target: string): 
             throw new Error(`${target} is not in TikTok's account switcher (is it logged in on this phone?). OCR saw: ${seen}`);
         }
         const point = pointFromWord(row, context.scale);
-        await tapCoordinate(context.driver, point.x, point.y, `Account row ${target}`, { radius: 4 });
+        await tapCoordinate(context.touch, point.x, point.y, `Account row ${target}`, { radius: 4 });
         // The app reloads on the Profile tab of the new account.
         await sleep(3500);
         const after = await readProfile(context, 10000);
@@ -197,7 +197,7 @@ export async function ensureTikTokAccount(context: AppContext, target: string): 
 
     // A short look at the profile, like a person checking, then back to For You.
     await sleep(800 + Math.random() * 1500);
-    await tapCoordinate(context.driver, tiktok.homeTab.x, tiktok.homeTab.y, 'Home tab', { radius: 6 });
+    await tapCoordinate(context.touch, tiktok.homeTab.x, tiktok.homeTab.y, 'Home tab', { radius: 6 });
     await sleep(2500 + Math.random() * 1000);
     return { from, switched: !readsAsHandle(from, target), durationMs: Date.now() - started };
 }

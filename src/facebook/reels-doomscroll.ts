@@ -152,6 +152,7 @@ try {
     const remoteControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
+    const touch = remoteControl.touch(udid);
 
     console.log(`Opening Facebook on ${udid}`);
     driver = await remote({
@@ -261,14 +262,14 @@ try {
     const swipeToNext = async (): Promise<void> => {
         const { x, startY, endY, durationMs } = facebook.swipe;
         const swipe = swipeGenerator
-            ? await performSwipe(driver!, swipeGenerator.next())
-            : await swipeCoordinates(driver!, { x, y: startY }, { x, y: endY }, durationMs);
+            ? await performSwipe(touch, swipeGenerator.next())
+            : await swipeCoordinates(touch, { x, y: startY }, { x, y: endY }, durationMs);
         swipes += 1;
         console.log(`Swiped (${swipe.start.x}, ${swipe.start.y}) -> (${swipe.end.x}, ${swipe.end.y}) in ${swipe.durationMs} ms`);
     };
 
     // A cold launch opens the home feed; Reels is a tab away.
-    await tapCoordinate(driver, facebook.reelsTab.x, facebook.reelsTab.y, 'Reels tab', { radius: 6 });
+    await tapCoordinate(touch, facebook.reelsTab.x, facebook.reelsTab.y, 'Reels tab', { radius: 6 });
     await driver.pause(3000);
     // Confirm we really are on Reels before scrolling. The first Reel can be
     // a suggestion card, so allow a couple of swipes to find the rail.
@@ -345,7 +346,7 @@ try {
                 await cancellableDelay(clampToDeadline(Date.now(), deadline, interactionPauseMs()));
                 if (!timeLeft()) break;
                 // The disc is ~32 pt wide; keep the tap well inside it.
-                await tapCoordinate(driver, controls.like.x, controls.like.y, "J'aime", { radius: 4 });
+                await tapCoordinate(touch, controls.like.x, controls.like.y, "J'aime", { radius: 4 });
                 likes += 1;
                 await debugShot('after-like', undefined, 800);
             }

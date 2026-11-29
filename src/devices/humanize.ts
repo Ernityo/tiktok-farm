@@ -9,7 +9,7 @@ export type Random = () => number;
 
 export interface Point { x: number; y: number }
 
-/** One W3C pointer action, as accepted by webdriverio's performActions. */
+/** One W3C pointer action, as played by WDA's /wda/absolute-actions route. */
 export type PointerAction =
     | { type: 'pointerMove'; duration: number; x: number; y: number }
     | { type: 'pointerDown'; button: 0 }

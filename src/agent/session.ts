@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { remote, type Browser } from 'webdriverio';
 
 import {
-    activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe,
+    activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -92,6 +92,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export interface AppContext {
     driver: Browser;
     remoteControl: WdaRemoteControl;
+    /** Taps and swipes, straight through WDA. */
+    touch: PhoneTouch;
     device: RegisteredDevice;
     coordinates: ReturnType<typeof resolveDeviceCoordinates>;
     /** Screen scale (points → pixels). */
@@ -474,7 +476,7 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
         // which hangs on TikTok's constantly updating feed.
         const { scale, screenSize } = await remoteControl.getScreenInfo(device.udid);
         return {
-            driver, remoteControl, device, coordinates, scale,
+            driver, remoteControl, touch: remoteControl.touch(device.udid), device, coordinates, scale,
             window: { width: screenSize.width, height: screenSize.height },
             screenshot: FRAME_SOURCE === 'mjpeg' ? streamScreenshot(remoteControl, device.udid) : () => remoteControl.getScreenshot(device.udid),
             ...(mjpegRestore ? { mjpegRestore } : {}),
@@ -1152,7 +1154,7 @@ export class AgentSession {
                 return false;
             }
             if (controls.like.liked) return false;
-            await tapCoordinate(this.context.driver, controls.like.x, controls.like.y, 'Like', radius);
+            await tapCoordinate(this.context.touch, controls.like.x, controls.like.y, 'Like', radius);
             this.likes += 1;
             return true;
         }
@@ -1161,7 +1163,7 @@ export class AgentSession {
             return false;
         }
         if (controls.save.saved) return false;
-        await tapCoordinate(this.context.driver, controls.save.x, controls.save.y, 'Save', radius);
+        await tapCoordinate(this.context.touch, controls.save.x, controls.save.y, 'Save', radius);
         this.saves += 1;
         return true;
     }
@@ -1170,7 +1172,7 @@ export class AgentSession {
     private async swipe(careful = false): Promise<SwipeRecord> {
         if (careful && this.adapter.adSwipe) return swipeRecord('ad', await this.adapter.adSwipe(this.context));
         if (this.swipeStyle && this.swipes) {
-            return swipeRecord(this.swipeStyle, await performSwipe(this.context.driver, this.swipes.next()));
+            return swipeRecord(this.swipeStyle, await performSwipe(this.context.touch, this.swipes.next()));
         }
         return swipeRecord('fixed', await this.adapter.fixedSwipe(this.context));
     }

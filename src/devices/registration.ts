@@ -430,14 +430,15 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             if (first.done || !first.value?.length) throw new Error('The WDA video stream returned no frames');
             session.checks.video = check('passed', 'WDA returned a live MJPEG frame');
             const coordinates = coordinatesForProfile(session.coordinateProfile).tiktok;
-            const checkTouch = async (touchDriver: Browser) => {
+            const touch = control.touch(session.device.udid);
+            const checkTouch = async (pauseDriver: Browser) => {
                 const beforeTouch = await control.getScreenshot(session.device.udid);
-                await tapCoordinate(touchDriver, coordinates.profileTab.x, coordinates.profileTab.y, 'Profile tab readiness check');
-                await touchDriver.pause(1_000);
+                await tapCoordinate(touch, coordinates.profileTab.x, coordinates.profileTab.y, 'Profile tab readiness check');
+                await pauseDriver.pause(1_000);
                 const profileScreen = await control.getScreenshot(session.device.udid);
                 if (profileScreen.equals(beforeTouch)) throw new Error('The Profile tap produced no visible screen change');
-                await tapCoordinate(touchDriver, coordinates.homeTab.x, coordinates.homeTab.y, 'Home tab readiness check');
-                await touchDriver.pause(1_000);
+                await tapCoordinate(touch, coordinates.homeTab.x, coordinates.homeTab.y, 'Home tab readiness check');
+                await pauseDriver.pause(1_000);
                 const homeScreen = await control.getScreenshot(session.device.udid);
                 if (homeScreen.equals(profileScreen)) throw new Error('The Home tap produced no visible screen change');
             };

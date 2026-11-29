@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { remote, type Browser } from 'webdriverio';
 
-import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type PhoneTouch } from '@git-agni/phone-farm-core';
 import type { PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
@@ -63,6 +63,7 @@ async function clickOne(driver: Browser, label: string, selectors: string[]): Pr
 
 async function openComposer(
     driver: Browser,
+    touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
     musicUrl?: string,
 ): Promise<void> {
@@ -79,14 +80,14 @@ async function openComposer(
         // TikTok's live feed can make accessibility queries hang. The center
         // bottom navigation button is stable on the configured device layout.
         await tapCoordinate(
-            driver,
+            touch,
             coordinates.create.x,
             coordinates.create.y,
             'Create',
         );
     }
     await driver.pause(2500);
-    await tapCoordinate(driver, coordinates.upload.x, coordinates.upload.y, 'Upload');
+    await tapCoordinate(touch, coordinates.upload.x, coordinates.upload.y, 'Upload');
     await driver.pause(2500);
 }
 
@@ -106,6 +107,7 @@ async function ensureCheckboxState(
     label: string,
     desired: boolean,
 ): Promise<void> {
+    const touch = remote.touch(udid);
     const { scale } = await remote.getScreenInfo(udid);
     for (let attempt = 1; attempt <= CHECKBOX_RETRY_ATTEMPTS; attempt += 1) {
         const checked = await isRedCheckboxChecked(await remote.getScreenshot(udid), point, scale);
@@ -113,7 +115,7 @@ async function ensureCheckboxState(
             console.log(`"${label}" confirmed ${desired ? 'on' : 'off'}`);
             return;
         }
-        await tapCoordinate(driver, point.x, point.y, `${label} (attempt ${attempt})`);
+        await tapCoordinate(touch, point.x, point.y, `${label} (attempt ${attempt})`);
         await driver.pause(1000);
     }
     throw new Error(`Could not get "${label}" into the ${desired ? 'on' : 'off'} state after ${CHECKBOX_RETRY_ATTEMPTS} attempts`);
@@ -123,6 +125,7 @@ async function chooseRecentMedia(
     driver: Browser, remote: WdaRemoteControl, udid: string, count: number, assetCount: number,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
+    const touch = remote.touch(udid);
     const latestIndex = assetCount - 1;
     if (count > 1) {
         await ensureCheckboxState(driver, remote, udid, {
@@ -137,7 +140,7 @@ async function chooseRecentMedia(
             rowStep: coordinates.picker.rowStep,
         });
         for (const [selection, { x, y }] of targets.entries()) {
-            await tapCoordinate(driver, x, y, `media ${selection + 1}/${count}`);
+            await tapCoordinate(touch, x, y, `media ${selection + 1}/${count}`);
             await driver.pause(600);
         }
         await ensureCheckboxState(driver, remote, udid, {
@@ -147,18 +150,18 @@ async function chooseRecentMedia(
     } else {
         const column = latestIndex % 3;
         const x = coordinates.picker.cellX + (column * coordinates.picker.cellStep);
-        await tapCoordinate(driver, x, coordinates.picker.cellY, 'media 1/1');
+        await tapCoordinate(touch, x, coordinates.picker.cellY, 'media 1/1');
         await driver.pause(1000);
     }
-    await tapCoordinate(driver, coordinates.pickerNext.x, coordinates.pickerNext.y, 'picker Next');
+    await tapCoordinate(touch, coordinates.pickerNext.x, coordinates.pickerNext.y, 'picker Next');
     await driver.pause(3000);
-    await tapCoordinate(driver, coordinates.editorNext.x, coordinates.editorNext.y, 'editor Next');
+    await tapCoordinate(touch, coordinates.editorNext.x, coordinates.editorNext.y, 'editor Next');
     await driver.pause(3000);
 }
 
-async function addCaption(driver: Browser, coordinates: TikTokCoordinates['tiktok'], caption?: string): Promise<void> {
+async function addCaption(driver: Browser, touch: PhoneTouch, coordinates: TikTokCoordinates['tiktok'], caption?: string): Promise<void> {
     if (!caption) return;
-    await tapCoordinate(driver, coordinates.caption.x, coordinates.caption.y, 'caption');
+    await tapCoordinate(touch, coordinates.caption.x, coordinates.caption.y, 'caption');
     const appiumHost = process.env.APPIUM_HOST ?? '127.0.0.1';
     const appiumPort = positiveInteger('APPIUM_PORT', 4725);
     const response = await fetch(`http://${appiumHost}:${appiumPort}/session/${driver.sessionId}/keys`, {
@@ -169,7 +172,7 @@ async function addCaption(driver: Browser, coordinates: TikTokCoordinates['tikto
     if (!response.ok) throw new Error(`Appium could not type the caption: ${await response.text()}`);
     await driver.pause(500);
     // On this TikTok screen, Back dismisses the keyboard without leaving the form.
-    await tapCoordinate(driver, coordinates.keyboardBack.x, coordinates.keyboardBack.y, 'keyboard Back');
+    await tapCoordinate(touch, coordinates.keyboardBack.x, coordinates.keyboardBack.y, 'keyboard Back');
     console.log('Caption added');
 }
 
@@ -202,6 +205,7 @@ const deviceRemote = new WdaRemoteControl({
 });
 console.log('Checking device lock state');
 await deviceRemote.unlock(manifest.device.udid);
+const deviceTouch = deviceRemote.touch(manifest.device.udid);
 
 const assetCount = await importMedia(manifest);
 
@@ -239,7 +243,7 @@ for (let attempt = 1; attempt <= REACH_CAPTION_SCREEN_ATTEMPTS && !reachedCaptio
             await driver.pause(2000);
             await switchTikTokAccount(driver, deviceRemote, manifest.device.udid, switchAccountName, accountSwitchCoords);
         }
-        await openComposer(driver, tiktokCoordinates, manifest.musicUrl);
+        await openComposer(driver, deviceTouch, tiktokCoordinates, manifest.musicUrl);
         await chooseRecentMedia(driver, deviceRemote, manifest.device.udid, manifest.files.length, assetCount, tiktokCoordinates);
         reachedCaptionScreen = true;
     } catch (error) {
@@ -259,15 +263,15 @@ if (!reachedCaptionScreen || !driver) {
 }
 
 try {
-    await addCaption(driver, tiktokCoordinates, manifest.caption);
+    await addCaption(driver, deviceTouch, tiktokCoordinates, manifest.caption);
     if (manifest.destination === 'publish') {
-        await tapCoordinate(driver, tiktokCoordinates.finish.x, tiktokCoordinates.finish.y, 'Post');
+        await tapCoordinate(deviceTouch, tiktokCoordinates.finish.x, tiktokCoordinates.finish.y, 'Post');
         console.log('TikTok post submitted');
         // The upload to TikTok continues in the background after this tap —
         // tearing down the session too soon can interrupt it.
         await driver.pause(60_000);
     } else {
-        await tapCoordinate(driver, tiktokCoordinates.draft.x, tiktokCoordinates.draft.y, 'Drafts');
+        await tapCoordinate(deviceTouch, tiktokCoordinates.draft.x, tiktokCoordinates.draft.y, 'Drafts');
         console.log('TikTok draft saved');
         await driver.pause(2500);
     }

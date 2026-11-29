@@ -4,7 +4,7 @@ import type { Browser } from 'webdriverio';
 
 import {
     emitTouch, humanSwipe, humanTap, swipeTouch,
-    type HumanSwipe, type Point, type SwipeOptions, type TapOptions, type WdaRemoteControl,
+    type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type WdaRemoteControl,
 } from '@git-agni/phone-farm-core';
 import { findHandleMatch, pointFromWord, recognizeWords, type OcrWord } from './ocr.js';
 
@@ -15,34 +15,33 @@ export function appLaunchSettleMs(random: () => number = Math.random): number {
     return Math.round(5000 + random() * 2000);
 }
 
+// Taps and swipes go to the phone straight through WDA (PhoneTouch, from
+// WdaRemoteControl.touch(udid)), never through the Appium session.
+
 // Every automated tap lands a few points off-target with a variable press
 // length (see humanize.ts). `radius` caps the offset — keep it under half the
 // size of the button being tapped.
 export async function tapCoordinate(
-    driver: Browser, x: number, y: number, label: string, options: TapOptions = {},
+    touch: PhoneTouch, x: number, y: number, label: string, options: TapOptions = {},
 ): Promise<void> {
     const { point, actions } = humanTap({ x, y }, options);
-    emitTouch({ type: 'tap', x: point.x, y: point.y });
-    await driver.performActions([{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions }]);
-    await driver.releaseActions();
+    emitTouch({ type: 'tap', x: point.x, y: point.y }, { udid: touch.udid });
+    await touch.perform(actions);
     console.log(`Tapped ${label} at (${point.x}, ${point.y}) [target (${x}, ${y})]`);
 }
 
 // Swipe with randomized start/end, duration, curved path and speed profile.
 // Returns what was actually performed, for logging.
 export async function swipeCoordinates(
-    driver: Browser, from: Point, to: Point, durationMs: number, options: SwipeOptions = {},
+    touch: PhoneTouch, from: Point, to: Point, durationMs: number, options: SwipeOptions = {},
 ): Promise<HumanSwipe> {
-    return performSwipe(driver, humanSwipe(from, to, durationMs, options));
+    return performSwipe(touch, humanSwipe(from, to, durationMs, options));
 }
 
 /** Performs an already-planned swipe (see profileSwipe for the recorded styles). */
-export async function performSwipe(driver: Browser, swipe: HumanSwipe): Promise<HumanSwipe> {
-    emitTouch(swipeTouch(swipe.actions));
-    // Coordinate actions bypass XCTest's expensive application-element
-    // lookup, which can hang on TikTok's continuously updating feed.
-    await driver.performActions([{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: swipe.actions }]);
-    await driver.releaseActions();
+export async function performSwipe(touch: PhoneTouch, swipe: HumanSwipe): Promise<HumanSwipe> {
+    emitTouch(swipeTouch(swipe.actions), { udid: touch.udid });
+    await touch.perform(swipe.actions);
     return swipe;
 }
 
@@ -71,7 +70,8 @@ export async function switchTikTokAccount(
     targetHandle: string,
     coords: AccountSwitchCoords,
 ): Promise<void> {
-    await tapCoordinate(driver, coords.profileTabX, coords.profileTabY, 'Profile tab');
+    const touch = remote.touch(udid);
+    await tapCoordinate(touch, coords.profileTabX, coords.profileTabY, 'Profile tab');
     // Longer than the other settle pauses here: a fresh app launch can pop
     // up a transient tooltip/announcement bubble over the profile header
     // (seen live — different text each time, e.g. "What's good?", a
@@ -91,7 +91,7 @@ export async function switchTikTokAccount(
     let switcherWords: OcrWord[] = [];
     let opened = false;
     for (let attempt = 1; attempt <= MAX_SWITCHER_OPEN_ATTEMPTS && !opened; attempt += 1) {
-        await tapCoordinate(driver, coords.switcherTriggerX, coords.switcherTriggerY, `Account switcher (attempt ${attempt})`);
+        await tapCoordinate(touch, coords.switcherTriggerX, coords.switcherTriggerY, `Account switcher (attempt ${attempt})`);
         await driver.pause(1500);
         switcherWords = await recognizeWords(await remote.getScreenshot(udid));
         opened = switcherIsOpen(switcherWords);
@@ -107,11 +107,11 @@ export async function switchTikTokAccount(
         throw new Error(`Could not find TikTok account "${targetHandle}" in the account switcher. OCR saw: ${seen}`);
     }
     const targetPoint = pointFromWord(targetMatch, scale);
-    await tapCoordinate(driver, targetPoint.x, targetPoint.y, `Account row for ${targetHandle}`);
+    await tapCoordinate(touch, targetPoint.x, targetPoint.y, `Account row for ${targetHandle}`);
     // TikTok fully reloads app state after switching accounts.
     await driver.pause(4000);
 
-    await tapCoordinate(driver, coords.profileTabX, coords.profileTabY, 'Profile tab (verify)');
+    await tapCoordinate(touch, coords.profileTabX, coords.profileTabY, 'Profile tab (verify)');
     await driver.pause(1000);
 
     const verifyWords = await recognizeWords(await remote.getScreenshot(udid));

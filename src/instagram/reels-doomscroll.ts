@@ -161,6 +161,7 @@ try {
     const remoteControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
+    const touch = remoteControl.touch(udid);
 
     console.log(`Opening Instagram on ${udid}`);
     driver = await remote({
@@ -275,15 +276,15 @@ try {
         const startY = Math.round(window.height * 0.62);
         const endY = Math.round(window.height * 0.21);
         const swipe = swipeGenerator
-            ? await performSwipe(driver!, swipeGenerator.next())
-            : await swipeCoordinates(driver!, { x, y: startY }, { x, y: endY }, 380);
+            ? await performSwipe(touch, swipeGenerator.next())
+            : await swipeCoordinates(touch, { x, y: startY }, { x, y: endY }, 380);
         swipes += 1;
         console.log(`Swiped (${swipe.start.x}, ${swipe.start.y}) -> (${swipe.end.x}, ${swipe.end.y}) in ${swipe.durationMs} ms`);
     };
 
     // A cold launch opens the home feed; Reels is a tab away.
     const reelsTab = reelsTabPoint(window);
-    await tapCoordinate(driver, reelsTab.x, reelsTab.y, 'Reels tab', { radius: 6 });
+    await tapCoordinate(touch, reelsTab.x, reelsTab.y, 'Reels tab', { radius: 6 });
     await driver.pause(3000);
     // Confirm we really are on Reels before scrolling. The first screen can
     // be a card, so allow a couple of swipes to find a Reel.
@@ -373,7 +374,7 @@ try {
                 await cancellableDelay(clampToDeadline(Date.now(), deadline, interactionPauseMs()));
                 if (!timeLeft()) break;
                 // The button is 45×44 pt; keep the tap well inside it.
-                await tapCoordinate(driver, current.like.x, current.like.y, 'J’aime', { radius: 6 });
+                await tapCoordinate(touch, current.like.x, current.like.y, 'J’aime', { radius: 6 });
                 likes += 1;
                 await driver.pause(700);
                 const after = await readScreen('after-like');

@@ -30,7 +30,7 @@ export const instagramAdapter: AgentAppAdapter = {
 
     async openFeed(context) {
         const tab = reelsTabPoint(context.window);
-        await tapCoordinate(context.driver, tab.x, tab.y, 'Reels tab', { radius: 6 });
+        await tapCoordinate(context.touch, tab.x, tab.y, 'Reels tab', { radius: 6 });
         await context.driver.pause(3000);
         // The first screen can be a card: allow a few swipes to find a Reel.
         for (let attempt = 0; attempt <= 3; attempt++) {
@@ -89,6 +89,6 @@ export const instagramAdapter: AgentAppAdapter = {
     async fixedSwipe(context) {
         const { width, height } = context.window;
         const x = Math.round(width * 0.5);
-        return swipeCoordinates(context.driver, { x, y: Math.round(height * 0.62) }, { x, y: Math.round(height * 0.21) }, 380);
+        return swipeCoordinates(context.touch, { x, y: Math.round(height * 0.62) }, { x, y: Math.round(height * 0.21) }, 380);
     },
 };

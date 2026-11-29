@@ -75,9 +75,9 @@ export async function saveScreenshot(context: AppContext, path: string) {
 }
 
 export async function tap(context: AppContext, x: number, y: number, label = 'explore tap'): Promise<void> {
-    await tapCoordinate(context.driver, x, y, label, { radius: 3 });
+    await tapCoordinate(context.touch, x, y, label, { radius: 3 });
 }
 
 export async function swipe(context: AppContext, from: { x: number; y: number }, to: { x: number; y: number }, durationMs = 450): Promise<void> {
-    await swipeCoordinates(context.driver, from, to, durationMs);
+    await swipeCoordinates(context.touch, from, to, durationMs);
 }

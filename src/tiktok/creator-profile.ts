@@ -302,7 +302,7 @@ export async function followFromProfile(context: AppContext, deps: ProfileFollow
     const started = Date.now();
     const name = await findCreatorName(await context.screenshot(), context.scale);
     if (!name) throw new Error('could not read the creator\'s name in the caption');
-    await tapCoordinate(context.driver, name.x, name.y, 'Creator name', { radius: 3 });
+    await tapCoordinate(context.touch, name.x, name.y, 'Creator name', { radius: 3 });
     await sleep(1500);
     let profile = await waitForProfile(context, 6000);
     if (!profile) {
@@ -319,7 +319,7 @@ export async function followFromProfile(context: AppContext, deps: ProfileFollow
         const who = profile.handle ?? 'the creator';
         if (profile.following) throw new Error(`already following ${who}`);
         if (!profile.follow) throw new Error(`no Suivre button on ${who}'s profile`);
-        await tapCoordinate(context.driver, profile.follow.x, profile.follow.y, 'Suivre', { radius: 6 });
+        await tapCoordinate(context.touch, profile.follow.x, profile.follow.y, 'Suivre', { radius: 6 });
         await sleep(1500);
         const after = await waitForProfile(context, 4000);
         verified = Boolean(after?.following);
@@ -330,7 +330,7 @@ export async function followFromProfile(context: AppContext, deps: ProfileFollow
         const tile = profile.videos.slice(0, 3)[Math.floor(Math.random() * Math.min(3, profile.videos.length))];
         if (tile) {
             await sleep(between(600, 1800));
-            await tapCoordinate(context.driver, tile.x, tile.y, 'Profile video', { radius: 12 });
+            await tapCoordinate(context.touch, tile.x, tile.y, 'Profile video', { radius: 12 });
             const wanted = Math.random() < 0.5 ? 1 : 2;
             for (let video = 1; video <= wanted; video++) {
                 if (video > 1) await deps.swipeUp();
@@ -341,7 +341,7 @@ export async function followFromProfile(context: AppContext, deps: ProfileFollow
             // shows it's the player, never on the feed (LIVE is in that spot).
             for (let attempt = 1; attempt <= 3; attempt++) {
                 if ((await readBottomBar(await context.screenshot())) !== 'player') break;
-                await tapCoordinate(context.driver, 22, 70, `Player back (attempt ${attempt})`, { radius: 3 });
+                await tapCoordinate(context.touch, 22, 70, `Player back (attempt ${attempt})`, { radius: 3 });
                 await sleep(1800);
             }
         }
@@ -365,7 +365,7 @@ async function backToFeed(context: AppContext, deps: ProfileFollowDeps): Promise
             await sleep(1000);
             if (!(await readProfileScreenshot(await context.screenshot(), context.scale).catch(() => undefined))) break;
         }
-        await tapCoordinate(context.driver, PROFILE_BACK.x, PROFILE_BACK.y, `Profile back (attempt ${attempt})`, { radius: 4 });
+        await tapCoordinate(context.touch, PROFILE_BACK.x, PROFILE_BACK.y, `Profile back (attempt ${attempt})`, { radius: 4 });
         await sleep(2000);
     }
     for (let check = 0; check < 3; check++) {

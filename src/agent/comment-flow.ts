@@ -160,11 +160,11 @@ async function onFeed(context: AppContext, spec: CommentSheetSpec): Promise<bool
  */
 export async function closeCommentSheet(context: AppContext, spec: CommentSheetSpec): Promise<void> {
     const { width, height } = context.window;
-    const down = (fromY: number) => () => swipeCoordinates(context.driver, { x: width * 0.5, y: height * fromY }, { x: width * 0.5, y: height * 0.95 }, 260);
+    const down = (fromY: number) => () => swipeCoordinates(context.touch, { x: width * 0.5, y: height * fromY }, { x: width * 0.5, y: height * 0.95 }, 260);
     const attempts = [
         down(0.35),
         down(0.4),
-        () => tapCoordinate(context.driver, width * 0.5, height * 0.1, 'above the comment sheet', { radius: 12 }),
+        () => tapCoordinate(context.touch, width * 0.5, height * 0.1, 'above the comment sheet', { radius: 12 }),
     ];
     for (const attempt of attempts) {
         await attempt();
@@ -190,7 +190,7 @@ export async function leaveComment(context: AppContext, spec: CommentSheetSpec, 
 
     const button = await spec.commentButton(context);
     if (!button) throw new Error('Comment skipped: the comment button was not found confidently');
-    await tapCoordinate(context.driver, button.x, button.y, 'Comment', { radius: 4 });
+    await tapCoordinate(context.touch, button.x, button.y, 'Comment', { radius: 4 });
     step('openTap');
     let opened = false;
     try {
@@ -214,7 +214,7 @@ export async function leaveComment(context: AppContext, spec: CommentSheetSpec, 
         if (!send) throw new Error('Typed the comment but found no send button; it was not posted');
         step('findSend');
         await sleep(between(300, 800)); // re-reading before sending
-        await tapCoordinate(context.driver, send.x, send.y, 'Send comment', { radius: 3 });
+        await tapCoordinate(context.touch, send.x, send.y, 'Send comment', { radius: 3 });
 
         // The box empties once the app takes the comment: the placeholder is back.
         const emptied = await poll(3000, 250, async () => ((await findComposer(context, spec)) ? true : undefined));

@@ -95,7 +95,7 @@ export async function followWithButton(
     const started = Date.now();
     const button = await findFollowButton(await context.screenshot(), context.scale);
     if (!button) throw new Error('no Suivre button next to the name (already following?)');
-    await tapCoordinate(context.driver, button.x, button.y, 'Suivre', { radius: 3 });
+    await tapCoordinate(context.touch, button.x, button.y, 'Suivre', { radius: 3 });
     await sleep(1200 + Math.random() * 800);
     // The feed can flicker while the button animates, and the rail is missed
     // over light video now and then: a few looks before calling it stuck.

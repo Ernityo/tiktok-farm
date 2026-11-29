@@ -56,7 +56,7 @@ export const tiktokAdapter: AgentAppAdapter = {
                 // Quicker and longer than the feed's fixed swipe: a 450 ms one didn't move this player.
                 swipeUp: async () => {
                     const x = Math.round(context.window.width / 2);
-                    await swipeCoordinates(context.driver, { x, y: Math.round(context.window.height * 0.78) }, { x, y: Math.round(context.window.height * 0.22) }, 300);
+                    await swipeCoordinates(context.touch, { x, y: Math.round(context.window.height * 0.78) }, { x, y: Math.round(context.window.height * 0.22) }, 300);
                 },
             });
         }
@@ -65,7 +65,7 @@ export const tiktokAdapter: AgentAppAdapter = {
         if (!before.controls) throw new Error('the right rail was not found');
         const plus = await detectFollowPlus(before.screenshot, context.scale, before.controls.like);
         if (!plus) throw new Error('no Follow + on the avatar (already following?)');
-        await tapCoordinate(context.driver, plus.x, plus.y, 'Follow +', { radius: 3 });
+        await tapCoordinate(context.touch, plus.x, plus.y, 'Follow +', { radius: 3 });
         // The + turns into a tick, then disappears.
         await sleep(1200 + Math.random() * 800);
         let after = await railNow(context);
@@ -103,7 +103,7 @@ export const tiktokAdapter: AgentAppAdapter = {
 
     async fixedSwipe(context) {
         const { x, startY, endY, durationMs } = layout(context).swipe;
-        return swipeCoordinates(context.driver, { x, y: startY }, { x, y: endY }, durationMs);
+        return swipeCoordinates(context.touch, { x, y: startY }, { x, y: endY }, durationMs);
     },
 
     // Ads put forms and CTA buttons where the normal swipe starts, so start
@@ -111,6 +111,6 @@ export const tiktokAdapter: AgentAppAdapter = {
     async adSwipe(context) {
         const { x, startY, adStartY, endY, durationMs } = layout(context).swipe;
         const duration = Math.round(durationMs * (adStartY - endY) / (startY - endY));
-        return swipeCoordinates(context.driver, { x, y: adStartY }, { x, y: endY }, duration, { startRadius: { x: 18, y: 6 } });
+        return swipeCoordinates(context.touch, { x, y: adStartY }, { x, y: endY }, duration, { startRadius: { x: 18, y: 6 } });
     },
 };

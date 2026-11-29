@@ -34,7 +34,7 @@ export const facebookAdapter: AgentAppAdapter = {
     async openFeed(context) {
         const facebook = layout(context);
         // A cold launch opens the home feed; Reels is a tab away.
-        await tapCoordinate(context.driver, facebook.reelsTab.x, facebook.reelsTab.y, 'Reels tab', { radius: 6 });
+        await tapCoordinate(context.touch, facebook.reelsTab.x, facebook.reelsTab.y, 'Reels tab', { radius: 6 });
         await context.driver.pause(3000);
         // The first Reel can be a suggestion card: allow a few swipes to find the rail.
         for (let attempt = 0; attempt <= 3; attempt++) {
@@ -82,6 +82,6 @@ export const facebookAdapter: AgentAppAdapter = {
 
     async fixedSwipe(context) {
         const { x, startY, endY, durationMs } = layout(context).swipe;
-        return swipeCoordinates(context.driver, { x, y: startY }, { x, y: endY }, durationMs);
+        return swipeCoordinates(context.touch, { x, y: startY }, { x, y: endY }, durationMs);
     },
 };
