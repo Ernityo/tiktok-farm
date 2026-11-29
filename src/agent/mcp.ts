@@ -21,7 +21,6 @@ import type { Niche } from '../tiktok/niche.js';
 import { SWIPE_STYLES } from '../devices/swipe-profiles.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
 import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
-import { emitTouch } from '../devices/touch-events.js';
 import { MAX_TYPING_LENGTH } from '../devices/typing.js';
 import { closeExplore, exploreContext, look, saveScreenshot, swipe, tap } from './explore.js';
 
@@ -243,10 +242,7 @@ server.registerTool('type_text', {
         const device = resolveDevice(await loadRegisteredDevices(), udid);
         const remote = await remotes.control(device.udid);
         const field = field_x !== undefined && field_y !== undefined ? { x: field_x, y: field_y } : undefined;
-        const report = await remote.typeText(device.udid, text, {
-            field, wpm, typoRate: typo_rate,
-            onTouch: (touch) => emitTouch(touch, { udid: device.udid }),
-        });
+        const report = await remote.typeText(device.udid, text, { field, wpm, typoRate: typo_rate });
         const seconds = (report.durationMs / 1000).toFixed(1);
         return {
             content: [{

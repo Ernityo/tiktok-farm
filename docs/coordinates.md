@@ -67,11 +67,10 @@ screen geometry.
 
 ### Measuring coordinates
 
-Open the device's live screen in the dashboard, or
-`GET /api/devices/:udid/remote/screenshot`. The image is in points already
-(WDA reports a point‑sized screen). Read off each target's centre. Verify by
-firing single taps with `POST /api/devices/:udid/remote/action`
-(`{ "type": "tap", "x": …, "y": … }`) and watching the screen.
+Take a frame on the device page (**Take new frame**), or
+`GET /api/devices/:udid/last-frame`. The image is in pixels; divide by the
+screen scale (2× or 3×) to get points. Read off each target's centre. Verify
+by tapping it with the agent's `phone_tap` MCP tool and taking a new frame.
 
 ## Per‑device overrides (dashboard calibration)
 
@@ -80,9 +79,9 @@ The **15 single‑tap TikTok targets** — `profileTab`, `homeTab`,
 `pickerNext`, `editorNext`, `caption`, `keyboardBack`, `draft`, `finish`,
 `like`, `save` — can be re‑pointed per device without a code change, from the
 device page → **Touch points**: pick a target, click where it belongs
-on the live screen, Save. Reset one point or all of them back to the profile.
-Flip **Control device** to drive the phone with taps/swipes on the preview so
-you can get to the screen a target lives on, and the padlock button unlocks it.
+on the phone's last frame, Save. Reset one point or all of them back to the
+profile. To calibrate a target on another screen, get the phone there first
+(e.g. with the MCP tools) and press **Take new frame**.
 
 Overrides are stored on the `devices.json` entry and merge over the selected
 profile at runtime (`resolveDeviceCoordinates`):

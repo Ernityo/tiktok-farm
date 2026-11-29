@@ -12,7 +12,6 @@ import sharp from 'sharp';
 import { AppStuckError } from './comment.js';
 import { isNoise, mergePasses } from './screen-text.js';
 import type { AppContext } from './session.js';
-import { emitTouch } from '../devices/touch-events.js';
 import { swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
 import { recognizeWords, type OcrWord } from '../tiktok/ocr.js';
 
@@ -202,10 +201,7 @@ export async function leaveComment(context: AppContext, spec: CommentSheetSpec, 
         await sleep(between(800, 2200));
         step('readPause');
 
-        const report = await context.remoteControl.typeText(context.device.udid, text, {
-            field: centre(composer),
-            onTouch: (touch) => emitTouch(touch, { udid: context.device.udid }),
-        });
+        const report = await context.remoteControl.typeText(context.device.udid, text, { field: centre(composer) });
         step('typing');
         console.log(`[comment] typed ${JSON.stringify(report.text)} (${report.keystrokes} taps, ${report.typos} slips)`);
 

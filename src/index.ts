@@ -28,6 +28,6 @@ export {
 } from './devices/registration.js';
 export * from './devices/wda-remote.js';
 export * from './devices/screen-capture.js';
-export { emitTouch, type TouchEvent, type TouchEventMessage, type TouchPathPoint } from './devices/touch-events.js';
+export * from './devices/last-frame.js';
 export * from './devices/humanize.js';
 export * from './devices/typing.js';

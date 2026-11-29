@@ -9,8 +9,13 @@
 //
 // Not for the on-screen keyboard: it is compared key by key with PNG
 // references and stays on /screenshot (see WdaRemoteControl.typeText).
+//
+// Every frame it returns is also kept as the phone's last frame
+// (last-frame.ts), in the background, for the dashboard.
 
 import sharp from 'sharp';
+
+import { sharedLastFrameStore, type LastFrameStore } from './last-frame.js';
 
 /** What a ScreenCapture grabs from (WdaRemoteControl). */
 export interface FrameSources {
@@ -29,6 +34,8 @@ export interface ScreenCaptureOptions {
     now?: () => number;
     /** Called once, on the first fallback. */
     warn?: (message: string) => void;
+    /** Where every captured frame is kept for the dashboard; null keeps none. Default: the shared store. */
+    lastFrames?: LastFrameStore | null;
 }
 
 interface Size { width: number; height: number }
@@ -42,12 +49,14 @@ export class ScreenCapture {
     private readonly retryAfterMs: number;
     private readonly now: () => number;
     private readonly warn: (message: string) => void;
+    private readonly lastFrames: LastFrameStore | null;
 
     constructor(private readonly sources: FrameSources, private readonly udid: string, options: ScreenCaptureOptions = {}) {
         this.timeoutMs = options.timeoutMs ?? STREAM_FRAME_TIMEOUT_MS;
         this.retryAfterMs = options.retryAfterMs ?? STREAM_RETRY_AFTER_MS;
         this.now = options.now ?? Date.now;
         this.warn = options.warn ?? ((message) => console.warn(`[capture] ${message}`));
+        this.lastFrames = options.lastFrames === undefined ? sharedLastFrameStore() : options.lastFrames;
     }
 
     /**
@@ -56,6 +65,14 @@ export class ScreenCapture {
      * every frame after it is checked against.
      */
     async grab(): Promise<Buffer> {
+        const image = await this.capture();
+        try {
+            void this.lastFrames?.record(this.udid, image);
+        } catch { /* keeping the last frame must never fail a capture */ }
+        return image;
+    }
+
+    private async capture(): Promise<Buffer> {
         if (!this.screenshotSize || this.now() < this.streamOffUntil) return this.screenshot();
         let frame: Buffer;
         try {

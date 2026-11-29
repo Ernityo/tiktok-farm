@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Browser } from 'webdriverio';
 
 import {
-    emitTouch, humanSwipe, humanTap, imageExtension, swipeTouch,
+    humanSwipe, humanTap, imageExtension,
     type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type WdaRemoteControl,
 } from '@git-agni/phone-farm-core';
 import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
@@ -26,7 +26,6 @@ export async function tapCoordinate(
     touch: PhoneTouch, x: number, y: number, label: string, options: TapOptions = {},
 ): Promise<{ x: number; y: number }> {
     const { point, actions } = humanTap({ x, y }, options);
-    emitTouch({ type: 'tap', x: point.x, y: point.y }, { udid: touch.udid });
     await touch.perform(actions);
     console.log(`Tapped ${label} at (${point.x}, ${point.y}) [target (${x}, ${y})]`);
     return { x: point.x, y: point.y };
@@ -42,7 +41,6 @@ export async function swipeCoordinates(
 
 /** Performs an already-planned swipe (see profileSwipe for the recorded styles). */
 export async function performSwipe(touch: PhoneTouch, swipe: HumanSwipe): Promise<HumanSwipe> {
-    emitTouch(swipeTouch(swipe.actions), { udid: touch.udid });
     await touch.perform(swipe.actions);
     return swipe;
 }

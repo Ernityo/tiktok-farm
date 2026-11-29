@@ -36,39 +36,16 @@
         <div class="workspace-grid">
             <section class="panel remote-panel">
                 <div class="section-heading">
-                    <div><span class="eyebrow">Live control</span><h2>Device screen</h2></div>
+                    <div><span class="eyebrow">Last frame</span><h2>Device screen</h2></div>
                     <div class="inline-actions">
                         <button id="refresh" class="icon-button" type="button">Reconnect</button>
-                        <button id="toggle" class="icon-button" type="button">Start stream</button>
+                        <button id="take-frame" class="icon-button" type="button">Take new frame</button>
                     </div>
                 </div>
-                <div class="stream-workspace">
-                    <div class="phone"><img id="screen" alt="Live screen from the connected iPhone" draggable="false"><svg id="touch-overlay" class="touch-overlay" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>
-                    <div class="remote-controls" aria-label="Device navigation controls">
-                        <div class="swipe-pad">
-                            <button class="remote-button up" type="button" data-remote-action="up" aria-label="Swipe up">↑</button>
-                            <button class="remote-button left" type="button" data-remote-action="left" aria-label="Swipe left">←</button>
-                            <span class="pad-center" aria-hidden="true"></span>
-                            <button class="remote-button right" type="button" data-remote-action="right" aria-label="Swipe right">→</button>
-                            <button class="remote-button down" type="button" data-remote-action="down" aria-label="Swipe down">↓</button>
-                        </div>
-                        <div class="system-controls">
-                            <button class="remote-button labeled" type="button" data-remote-action="home"><span aria-hidden="true">⌂</span> Home</button>
-                            <button class="remote-button labeled" type="button" data-remote-action="lock"><span aria-hidden="true">◼</span> Power off</button>
-                            <button class="remote-button labeled" type="button" data-remote-action="wake"><span aria-hidden="true">◻</span> Power on</button>
-                            <button class="remote-button labeled" type="button" data-remote-action="unlock"><span aria-hidden="true">🔓</span> Unlock</button>
-                            <button class="remote-button labeled" type="button" data-remote-action="volumeUp"><span aria-hidden="true">＋</span> Volume up</button>
-                            <button class="remote-button labeled" type="button" data-remote-action="volumeDown"><span aria-hidden="true">−</span> Volume down</button>
-                        </div>
-                        <form id="type-form" class="type-controls">
-                            <label for="type-text">Type on phone</label>
-                            <textarea id="type-text" rows="3" maxlength="1000" placeholder="hello world" required></textarea>
-                            <button id="type-submit" class="remote-button labeled" type="submit"><span aria-hidden="true">⌨</span> Type</button>
-                        </form>
-                    </div>
-                </div>
+                <div class="phone"><img id="screen" alt="Last frame captured from the iPhone" draggable="false" hidden><div id="screen-empty" class="screen-empty">No frame captured yet</div></div>
+                <p id="frame-age" class="frame-age" aria-live="polite"></p>
                 <div id="status" class="stream-status"><span class="dot"></span><span>Waiting for device details…</span></div>
-                <p class="hint">Click to tap and drag to swipe. To type, tap a text field (or let it find one) and use “Type on phone” — every key is tapped like a person would. Remote input pauses while a doomscroll session is running.</p>
+                <p class="hint">The last image anything got from the phone: a doomscroll, a post, an agent, or this page. It updates on its own while automation runs. “Take new frame” asks the phone for a fresh one.</p>
             </section>
             <div class="action-stack">
                 <section class="panel">
@@ -210,13 +187,9 @@
                 <div><span class="eyebrow">This device</span><h2>Calibrate touch points</h2></div>
                 <button id="close-calibrate" class="icon-button" type="button">Close</button>
             </div>
-            <p>Pick a target, then click where it belongs on the live screen. Untouched targets use the <strong id="cal-profile">…</strong> profile.</p>
-            <div class="cal-toolbar">
-                <label class="cal-switch"><input id="cal-control" type="checkbox"><span class="cal-switch-track" aria-hidden="true"></span><span>Control device</span></label>
-                <button id="cal-unlock" class="button secondary" type="button"><span aria-hidden="true">🔓</span> Unlock</button>
-            </div>
+            <p>Pick a target, then click where it belongs on the phone's last frame. Untouched targets use the <strong id="cal-profile">…</strong> profile.</p>
             <div class="calibrate-body">
-                <div class="calibrate-screen"><img id="cal-screen" alt="Live screen"><div id="cal-markers" class="cal-markers" aria-hidden="true"></div></div>
+                <div class="calibrate-screen"><img id="cal-screen" alt="Last frame from the phone"><div id="cal-markers" class="cal-markers" aria-hidden="true"></div></div>
                 <ul id="cal-points" class="cal-points"></ul>
             </div>
             <p id="cal-status" class="run-meta" aria-live="polite"></p>

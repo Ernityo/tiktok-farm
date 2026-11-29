@@ -1,10 +1,5 @@
 export {};
 
-interface ScreenSize {
-    width: number;
-    height: number;
-}
-
 interface DeviceConnectionStatus {
     physical: 'connected' | 'disconnected';
     wda: 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
@@ -12,25 +7,9 @@ interface DeviceConnectionStatus {
     message: string;
 }
 
-// `humanize` asks the server to vary the gesture (see src/devices/wda-remote.ts).
-// The calibration screen leaves it off so its taps stay exact.
-type RemoteAction =
-    | { type: 'tap'; x: number; y: number; humanize?: boolean }
-    | { type: 'home' }
-    | { type: 'lock' }
-    | { type: 'wake' }
-    | { type: 'unlock' }
-    | { type: 'volumeUp' }
-    | { type: 'volumeDown' }
-    | { type: 'swipe'; startX: number; startY: number; endX: number; endY: number; durationMs: number; humanize?: 'path' | 'full' }
-    | { type: 'type'; text: string };
-
-type SwipeDirection = 'left' | 'right' | 'up' | 'down';
-
 interface Point {
     x: number;
     y: number;
-    time?: number;
 }
 
 interface PostRun {
@@ -74,15 +53,12 @@ function element<T extends Element>(selector: string): T {
 const udid = decodeURIComponent(location.pathname.split('/').filter(Boolean).at(-1) ?? '');
 const elements = {
     screen: element<HTMLImageElement>('#screen'),
-    touchOverlay: element<SVGSVGElement>('#touch-overlay'),
+    screenEmpty: element<HTMLElement>('#screen-empty'),
+    frameAge: element<HTMLElement>('#frame-age'),
     status: element<HTMLElement>('#status'),
     statusText: element<HTMLElement>('#status span:last-child'),
     refresh: element<HTMLButtonElement>('#refresh'),
-    toggle: element<HTMLButtonElement>('#toggle'),
-    remoteButtons: Array.from(document.querySelectorAll<HTMLButtonElement>('[data-remote-action]')),
-    typeForm: element<HTMLFormElement>('#type-form'),
-    typeText: element<HTMLTextAreaElement>('#type-text'),
-    typeSubmit: element<HTMLButtonElement>('#type-submit'),
+    takeFrame: element<HTMLButtonElement>('#take-frame'),
     openPost: element<HTMLButtonElement>('#open-post'),
     openDoomscroll: element<HTMLButtonElement>('#open-doomscroll'),
     doomscrollDialog: element<HTMLDialogElement>('#doomscroll-dialog'),
@@ -175,8 +151,6 @@ const elements = {
     calibrateDialog: element<HTMLDialogElement>('#calibrate-dialog'),
     closeCalibrate: element<HTMLButtonElement>('#close-calibrate'),
     calScreen: element<HTMLImageElement>('#cal-screen'),
-    calControl: element<HTMLInputElement>('#cal-control'),
-    calUnlock: element<HTMLButtonElement>('#cal-unlock'),
     calMarkers: element<HTMLElement>('#cal-markers'),
     calPoints: element<HTMLElement>('#cal-points'),
     calStatus: element<HTMLElement>('#cal-status'),
@@ -188,12 +162,6 @@ const elements = {
     removeResult: element<HTMLElement>('#remove-result'),
 };
 
-let screenSize: ScreenSize | undefined;
-// The live view is off until clicked: while it streams, the phone captures
-// frames non-stop, which competes with a running doomscroll's screenshots.
-let paused = true;
-let connecting = false;
-let pointerStart: Point | undefined;
 let orderedMedia: File[] = [];
 let postPoll: number | undefined;
 let connectionPoll: number | undefined;
@@ -324,22 +292,76 @@ async function jsonRequest<T>(url: string, options?: RequestInit): Promise<T> {
     return data;
 }
 
-function startStream(): void {
-    if (paused || !screenSize) return;
-    setStatus('Connecting video stream…');
-    elements.screen.src = `/api/devices/${encodeURIComponent(udid)}/remote/stream?t=${Date.now()}`;
+// ---- Last frame ---------------------------------------------------------
+// The page shows the last image any process captured from the phone (a file
+// the server keeps, see src/devices/last-frame.ts) and re-reads it every few
+// seconds, which costs the phone nothing. Only "Take new frame" asks the
+// phone for an image.
+const LAST_FRAME_POLL_MS = 3_000;
+let shownCapturedAt = 0;
+let shownFrameUrl: string | undefined;
+
+function timeAgo(ms: number): string {
+    const seconds = Math.max(0, Math.round(ms / 1000));
+    if (seconds < 60) return `${seconds} s ago`;
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 48) return `${hours} h ago`;
+    return `${Math.round(hours / 24)} days ago`;
 }
 
-async function connectRemote(): Promise<void> {
-    if (paused && screenSize) setStatus('Phone connected. Live view is off; click Start stream to watch.', 'ready');
-    if (paused || connecting || !screenSize) return;
-    connecting = true;
+function renderFrameAge(): void {
+    elements.frameAge.textContent = shownCapturedAt
+        ? `Captured ${timeAgo(Date.now() - shownCapturedAt)} · ${new Date(shownCapturedAt).toLocaleTimeString()}`
+        : '';
+}
+
+/** Show `image` unless a newer frame is already on screen. */
+function showFrame(image: Blob, capturedAt: number): void {
+    if (!Number.isFinite(capturedAt) || capturedAt <= shownCapturedAt) return;
+    shownCapturedAt = capturedAt;
+    const url = URL.createObjectURL(image);
+    elements.screen.src = url;
+    if (shownFrameUrl) URL.revokeObjectURL(shownFrameUrl);
+    shownFrameUrl = url;
+    elements.screen.hidden = false;
+    elements.screenEmpty.hidden = true;
+    renderFrameAge();
+}
+
+async function loadLastFrame(): Promise<void> {
     try {
-        startStream();
-    } finally {
-        connecting = false;
+        const response = await fetch(`/api/devices/${encodeURIComponent(udid)}/last-frame`, { cache: 'no-store' });
+        if (!response.ok) return;
+        showFrame(await response.blob(), Number(response.headers.get('x-captured-at')));
+    } catch {
+        // Web server briefly away; the next poll tries again.
     }
 }
+
+async function takeFrame(): Promise<void> {
+    elements.takeFrame.disabled = true;
+    setStatus('Taking a new frame…', 'busy');
+    try {
+        const response = await fetch(`/api/devices/${encodeURIComponent(udid)}/frame`, { method: 'POST' });
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({})) as { error?: string };
+            throw new Error(data.error ?? `Request failed (${response.status})`);
+        }
+        showFrame(await response.blob(), Number(response.headers.get('x-captured-at')) || Date.now());
+        setStatus('New frame taken', 'ready');
+    } catch (error) {
+        setStatus(errorMessage(error), 'error');
+    } finally {
+        elements.takeFrame.disabled = false;
+    }
+}
+
+elements.takeFrame.addEventListener('click', () => void takeFrame());
+void loadLastFrame();
+setInterval(() => void loadLastFrame(), LAST_FRAME_POLL_MS);
+setInterval(renderFrameAge, 1_000);
 
 async function pollConnection(reloadWhenReady = false): Promise<void> {
     if (connectionChecking) return;
@@ -354,7 +376,7 @@ async function pollConnection(reloadWhenReady = false): Promise<void> {
                 location.reload();
                 return;
             }
-            connectionPoll = window.setTimeout(() => void connectRemote(), 2_000);
+            setStatus('Phone connected', 'ready');
             return;
         }
         const appium = connection.appium === 'ready' ? '' : ' Appium is unavailable.';
@@ -372,12 +394,9 @@ function useDeviceSummary(summary: HTMLElement): void {
     const width = Number(summary.dataset.screenWidth);
     const height = Number(summary.dataset.screenHeight);
     if (!Number.isFinite(width) || !Number.isFinite(height)) return;
-    screenSize = { width, height };
-    elements.touchOverlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    startTouchFeed();
     const name = summary.querySelector('h1')?.textContent;
     if (name) document.title = `${name} · iOS Automation`;
-    void connectRemote();
+    void pollConnection();
 }
 
 document.addEventListener('htmx:afterSwap', () => {
@@ -392,219 +411,9 @@ document.addEventListener('htmx:afterRequest', (event) => {
     }
 });
 
-function pointFromEvent(event: PointerEvent): Point {
-    if (!screenSize) throw new Error('Screen dimensions are unavailable');
-    const rect = elements.screen.getBoundingClientRect();
-    return {
-        x: Math.round((event.clientX - rect.left) * screenSize.width / rect.width),
-        y: Math.round((event.clientY - rect.top) * screenSize.height / rect.height),
-    };
-}
-
-async function sendAction(action: RemoteAction): Promise<void> {
-    setStatus('Sending input…');
-    elements.remoteButtons.forEach((button) => { button.disabled = true; });
-    try {
-        await jsonRequest(`/api/devices/${encodeURIComponent(udid)}/remote/action`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(action),
-        });
-        setStatus(action.type === 'tap' ? `Tapped (${action.x}, ${action.y})` : 'Remote connected', 'ready');
-    } catch (error) {
-        setStatus(errorMessage(error), 'error');
-    } finally {
-        elements.remoteButtons.forEach((button) => { button.disabled = false; });
-    }
-}
-
-function directionalSwipe(direction: SwipeDirection): RemoteAction | undefined {
-    if (!screenSize) {
-        setStatus('Screen dimensions are unavailable', 'error');
-        return;
-    }
-    const left = Math.round(screenSize.width * 0.22);
-    const right = Math.round(screenSize.width * 0.78);
-    const top = Math.round(screenSize.height * 0.25);
-    const bottom = Math.round(screenSize.height * 0.75);
-    const centerX = Math.round(screenSize.width / 2);
-    const centerY = Math.round(screenSize.height / 2);
-    const points: Record<SwipeDirection, [number, number, number, number]> = {
-        left: [right, centerY, left, centerY],
-        right: [left, centerY, right, centerY],
-        up: [centerX, bottom, centerX, top],
-        down: [centerX, top, centerX, bottom],
-    };
-    const [startX, startY, endX, endY] = points[direction];
-    return { type: 'swipe', startX, startY, endX, endY, durationMs: 350, humanize: 'full' };
-}
-
-elements.remoteButtons.forEach((button) => {
-    button.addEventListener('click', () => {
-        const action = button.dataset.remoteAction;
-        if (action === 'home' || action === 'lock' || action === 'wake'
-            || action === 'unlock' || action === 'volumeUp' || action === 'volumeDown') {
-            void sendAction({ type: action });
-            return;
-        }
-        if (action === 'left' || action === 'right' || action === 'up' || action === 'down') {
-            const swipe = directionalSwipe(action);
-            if (swipe) void sendAction(swipe);
-        }
-    });
-});
-
-// Types on the phone by tapping each key of the on-screen keyboard with
-// human timing, so this can take a few seconds per word.
-elements.typeForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const text = elements.typeText.value;
-    if (!text) return;
-    elements.typeSubmit.disabled = true;
-    setStatus('Typing…', 'busy');
-    jsonRequest(`/api/devices/${encodeURIComponent(udid)}/remote/action`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'type', text } satisfies RemoteAction),
-    }).then(() => {
-        setStatus('Typed', 'ready');
-        elements.typeText.value = '';
-    }).catch((error: unknown) => {
-        setStatus(errorMessage(error), 'error');
-    }).finally(() => {
-        elements.typeSubmit.disabled = false;
-    });
-});
-
-elements.screen.addEventListener('pointerdown', (event) => {
-    if (!screenSize) return;
-    elements.screen.setPointerCapture(event.pointerId);
-    pointerStart = { ...pointFromEvent(event), time: performance.now() };
-});
-elements.screen.addEventListener('pointerup', (event) => {
-    if (!pointerStart || !screenSize) return;
-    const end = pointFromEvent(event);
-    const start = pointerStart;
-    pointerStart = undefined;
-    const distance = Math.hypot(end.x - start.x, end.y - start.y);
-    if (distance < 12) {
-        void sendAction({ type: 'tap', x: end.x, y: end.y, humanize: true });
-    } else {
-        const durationMs = Math.max(150, Math.min(1200, Math.round(performance.now() - (start.time ?? 0))));
-        void sendAction({
-            type: 'swipe',
-            startX: start.x,
-            startY: start.y,
-            endX: end.x,
-            endY: end.y,
-            durationMs,
-            humanize: 'path',
-        });
-    }
-});
-elements.screen.addEventListener('pointercancel', () => { pointerStart = undefined; });
-// ---- Live touch overlay -------------------------------------------------
-// Every tap/swipe sent to this phone (by you or by automation) is drawn over
-// the video and slowly fades. The SVG viewBox is in device points and uses
-// the same "contain" fit as the <img>, so points line up with the video.
-interface TouchMessage {
-    source: 'remote' | 'automation';
-    touch:
-        | { type: 'tap'; x: number; y: number }
-        | {
-            type: 'swipe'; startX: number; startY: number; endX: number; endY: number; durationMs: number;
-            /** Real trajectory: points the finger passed through, `t` ms after touch-down. */
-            path?: Array<{ x: number; y: number; t: number }>;
-        };
-}
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const TOUCH_FADE_MS = 1800;
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-let touchFeed: EventSource | undefined;
-
-function svgElement<K extends keyof SVGElementTagNameMap>(name: K, attributes: Record<string, string | number>): SVGElementTagNameMap[K] {
-    const node = document.createElementNS(SVG_NS, name);
-    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
-    return node;
-}
-
-function drawTouch({ source, touch }: TouchMessage): void {
-    if (!screenSize || paused) return;
-    const unit = screenSize.width / 375; // keep marks the same visual size on every iPhone
-    const radius = 16 * unit;
-    const group = svgElement('g', { class: `touch ${source}` });
-    elements.touchOverlay.append(group);
-    let activeMs = 0;
-
-    if (touch.type === 'tap') {
-        const ring = svgElement('circle', { class: 'touch-ring', cx: touch.x, cy: touch.y, r: radius, 'stroke-width': 3 * unit });
-        const dot = svgElement('circle', { class: 'touch-dot', cx: touch.x, cy: touch.y, r: radius * 0.7, 'stroke-width': 2 * unit });
-        group.append(ring, dot);
-        if (!reducedMotion) {
-            ring.style.transformOrigin = `${touch.x}px ${touch.y}px`;
-            ring.style.transformBox = 'view-box';
-            ring.animate([{ transform: 'scale(0.6)', opacity: 1 }, { transform: 'scale(2.4)', opacity: 0 }], { duration: 700, easing: 'ease-out', fill: 'forwards' });
-        }
-    } else {
-        // Older senders only report start/end: treat that as a straight line.
-        const path = touch.path && touch.path.length >= 2
-            ? touch.path
-            : [{ x: touch.startX, y: touch.startY, t: 0 }, { x: touch.endX, y: touch.endY, t: touch.durationMs + 100 }];
-        const first = path[0];
-        const last = path[path.length - 1];
-        const totalMs = Math.max(1, last.t - first.t);
-        const durationMs = Math.max(150, Math.min(totalMs, 3000));
-        activeMs = reducedMotion ? 0 : durationMs;
-        const trail = svgElement('polyline', {
-            class: 'touch-trail', points: path.map(({ x, y }) => `${x},${y}`).join(' '),
-            'stroke-width': radius * 0.9, 'stroke-linejoin': 'round',
-            pathLength: 1, 'stroke-dasharray': 1, 'stroke-dashoffset': reducedMotion ? 0 : 1,
-        });
-        const start = svgElement('circle', { class: 'touch-ring', cx: first.x, cy: first.y, r: radius * 0.8, 'stroke-width': 2 * unit });
-        const finger = svgElement('circle', { class: 'touch-dot', cx: last.x, cy: last.y, r: radius * 0.7, 'stroke-width': 2 * unit });
-        group.append(trail, start, finger);
-        if (!reducedMotion) {
-            // One keyframe per path point, placed at its real time, so the dot
-            // follows the actual curve and speeds up / slows down like the finger.
-            const lengths = [0];
-            for (let i = 1; i < path.length; i += 1) {
-                lengths.push(lengths[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
-            }
-            const totalLength = lengths[lengths.length - 1] || 1;
-            const offsets = path.map(({ t }) => Math.min(1, Math.max(0, (t - first.t) / totalMs)));
-            trail.animate(path.map((_, i) => ({ strokeDashoffset: 1 - lengths[i] / totalLength, offset: offsets[i] })),
-                { duration: durationMs, easing: 'linear', fill: 'forwards' });
-            finger.animate(path.map(({ x, y }, i) => ({ transform: `translate(${x - last.x}px, ${y - last.y}px)`, offset: offsets[i] })),
-                { duration: durationMs, easing: 'linear', fill: 'forwards' });
-        }
-    }
-
-    group.animate([{ opacity: 1 }, { opacity: 1, offset: 0.25 }, { opacity: 0 }], {
-        delay: activeMs, duration: TOUCH_FADE_MS, easing: 'ease-in', fill: 'forwards',
-    }).finished.then(() => group.remove(), () => group.remove());
-}
-
-function startTouchFeed(): void {
-    if (touchFeed || typeof EventSource === 'undefined') return;
-    // EventSource reconnects on its own after drops.
-    touchFeed = new EventSource(`/api/devices/${encodeURIComponent(udid)}/remote/touches`);
-    touchFeed.addEventListener('message', (event) => {
-        try { drawTouch(JSON.parse(event.data) as TouchMessage); } catch { /* ignore malformed event */ }
-    });
-}
-
-elements.screen.addEventListener('load', () => setStatus('Live video connected', 'ready'));
-elements.screen.addEventListener('error', () => {
-    if (paused) return;
-    elements.screen.removeAttribute('src');
-    setStatus('Video stream disconnected; checking the phone connection…', 'error');
-    void pollConnection();
-});
 elements.refresh.addEventListener('click', async () => {
     elements.refresh.disabled = true;
     window.clearTimeout(connectionPoll);
-    elements.screen.removeAttribute('src');
     setStatus('Restarting the phone connection…');
     try {
         await jsonRequest(`/api/devices/${encodeURIComponent(udid)}/reconnect`, { method: 'POST' });
@@ -613,17 +422,6 @@ elements.refresh.addEventListener('click', async () => {
     } catch (error) {
         setStatus(errorMessage(error), 'error');
         elements.refresh.disabled = false;
-    }
-});
-elements.toggle.addEventListener('click', () => {
-    paused = !paused;
-    elements.toggle.textContent = paused ? 'Start stream' : 'Stop stream';
-    if (paused) {
-        elements.screen.removeAttribute('src');
-        elements.touchOverlay.replaceChildren();
-        setStatus('Live view is off');
-    } else {
-        void connectRemote();
     }
 });
 
@@ -1060,10 +858,10 @@ async function openCalibrate(): Promise<void> {
         cal.overrides = {};
         for (const point of data.points) if (point.overridden) cal.overrides[point.name] = point.current;
         cal.armed = undefined;
-        elements.calControl.checked = false;
-        elements.calScreen.parentElement?.classList.remove('controlling');
         elements.calProfile.textContent = data.profile;
-        elements.calScreen.src = `/api/devices/${encodeURIComponent(udid)}/remote/stream?t=${Date.now()}`;
+        // Being removed in a later step: it just shows the last frame (use
+        // "Take new frame" on the page first for a current one).
+        elements.calScreen.src = `/api/devices/${encodeURIComponent(udid)}/last-frame?t=${Date.now()}`;
         elements.calStatus.textContent = '';
         renderCal();
     } catch (error) {
@@ -1109,53 +907,12 @@ function calPointFromEvent(event: PointerEvent | MouseEvent): Point {
     };
 }
 
-async function calSendAction(action: RemoteAction): Promise<void> {
-    elements.calStatus.textContent = 'Sending input…';
-    try {
-        await jsonRequest(`/api/devices/${encodeURIComponent(udid)}/remote/action`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(action),
-        });
-        elements.calStatus.textContent = action.type === 'tap' ? `Tapped (${action.x}, ${action.y})` : 'Sent.';
-    } catch (error) {
-        elements.calStatus.textContent = errorMessage(error);
-    }
-}
-
-let calPointerStart: (Point & { time: number }) | undefined;
-
-elements.calControl.addEventListener('change', () => {
-    elements.calScreen.parentElement?.classList.toggle('controlling', elements.calControl.checked);
-    if (elements.calControl.checked) { cal.armed = undefined; renderCal(); }
-});
-
-elements.calUnlock.addEventListener('click', () => void calSendAction({ type: 'unlock' }));
-
 elements.calScreen.addEventListener('click', (event) => {
-    if (elements.calControl.checked || !cal.armed || !cal.screen) return;
+    if (!cal.armed || !cal.screen) return;
     cal.overrides[cal.armed] = calPointFromEvent(event);
     cal.armed = undefined;
     renderCal();
 });
-elements.calScreen.addEventListener('pointerdown', (event) => {
-    if (!elements.calControl.checked || !cal.screen) return;
-    elements.calScreen.setPointerCapture(event.pointerId);
-    calPointerStart = { ...calPointFromEvent(event), time: performance.now() };
-});
-elements.calScreen.addEventListener('pointerup', (event) => {
-    if (!calPointerStart || !cal.screen) return;
-    const start = calPointerStart;
-    const end = calPointFromEvent(event);
-    calPointerStart = undefined;
-    if (Math.hypot(end.x - start.x, end.y - start.y) < 12) {
-        void calSendAction({ type: 'tap', x: end.x, y: end.y });
-    } else {
-        const durationMs = Math.max(150, Math.min(1200, Math.round(performance.now() - start.time)));
-        void calSendAction({ type: 'swipe', startX: start.x, startY: start.y, endX: end.x, endY: end.y, durationMs });
-    }
-});
-elements.calScreen.addEventListener('pointercancel', () => { calPointerStart = undefined; });
 elements.calSave.addEventListener('click', async () => {
     elements.calSave.disabled = true;
     elements.calStatus.textContent = 'Saving…';

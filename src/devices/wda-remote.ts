@@ -1,6 +1,5 @@
 import { coordinatesForProfile } from './coordinates.js';
 import { humanSwipe, humanTap, pathFromActions, type PointerAction, type Random } from './humanize.js';
-import type { TouchEvent } from './touch-events.js';
 import { ScreenCapture } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
@@ -49,10 +48,17 @@ export type RemoteAction =
         humanize?: 'path' | 'full';
     };
 
-export interface PerformActionHooks {
-    /** Called with the touch about to be performed, after any randomization. */
-    onTouch?(touch: TouchEvent): void;
-}
+/** A point the finger passed through, `t` ms after touch-down. */
+export interface TouchPathPoint { x: number; y: number; t: number }
+
+/** What a tap or swipe actually does on screen (after any randomization). */
+export type TouchEvent =
+    | { type: 'tap'; x: number; y: number }
+    | {
+        type: 'swipe'; startX: number; startY: number; endX: number; endY: number; durationMs: number;
+        /** The real trajectory (curved path, variable speed). */
+        path?: TouchPathPoint[];
+    };
 
 export interface PasscodeKeypadLayout {
     // x for columns [1,4,7/0], [2,5,8], [3,6,9]
@@ -101,7 +107,7 @@ export interface RemoteControl {
     captureScreen(udid: string): Promise<Buffer>;
     /** `signal` should be tied to the client request so the upstream device stream closes when the viewer leaves. */
     getMjpegStream(udid: string, signal?: AbortSignal): Promise<Response>;
-    performAction(udid: string, action: RemoteAction, hooks?: PerformActionHooks): Promise<void>;
+    performAction(udid: string, action: RemoteAction): Promise<void>;
     isLocked(udid: string): Promise<boolean>;
     /** Drop any cached client for this device so its next use re-reads devices.json. */
     forget?(udid: string): void;
@@ -450,7 +456,7 @@ export class WdaRemoteControl {
     async typeText(
         udid: string,
         text: string,
-        options: { field?: { x: number; y: number }; wpm?: number; typoRate?: number; onTouch?(touch: TouchEvent): void } = {},
+        options: { field?: { x: number; y: number }; wpm?: number; typoRate?: number } = {},
     ): Promise<TypingReport> {
         this.assertTarget(udid);
         if (typeof text !== 'string' || !text.length) throw new RemoteDeviceError('Enter some text to type');
@@ -463,7 +469,6 @@ export class WdaRemoteControl {
                 throw new RemoteDeviceError('Text field coordinates are outside the device screen');
             }
         }
-        const onTap = options.onTouch ? (point: { x: number; y: number }) => options.onTouch?.({ type: 'tap', x: point.x, y: point.y }) : undefined;
         try {
             const { scale } = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
             const keyboard = new ScreenKeyboard({
@@ -473,8 +478,8 @@ export class WdaRemoteControl {
                 perform: (actions) => this.performPointerActions(actions),
                 performSequence: (actions) => this.performKeySequence(actions),
             });
-            await keyboard.open(options.field, onTap);
-            return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate, onTap });
+            await keyboard.open(options.field);
+            return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate });
         } catch (error) {
             if (error instanceof RemoteDeviceError) throw error;
             throw new RemoteDeviceError(errorMessage(error));
@@ -526,11 +531,11 @@ export class WdaRemoteControl {
 
     private noTapSequences = false;
 
-    async performAction(udid: string, action: RemoteAction, hooks: PerformActionHooks = {}): Promise<void> {
+    async performAction(udid: string, action: RemoteAction): Promise<void> {
         this.assertTarget(udid);
         if (action.type === 'type') {
             const field = action.x !== undefined && action.y !== undefined ? { x: action.x, y: action.y } : undefined;
-            await this.typeText(udid, action.text, { field, wpm: action.wpm, typoRate: action.typoRate, onTouch: hooks.onTouch });
+            await this.typeText(udid, action.text, { field, wpm: action.wpm, typoRate: action.typoRate });
             return;
         }
         if (action.type === 'home') {
@@ -564,7 +569,6 @@ export class WdaRemoteControl {
         const screen = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
         validateAction(action, screen.screenSize);
         const gesture = planTouchGesture(action, screen.screenSize);
-        hooks.onTouch?.(gesture.touch);
         await this.performPointerActions(gesture.actions);
     }
 }
@@ -611,8 +615,8 @@ const EXACT_TAP_HOLD_MS = 80;
 const EXACT_SWIPE_HOLD_MS = 100;
 
 /**
- * Turn a dashboard tap/swipe into the pointer actions to perform plus the
- * touch to show on the live overlay, applying the requested randomization.
+ * Turn a tap/swipe action into the pointer actions to perform plus a summary
+ * of the touch they make, applying the requested randomization.
  * Points are kept on screen.
  */
 export function planTouchGesture(
@@ -655,7 +659,7 @@ export function planTouchGesture(
     return { actions, touch: swipeTouch(actions) };
 }
 
-/** Overlay event for a swipe, including its real trajectory. */
+/** Summary of a swipe, including its real trajectory. */
 export function swipeTouch(actions: readonly PointerAction[]): Extract<TouchEvent, { type: 'swipe' }> {
     const path = pathFromActions(actions);
     const start = path[0] ?? { x: 0, y: 0, t: 0 };

@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 import { touchKeepingAppiumAlive } from '../src/devices/appium-keepalive.js';
 import { humanSwipe, humanTap, type PointerAction } from '../src/devices/humanize.js';
-import { TouchEventHub, type TouchEventMessage } from '../src/devices/touch-events.js';
 import { isWdaConnectionLost } from '../src/devices/wda/connection-lost.js';
 import { RemoteDeviceError, WdaRemoteControl } from '../src/devices/wda-remote.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../src/tiktok/actions.js';
@@ -74,35 +73,6 @@ test('swipeCoordinates and performSwipe send the planned swipe unchanged', async
     assert.deepEqual(swipe, expected);
     assert.deepEqual(sent[1]!.body, wdaBody(expected.actions));
     assert.equal(sent.length, 2);
-});
-
-test('automation taps and swipes reach the touch overlay once, tagged with the touched device', async () => {
-    const port = 40000 + Math.floor(Math.random() * 10000);
-    process.env.TOUCH_EVENTS_PORT = String(port);
-    const hub = new TouchEventHub();
-    await hub.start(port);
-    try {
-        const messages: TouchEventMessage[] = [];
-        const two = new Promise<void>((resolve) => {
-            hub.subscribe('udid-7', (message) => {
-                messages.push(message);
-                if (messages.length === 2) resolve();
-            });
-        });
-        const { remote } = recordingRemote('udid-7');
-        const touch = remote.touch('udid-7');
-        await tapCoordinate(touch, 50, 60, 'tab', { radius: 0 });
-        await swipeCoordinates(touch, { x: 100, y: 500 }, { x: 100, y: 100 }, 250);
-        await two;
-        await new Promise((resolve) => setTimeout(resolve, 50)); // no stray duplicates
-        assert.equal(messages.length, 2);
-        assert.deepEqual(messages[0]!.touch, { type: 'tap', x: 50, y: 60 });
-        assert.equal(messages[0]!.source, 'automation');
-        assert.equal(messages[1]!.touch.type, 'swipe');
-    } finally {
-        await hub.close();
-        delete process.env.TOUCH_EVENTS_PORT;
-    }
 });
 
 test('touch() only hands out the device the remote control is for', () => {

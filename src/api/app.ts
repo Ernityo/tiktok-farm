@@ -6,20 +6,19 @@ import crypto from 'node:crypto';
 import { mkdir, open, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 
 import { discoverConnectedDevices } from '../devices/discovery.js';
 import { loadRegisteredDevices, mutateRegisteredDevices, saveRegisteredDevices, redactDevice, validatePhonePorts, PASSCODE_PATTERN, type RegisteredDevice } from '../devices/registry.js';
 import {
     CALIBRATABLE_POINTS, POINT_LABELS, coordinatesForProfile, resolveDeviceCoordinates, validateCoordinateOverrides,
 } from '../devices/coordinates.js';
+import { LastFrameStore, sharedLastFrameStore } from '../devices/last-frame.js';
 import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
 import { imageMimeType } from '../devices/screen-capture.js';
+import type { RemoteControl } from '../devices/wda-remote.js';
 import type {
     DeviceRegistrationManager, RegistrationAction, RegistrationUpdate,
 } from '../devices/registration.js';
-import { type RemoteAction } from '../devices/wda-remote.js';
-import { TouchEventHub } from '../devices/touch-events.js';
 import { requestWdaService } from '../devices/wda-service-client.js';
 import type { DeviceConnectionStatus } from '../devices/connection-manager.js';
 import type { AuthProvider, PluginNavLink } from '../plugin.js';
@@ -33,8 +32,10 @@ export interface CreateAppOptions {
     authProvider?: AuthProvider | null;
     dashboardTheme?: DashboardTheme;
     registrations?: DeviceRegistrationManager;
-    /** Live tap/swipe feed for the device screen overlay. The caller owns its lifecycle. */
-    touchEvents?: TouchEventHub;
+    /** Phone access for the dashboard; tests pass a stub. Default: a RegistryWdaRemoteControl. */
+    remote?: RemoteControl & { forget(udid: string): void };
+    /** Where the last frame of each phone is read from. Default: the store every capture writes to. */
+    lastFrames?: LastFrameStore;
     logger?: boolean;
 }
 
@@ -107,6 +108,17 @@ async function registeredWithStatus() {
     }));
 }
 
+/** "12 s ago", "3 min ago", "2 h ago", "4 days ago". */
+export function timeAgo(ms: number): string {
+    const seconds = Math.max(0, Math.round(ms / 1000));
+    if (seconds < 60) return `${seconds} s ago`;
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 48) return `${hours} h ago`;
+    return `${Math.round(hours / 24)} days ago`;
+}
+
 // Linear-time trailing-slash trim. A /\/+$/ regex backtracks quadratically
 // on a long run of slashes, and the Origin header is caller-controlled.
 function trimTrailingSlashes(value: string): string {
@@ -167,8 +179,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         });
     }
 
-    const remote = new RegistryWdaRemoteControl();
-    const touchEvents = options.touchEvents ?? new TouchEventHub();
+    const remote = options.remote ?? new RegistryWdaRemoteControl();
+    const lastFrames = options.lastFrames ?? sharedLastFrameStore()
+        ?? new LastFrameStore({ directory: path.resolve('.wda/last-frame') });
     const logoutPath = options.authProvider?.logoutPath;
     const authNavHtml = logoutPath
         ? `<a class="button secondary app-logout" href="${escapeHtml(logoutPath)}">Log out</a>` : '';
@@ -405,62 +418,39 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         return results;
     });
 
-    // NB: /remote/screenshot and /remote/action below are the canonical
-    // endpoints — they carry the activeExecution guard and the cached
-    // per-device client. The old unprefixed /screenshot and /actions twins
-    // that bypassed both were removed.
     app.get<{ Params: { udid: string } }>('/api/devices/:udid/remote/info', async (request, reply) => {
         const device = (await discoverConnectedDevices()).find(({ udid }) => udid === request.params.udid);
         if (!device) return reply.code(404).send({ error: 'Device is not connected' });
         return { device, screen: await remote.getScreenInfo(device.udid) };
     });
-    app.get<{ Params: { udid: string } }>('/api/devices/:udid/remote/screenshot', async (request, reply) => {
+    // The last image any process captured from the phone (last-frame.ts): a
+    // local file, so the dashboard can re-read it as often as it likes
+    // without asking the phone for anything.
+    app.get<{ Params: { udid: string } }>('/api/devices/:udid/last-frame', async (request, reply) => {
+        const frame = await lastFrames.read(request.params.udid);
+        if (!frame) return reply.code(404).header('cache-control', 'no-store').send({ error: 'No frame captured from this phone yet' });
+        return reply.header('cache-control', 'no-store')
+            .header('x-captured-at', String(frame.capturedAt))
+            .header('last-modified', new Date(frame.capturedAt).toUTCString())
+            .type(frame.contentType).send(frame.image);
+    });
+    // Takes one new frame from the phone (which also becomes its last frame).
+    // Refused (503) when its WDA is not verified as this phone's: the
+    // identity check runs inside remote.captureScreen before anything is sent.
+    app.post<{ Params: { udid: string } }>('/api/devices/:udid/frame', async (request, reply) => {
+        const device = (await loadRegisteredDevices()).find(({ udid }) => udid === request.params.udid);
+        if (!device) return reply.code(404).send({ error: 'Device is not registered' });
+        let image: Buffer;
         try {
-            const image = await remote.captureScreen(request.params.udid);
-            return reply.header('cache-control', 'no-store').type(imageMimeType(image)).send(image);
-        } catch {
-            // A flapping device shouldn't spew 500s into the log every 5s from the grid poll.
-            return reply.code(503).header('cache-control', 'no-store').send();
+            image = await remote.captureScreen(device.udid);
+        } catch (error) {
+            const status = (error as { statusCode?: number }).statusCode;
+            return reply.code(status && status >= 400 ? status : 502).header('cache-control', 'no-store')
+                .send({ error: `Could not take a frame: ${errorMessage(error)}` });
         }
-    });
-    app.get<{ Params: { udid: string } }>('/api/devices/:udid/remote/stream', async (request, reply) => {
-        // Close the upstream device stream the moment the browser goes away —
-        // otherwise every HTMX fragment swap leaks a live MJPEG connection.
-        const abort = new AbortController();
-        request.raw.once('close', () => abort.abort());
-        const upstream = await remote.getMjpegStream(request.params.udid, abort.signal);
-        if (!upstream.body) return reply.code(503).send({ error: 'Device stream is unavailable' });
-        return reply.header('cache-control', 'no-store, no-cache, must-revalidate')
-            .type(upstream.headers.get('content-type') ?? 'multipart/x-mixed-replace; boundary=--BoundaryString')
-            .send(Readable.from(upstream.body as AsyncIterable<Uint8Array>));
-    });
-    app.post<{ Params: { udid: string }; Body: RemoteAction }>('/api/devices/:udid/remote/action', async (request, reply) => {
-        if (await options.scheduler.activeExecution(request.params.udid)) {
-            return reply.code(409).send({ error: 'Remote input is disabled while automation is running' });
-        }
-        // The overlay shows what is actually performed (after randomization).
-        await remote.performAction(request.params.udid, request.body, {
-            onTouch: (touch) => touchEvents.dispatch({ udid: request.params.udid, source: 'remote', at: Date.now(), touch }),
-        });
-        return { ok: true };
-    });
-    // Server-sent events: every tap/swipe performed on this device (remote
-    // control or automation), for the fading overlay on the live screen.
-    app.get<{ Params: { udid: string } }>('/api/devices/:udid/remote/touches', async (request, reply) => {
-        reply.hijack();
-        const raw = reply.raw;
-        raw.writeHead(200, {
-            'content-type': 'text/event-stream',
-            'cache-control': 'no-store',
-            connection: 'keep-alive',
-            'x-accel-buffering': 'no',
-        });
-        raw.write('retry: 3000\n\n');
-        const unsubscribe = touchEvents.subscribe(request.params.udid, (message) => {
-            raw.write(`data: ${JSON.stringify(message)}\n\n`);
-        });
-        const heartbeat = setInterval(() => raw.write(': ping\n\n'), 25_000);
-        request.raw.once('close', () => { clearInterval(heartbeat); unsubscribe(); });
+        return reply.header('cache-control', 'no-store')
+            .header('x-captured-at', String(Date.now()))
+            .type(imageMimeType(image)).send(image);
     });
     app.get<{ Params: { udid: string } }>('/api/devices/:udid/connection', async (request, reply) => {
         const registered = (await loadRegisteredDevices()).find(({ udid }) => udid === request.params.udid);
@@ -633,24 +623,29 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
             const disabled = devices.filter((device) => device.disabled);
             const toggleButton = (udid: string, label: string, next: boolean) =>
                 `<button type="button" class="button secondary device-toggle" data-toggle-device="${encodeURIComponent(udid)}" data-disabled="${next}">${label}</button>`;
-            const cards = active.map((device) => {
+            const cards = (await Promise.all(active.map(async (device) => {
                 const accounts = Object.values(device.pluginData).flatMap((value) => {
                     const candidate = value.accounts;
                     return Array.isArray(candidate) ? candidate.filter((entry) => typeof entry === 'string') : [];
                 });
-                // A still screenshot that refreshes with the 5s fragment poll —
-                // not a live MJPEG stream. Streaming every device's screen through
-                // the tunnel at once is what made the grid crawl.
-                const preview = device.connected
-                    ? `<div class="device-preview-frame"><img class="device-preview" src="/api/devices/${encodeURIComponent(device.udid)}/remote/screenshot?t=${Date.now()}" alt="Screen of ${escapeHtml(device.name)}" draggable="false" onerror="this.style.visibility='hidden'"></div>`
+                // The last frame any capture got from the phone (a local file),
+                // re-read with the 5 s fragment poll. Nothing here asks the phone
+                // for a new image; only the "Take new frame" button does.
+                const udidPath = encodeURIComponent(device.udid);
+                const capturedAt = await lastFrames.capturedAt(device.udid);
+                const preview = capturedAt !== undefined
+                    ? `<div class="device-preview-frame"><img class="device-preview" src="/api/devices/${udidPath}/last-frame?t=${capturedAt}" alt="Last frame from ${escapeHtml(device.name)}" draggable="false" onerror="this.style.visibility='hidden'"></div>`
                     : '<div class="device-preview-frame unavailable" aria-hidden="true"><div class="device-icon"></div></div>';
-                return `<article class="device-card">${preview}<div class="device-copy"><h2>${escapeHtml(device.name)}</h2><p>${device.connected ? `iOS ${escapeHtml(device.connected.osVersion)}` : escapeHtml(device.udid)}</p><span class="connected${device.connected ? '' : ' offline'}"><span></span>${device.connected ? 'Online' : 'Offline'}</span>${accounts.length ? `<p class="accounts">${accounts.map(escapeHtml).join(', ')}</p>` : ''}</div><div class="device-card-actions"><a class="button secondary" href="/devices/${encodeURIComponent(device.udid)}">Open device <span aria-hidden="true">→</span></a>${toggleButton(device.udid, 'Disconnect', true)}</div></article>`;
-            }).join('');
+                const frameAge = `<p class="frame-age">${capturedAt !== undefined ? `Frame captured ${escapeHtml(timeAgo(Date.now() - capturedAt))}` : 'No frame yet'}</p>`;
+                const frameButton = `<button type="button" class="button secondary device-toggle" data-take-frame="${udidPath}">Take new frame</button>`;
+                return `<article class="device-card">${preview}<div class="device-copy"><h2>${escapeHtml(device.name)}</h2><p>${device.connected ? `iOS ${escapeHtml(device.connected.osVersion)}` : escapeHtml(device.udid)}</p><span class="connected${device.connected ? '' : ' offline'}"><span></span>${device.connected ? 'Online' : 'Offline'}</span>${accounts.length ? `<p class="accounts">${accounts.map(escapeHtml).join(', ')}</p>` : ''}${frameAge}</div><div class="device-card-actions"><a class="button secondary" href="/devices/${udidPath}">Open device <span aria-hidden="true">→</span></a>${frameButton}${toggleButton(device.udid, 'Disconnect', true)}</div></article>`;
+            }))).join('');
             const disabledPanel = disabled.length
                 ? `<details class="disabled-devices"${disabled.length ? '' : ' hidden'}><summary>Disconnected devices (${disabled.length})</summary><ul>${disabled.map((device) => `<li><span>${escapeHtml(device.name)}</span>${toggleButton(device.udid, 'Reconnect', false)}</li>`).join('')}</ul></details>`
                 : '';
             const toggleScript = `<script>if(!window.__deviceToggle){window.__deviceToggle=1;document.addEventListener('click',async function(e){var b=e.target.closest('[data-toggle-device]');if(!b)return;e.preventDefault();b.disabled=true;var r=await fetch('/api/devices/'+b.dataset.toggleDevice,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({disabled:b.dataset.disabled==='true'})});if(r.ok){if(window.htmx)htmx.ajax('GET','/api/fragments/devices',{target:'#device-list',swap:'outerHTML'})}else{b.disabled=false;alert(((await r.json().catch(function(){return{}}))||{}).error||'Request failed')}})}</script>`;
-            return reply.type('text/html').send(`<section id="device-list" class="device-list" hx-get="/api/fragments/devices" hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite">${cards || '<div class="empty-state"><h2>No active devices</h2></div>'}${disabledPanel}${toggleScript}</section>`);
+            const frameScript = `<script>if(!window.__takeFrame){window.__takeFrame=1;document.addEventListener('click',async function(e){var b=e.target.closest('[data-take-frame]');if(!b)return;e.preventDefault();b.disabled=true;b.textContent='Taking frame…';var r=await fetch('/api/devices/'+b.dataset.takeFrame+'/frame',{method:'POST'});if(r.ok){if(window.htmx)htmx.ajax('GET','/api/fragments/devices',{target:'#device-list',swap:'outerHTML'})}else{b.disabled=false;b.textContent='Take new frame';alert(((await r.json().catch(function(){return{}}))||{}).error||'Request failed')}})}</script>`;
+            return reply.type('text/html').send(`<section id="device-list" class="device-list" hx-get="/api/fragments/devices" hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite">${cards || '<div class="empty-state"><h2>No active devices</h2></div>'}${disabledPanel}${toggleScript}${frameScript}</section>`);
         });
         app.get<{ Params: { udid: string } }>('/api/devices/:udid/fragments/summary', async (request, reply) => {
             const device = (await discoverConnectedDevices()).find(({ udid }) => udid === request.params.udid);

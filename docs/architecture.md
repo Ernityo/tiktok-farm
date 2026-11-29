@@ -2,16 +2,18 @@
 
 Phone Farm iOS is four cooperating processes over one PostgreSQL database and a
 few local state files. There is no client framework: the dashboard is
-server‑rendered HTML with HTMX, and live video is MJPEG, not WebSockets.
+server‑rendered HTML with HTMX. There is no live video or remote control in
+the browser: the dashboard shows the last frame any process captured from each
+phone, and can ask for one new frame.
 
 ```
-                         ┌───────────────────────────────┐
-  browser  ── HTTP ─────▶│  web  (Fastify + HTMX)  :3000 │
-                         │  dashboard, JSON API,         │
-                         │  plugin panels & routes       │
-                         └───────┬───────────────┬───────┘
-                                 │ SQL           │ HTTP (Unix socket)
-                                 ▼               ▼
+                         ┌───────────────────────────────┐   reads   ┌─────────────────────┐
+  browser  ── HTTP ─────▶│  web  (Fastify + HTMX)  :3000 │◀──────────│ .wda/last-frame/    │
+                         │  dashboard, JSON API,         │           │  <udid>.jpg|png     │
+                         │  plugin panels & routes       │           └──────────▲──────────┘
+                         └───────┬───────────────┬───────┘   every capture,   │
+                                 │ SQL           │ HTTP      any process ─────┘
+                                 ▼               ▼ (Unix socket)
         ┌────────────────────────────┐   ┌──────────────────────────┐
         │ PostgreSQL                 │   │ wda-service              │
         │  scheduler.*  pgboss.*     │   │  1 WebDriverAgent / phone│
@@ -31,13 +33,19 @@ Fastify app on `WEB_PORT` (default 3000).
 
 - Server‑rendered dashboard (`/`, `/devices/:udid`, `/tasks`, `/devices/register`).
 - JSON API under `/api/*` (devices, registrations, schedules, executions,
-  assets, remote control).
-- Live device screen: `GET /api/devices/:udid/remote/stream` proxies the
-  phone's MJPEG feed (used on the device page; the device **grid** uses
-  periodic `…/remote/screenshot` stills instead, captured like everything
-  else: see *Screen capture* below). The proxy aborts the
-  upstream feed when the browser disconnects. `POST …/remote/action` forwards
-  tap/swipe to WDA.
+  assets).
+- Device screen: the device page and the device grid show the phone's **last
+  frame** (see *Last frame* below) with "captured N s ago".
+  `GET /api/devices/:udid/last-frame` serves it (content type from the file,
+  capture time in `x-captured-at`, epoch ms; 404 when there is none). The
+  page re-reads it every 3 s and the grid with its 5 s fragment poll; that
+  reads a local file and never touches the phone. **Take new frame** calls
+  `POST /api/devices/:udid/frame`, which captures one frame through
+  `captureScreen` (so it also becomes the last frame) and returns it; it is
+  refused (503, with the reason) when the phone's WDA is not verified (see the
+  identity check below). There is no remote control from the browser (no
+  taps, swipes, Home/Unlock or typing); the agent's MCP tools (`phone_tap`,
+  `phone_swipe`, `unlock_phone`, `type_text`) still drive the phone.
 - Loads plugins (`PHONE_FARM_PLUGINS`) and the auth provider
   (`PHONE_FARM_AUTH_PLUGIN`); mounts each plugin's **panels** on the device
   page and its **routes** under `/plugins/<pluginId>`.
@@ -82,8 +90,8 @@ Persistent WebDriverAgent supervisor, controlled over a Unix socket
   ready, then every 30 s). Otherwise the device is `error` with e.g. "Port 8310
   is used by another process (pid 123, node); quit it or change wdaLocalPort in
   devices.json". A ready device's status carries `wdaLaunchMarker`.
-- Clients (`connectApp`, the executor, the dashboard/MCP remote control,
-  registration) call `src/devices/verify-wda.ts` before their first touch: the
+- Clients (`connectApp`, the executor, the dashboard's "Take new frame", MCP
+  tools, registration) call `src/devices/verify-wda.ts` before their first touch: the
   service must report the phone ready with a marker, and the WDA at the URL
   they use must carry the same one. One check per session (the cached remote
   control re-checks at most once a minute). `WDA_IDENTITY_CHECK=off` turns the
@@ -92,8 +100,8 @@ Persistent WebDriverAgent supervisor, controlled over a Unix socket
 ### `appium` — `appium --address 127.0.0.1 --port 4725`
 Appium 3 with the XCUITest driver, isolated in `APPIUM_HOME=.appium2`. Task
 subprocesses (e.g. `src/tiktok/doomscroll.ts`) connect to it with
-`webdriverio`. The dashboard's remote control does **not** go through Appium —
-it talks to WDA directly. Binds loopback only.
+`webdriverio`. Taps, swipes and captures do **not** go through Appium — they
+go to WDA directly. Binds loopback only.
 
 ## Xcode, signing, and device pairing
 
@@ -131,7 +139,7 @@ without the UI, for scripted or bulk (`--all`) setup.
 ## Screen capture
 
 Everything that reads the phone screen (agent sessions, MCP `phone_look`,
-the plugin scripts, registration, the dashboard's `…/remote/screenshot`)
+the plugin scripts, registration, the dashboard's "Take new frame")
 calls `WdaRemoteControl.captureScreen` (`src/devices/screen-capture.ts`):
 one JPEG frame off WDA's MJPEG server, opened and closed per capture
 (~40-70 ms), else WDA `/screenshot` (a PNG, ~400 ms). The first capture is a
@@ -144,6 +152,17 @@ Two things stay on lossless `/screenshot`: the on-screen keyboard, compared
 key by key with PNG references, and `phone_screenshot` saving a `.png`
 (fixtures, keyboard references).
 
+### Last frame
+
+Every frame `ScreenCapture` returns is also written, in the background, to
+`.wda/last-frame/<udid>.jpg` (or `.png`, for a `/screenshot`) by whichever
+process captured it (`src/devices/last-frame.ts`). The write goes to a temp
+file whose modification time is set to the capture time, then renamed into
+place, so a reader never sees half an image and the time travels with it. It
+is throttled to one write per device per 500 ms, and a failed write is
+ignored: it never slows down or fails a capture. `LAST_FRAME_DIR` moves the
+directory; `LAST_FRAME_DIR=off` turns recording off (`npm test` does).
+
 ## Data & state
 
 | Store | Contents |
@@ -154,7 +173,7 @@ key by key with PNG references, and `phone_screenshot` saving a `.png`
 | `devices.json` | Registered devices: `udid`, `name`, ports, `coordinateProfile`, per‑device `coordinates` overrides, `passcode`, `disabled`, `pluginData`. Git‑ignored, `0600`. |
 | `.env` | Configuration and secrets (DB URL, signing IDs, auth keys). Git‑ignored. Device passcodes live in `devices.json`, not here. |
 | `.scheduler-data/assets/` | Uploaded media for `post`‑style tasks, content‑addressed. |
-| `.wda/` | wda-service socket and locks. |
+| `.wda/` | wda-service socket and locks; `last-frame/<udid>.jpg\|png`, the last frame captured from each phone. |
 | `.appium2/` | Isolated Appium home with the pinned XCUITest driver. |
 
 ## The task model

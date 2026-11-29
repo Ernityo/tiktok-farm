@@ -6,7 +6,6 @@ import type { DeviceAutomation, PluginProcessSpecification, TaskExecutionContext
 import { discoverConnectedDevices, type Device } from '../devices/discovery.js';
 import { loadRegisteredDevices, type RegisteredDevice } from '../devices/registry.js';
 import { passcodeForDevice } from '../devices/secrets.js';
-import { emitTouch, type TouchEvent } from '../devices/touch-events.js';
 import { WdaRemoteControl } from '../devices/wda-remote.js';
 import { checkWdaTarget } from '../devices/verify-wda.js';
 import type { ExecutionRow } from '../database/schema.js';
@@ -53,7 +52,6 @@ function deviceAutomation(registered: RegisteredDevice, passcode: string | undef
         mjpegUrl: mjpegUrlFor(registered),
         passcode,
     });
-    const onTouch = (touch: TouchEvent) => emitTouch(touch, { udid });
     const appRequest = async (pathname: string, bundleId: string): Promise<void> => {
         await remote.request(pathname, {
             method: 'POST',
@@ -76,9 +74,9 @@ function deviceAutomation(registered: RegisteredDevice, passcode: string | undef
         screenshot: () => remote.captureScreen(udid),
         // Plugin taps/swipes stay exact; plugins that want variation can
         // randomize their own coordinates.
-        tap: (x, y) => remote.performAction(udid, { type: 'tap', x, y }, { onTouch }),
+        tap: (x, y) => remote.performAction(udid, { type: 'tap', x, y }),
         swipe: (startX, startY, endX, endY, durationMs) =>
-            remote.performAction(udid, { type: 'swipe', startX, startY, endX, endY, durationMs }, { onTouch }),
+            remote.performAction(udid, { type: 'swipe', startX, startY, endX, endY, durationMs }),
     };
 }
 
