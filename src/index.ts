@@ -31,3 +31,4 @@ export * from './devices/screen-capture.js';
 export * from './devices/last-frame.js';
 export * from './devices/humanize.js';
 export * from './devices/typing.js';
+export * from './devices/wda-app-session.js';

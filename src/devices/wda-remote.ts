@@ -113,12 +113,25 @@ export interface RemoteControl {
     forget?(udid: string): void;
 }
 
-export class RemoteDeviceError extends Error {}
+export class RemoteDeviceError extends Error {
+    /** WDA's HTTP status, when WDA answered with an error (unset when it couldn't be reached). */
+    status?: number;
+}
+
+/** XCUIApplicationState, as WDA's /wda/apps/state answers it. */
+export const AppState = {
+    unknown: 0,
+    notRunning: 1,
+    runningBackgroundSuspended: 2,
+    runningBackground: 3,
+    runningForeground: 4,
+} as const;
+export type AppState = typeof AppState[keyof typeof AppState];
 
 /**
  * A phone's touch screen as automation sees it: `perform` plays one
- * finger's pointer actions on the device straight through WDA (never
- * through an Appium session). Get one from WdaRemoteControl.touch(udid).
+ * finger's pointer actions on the device straight through WDA.
+ * Get one from WdaRemoteControl.touch(udid).
  */
 export interface PhoneTouch {
     readonly udid: string;
@@ -212,7 +225,9 @@ export class WdaRemoteControl {
         }
         if (!response.ok) {
             const detail = await response.text();
-            throw new RemoteDeviceError(`WebDriverAgent returned ${response.status}${detail ? `: ${detail}` : ''}`);
+            const error = new RemoteDeviceError(`WebDriverAgent returned ${response.status}${detail ? `: ${detail}` : ''}`);
+            error.status = response.status;
+            throw error;
         }
         return response;
     }
@@ -358,75 +373,176 @@ export class WdaRemoteControl {
         // (it times out waiting for the lock). A synthesized side-button press
         // works, as long as it is held long enough: 0.05s is ignored, 0.15s
         // locks. The IOHID route needs a session, so reuse the running one
-        // (an Appium session, say) rather than replacing it, else open a
+        // (an app session, say) rather than replacing it, else open a
         // short-lived one.
-        const status = await (await this.request('/status')).json() as { sessionId?: string | null };
-        const sessionId = status.sessionId ?? await this.createSession();
-        try {
+        const locked = await this.withSession(async (sessionId) => {
             // The first IOHID event on a freshly opened session is sometimes
             // dropped, so press a second time if the first one didn't take.
             // A late-landing first press just leaves the second one waking
             // the (still locked) screen.
             for (let press = 0; press < 2; press += 1) {
-                await this.request(`/session/${sessionId}/wda/performIoHidEvent`, {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify({ page: HID_CONSUMER_PAGE, usage: HID_POWER_USAGE, duration: SIDE_BUTTON_PRESS_S }),
+                await this.postJson(`/session/${sessionId}/wda/performIoHidEvent`, {
+                    page: HID_CONSUMER_PAGE, usage: HID_POWER_USAGE, duration: SIDE_BUTTON_PRESS_S,
                 });
                 for (let check = 0; check < 6; check += 1) {
                     await sleep(200);
-                    if (await this.isLocked(udid)) return;
+                    if (await this.isLocked(udid)) return true;
                 }
             }
-        } finally {
-            if (!status.sessionId) await this.request(`/session/${sessionId}`, { method: 'DELETE' }).catch(() => {});
-        }
+            return false;
+        });
+        if (locked) return;
         throw new RemoteDeviceError('Device did not lock after pressing the side button');
     }
 
     /**
-     * Sets WDA settings (e.g. the MJPEG quality) without Appium, through the
-     * running session or a short-lived one. The MJPEG ones are process-wide
-     * in WDA, so they outlive that session.
+     * Sets WDA settings (e.g. the MJPEG quality), through the running session
+     * or a short-lived one. The MJPEG ones are process-wide in WDA, so they
+     * outlive that session.
      */
     async updateSettings(udid: string, settings: Record<string, unknown>): Promise<void> {
         this.assertTarget(udid);
-        const status = await (await this.request('/status')).json() as { sessionId?: string | null };
-        const sessionId = status.sessionId ?? await this.createSession();
-        try {
-            await this.request(`/session/${sessionId}/appium/settings`, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ settings }),
-            });
-        } finally {
-            if (!status.sessionId) await this.request(`/session/${sessionId}`, { method: 'DELETE' }).catch(() => {});
-        }
+        await this.withSession((sessionId) => this.setSessionSettings(sessionId, settings));
     }
 
     /** WDA's current settings, through the running session or a short-lived one. */
     async getSettings(udid: string): Promise<Record<string, unknown>> {
         this.assertTarget(udid);
-        const status = await (await this.request('/status')).json() as { sessionId?: string | null };
-        const sessionId = status.sessionId ?? await this.createSession();
-        try {
-            const payload = await (await this.request(`/session/${sessionId}/appium/settings`)).json() as WdaPayload<Record<string, unknown>>;
-            return payload.value;
-        } finally {
-            if (!status.sessionId) await this.request(`/session/${sessionId}`, { method: 'DELETE' }).catch(() => {});
-        }
+        return this.withSession((sessionId) => this.sessionSettings(sessionId));
     }
 
-    private async createSession(): Promise<string> {
-        const response = await this.request('/session', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ capabilities: { alwaysMatch: {} } }),
-        });
+    /** Sets WDA settings on one session (POST /session/:id/appium/settings: WDA's own route, no Appium involved). */
+    async setSessionSettings(sessionId: string, settings: Record<string, unknown>): Promise<void> {
+        await this.postJson(`/session/${sessionId}/appium/settings`, { settings });
+    }
+
+    /** WDA's settings as one session sees them (GET /session/:id/appium/settings). */
+    async sessionSettings(sessionId: string): Promise<Record<string, unknown>> {
+        const payload = await (await this.request(`/session/${sessionId}/appium/settings`)).json() as WdaPayload<Record<string, unknown>>;
+        return payload.value;
+    }
+
+    /** The id of the session WDA has open now (it keeps at most one), if any. */
+    async activeSessionId(): Promise<string | undefined> {
+        const status = await (await this.request('/status')).json() as { sessionId?: string | null };
+        return status.sessionId ?? undefined;
+    }
+
+    /**
+     * Opens a WDA session (POST /session). WDA keeps one session: opening one
+     * ends the session open before it (terminating its app if that session
+     * was opened with shouldTerminateApp). `capabilities` are WDA's own
+     * (bundleId, forceAppLaunch, shouldTerminateApp, ...: see
+     * WebDriverAgentLib/Utilities/FBCapabilities.m); with a bundleId, WDA
+     * launches or activates that app before answering. See wda-app-session.ts.
+     */
+    async createSession(capabilities: Record<string, unknown> = {}): Promise<string> {
+        const response = await this.postJson('/session', { capabilities: { firstMatch: [capabilities], alwaysMatch: {} } });
         const payload = await response.json() as { sessionId?: string; value?: { sessionId?: string } };
         const sessionId = payload.sessionId ?? payload.value?.sessionId;
         if (!sessionId) throw new RemoteDeviceError('WebDriverAgent did not return a session id');
         return sessionId;
+    }
+
+    /** Ends a WDA session (DELETE /session/:id); WDA closes its app when it was opened with shouldTerminateApp. */
+    async deleteSession(sessionId: string): Promise<void> {
+        await this.request(`/session/${sessionId}`, { method: 'DELETE' });
+    }
+
+    /** False once WDA no longer has this session (another one replaced it, or WDA restarted). */
+    async isSessionAlive(sessionId: string): Promise<boolean> {
+        try {
+            await this.request(`/session/${sessionId}`);
+            return true;
+        } catch (error) {
+            // An unreachable WDA is not "session ended": let the caller see it.
+            if (error instanceof RemoteDeviceError && error.status !== undefined) return false;
+            throw error;
+        }
+    }
+
+    /**
+     * Runs `use` with a WDA session: the one open now (never replaced, so an
+     * app session another process holds keeps going), else a short-lived one
+     * without an app that is deleted afterwards (deleting it closes nothing).
+     */
+    async withSession<T>(use: (sessionId: string) => Promise<T>): Promise<T> {
+        const running = await this.activeSessionId();
+        const sessionId = running ?? await this.createSession();
+        try {
+            return await use(sessionId);
+        } finally {
+            if (!running) await this.deleteSession(sessionId).catch(() => {});
+        }
+    }
+
+    /**
+     * Launches an app (POST /session/:id/wda/apps/launch). XCTest relaunches
+     * it from cold when it is already running. Pass `sessionId` to use a
+     * session you hold; otherwise the running or a short-lived one.
+     */
+    async launchApp(udid: string, bundleId: string, sessionId?: string): Promise<void> {
+        await this.appCommand(udid, 'launch', bundleId, sessionId);
+    }
+
+    /** Brings an app to the front, launching it if it isn't running (POST /session/:id/wda/apps/activate). */
+    async activateApp(udid: string, bundleId: string, sessionId?: string): Promise<void> {
+        await this.appCommand(udid, 'activate', bundleId, sessionId);
+    }
+
+    /** Closes an app (POST /session/:id/wda/apps/terminate). False when it wasn't running. */
+    async terminateApp(udid: string, bundleId: string, sessionId?: string): Promise<boolean> {
+        return await this.appCommand(udid, 'terminate', bundleId, sessionId) === true;
+    }
+
+    /** XCUIApplicationState of an app (POST /session/:id/wda/apps/state). */
+    async appState(udid: string, bundleId: string, sessionId?: string): Promise<AppState> {
+        const value = await this.appCommand(udid, 'state', bundleId, sessionId);
+        if (typeof value !== 'number') throw new RemoteDeviceError(`WebDriverAgent returned an invalid app state: ${JSON.stringify(value)}`);
+        return value as AppState;
+    }
+
+    /**
+     * Opens a URL (a deep link, say) on the phone (POST /session/:id/url).
+     * With `bundleId`, iOS opens it in that app.
+     */
+    async openUrl(udid: string, url: string, options: { bundleId?: string; sessionId?: string } = {}): Promise<void> {
+        this.assertTarget(udid);
+        const body = { url, ...(options.bundleId ? { bundleId: options.bundleId } : {}) };
+        await this.inSession(options.sessionId, (sessionId) => this.postJson(`/session/${sessionId}/url`, body));
+    }
+
+    /**
+     * Types `text` into the focused field with XCTest's keyboard input
+     * (POST /session/:id/wda/keys), at the session's maxTypingFrequency
+     * (keys per minute) unless `frequency` is given. It does not tap keys
+     * like typeText does: use it only where the text is pasted-like anyway.
+     */
+    async typeKeys(udid: string, text: string, options: { frequency?: number; sessionId?: string } = {}): Promise<void> {
+        this.assertTarget(udid);
+        const body = { value: Array.from(text), ...(options.frequency ? { frequency: options.frequency } : {}) };
+        await this.inSession(options.sessionId, (sessionId) => this.postJson(`/session/${sessionId}/wda/keys`, body));
+    }
+
+    private async appCommand(udid: string, command: 'launch' | 'activate' | 'terminate' | 'state', bundleId: string, sessionId?: string): Promise<unknown> {
+        this.assertTarget(udid);
+        if (!bundleId) throw new RemoteDeviceError('A bundle id is required');
+        return this.inSession(sessionId, async (id) => {
+            const payload = await (await this.postJson(`/session/${id}/wda/apps/${command}`, { bundleId })).json() as WdaPayload<unknown>;
+            return payload.value;
+        });
+    }
+
+    private inSession<T>(sessionId: string | undefined, use: (sessionId: string) => Promise<T>): Promise<T> {
+        return sessionId ? use(sessionId) : this.withSession(use);
+    }
+
+    private postJson(pathname: string, body: unknown): Promise<Response> {
+        return this.request(pathname, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
     }
 
     private async pressHome(): Promise<void> {
