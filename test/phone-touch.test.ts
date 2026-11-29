@@ -4,7 +4,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { touchKeepingAppiumAlive } from '../src/devices/appium-keepalive.js';
 import { humanSwipe, humanTap, type PointerAction } from '../src/devices/humanize.js';
 import { isWdaConnectionLost } from '../src/devices/wda/connection-lost.js';
 import { RemoteDeviceError, WdaRemoteControl } from '../src/devices/wda-remote.js';
@@ -89,27 +88,6 @@ test('a closed WDA port forward during a tap counts as WDA lost', async () => {
     const error = await tapCoordinate(remote.touch('udid-1'), 10, 10, 'x').then(() => undefined, (caught: unknown) => caught);
     assert.ok(error instanceof RemoteDeviceError);
     assert.equal(isWdaConnectionLost(error), true);
-});
-
-test('touchKeepingAppiumAlive pings Appium after each touch and never fails one over it', async () => {
-    const { remote, sent } = recordingRemote();
-    const order: string[] = [];
-    let pings = 0;
-    const driver = {
-        getTimeouts: async () => {
-            pings += 1;
-            order.push(`ping after ${sent.length} touch(es)`);
-            throw new Error('session gone');
-        },
-    };
-    const touch = touchKeepingAppiumAlive(remote.touch('udid-1'), driver as never);
-    assert.equal(touch.udid, 'udid-1');
-    await tapCoordinate(touch, 10, 20, 'a');
-    await swipeCoordinates(touch, { x: 100, y: 500 }, { x: 100, y: 100 }, 250);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(sent.length, 2);
-    assert.equal(pings, 2);
-    assert.deepEqual(order, ['ping after 1 touch(es)', 'ping after 2 touch(es)']);
 });
 
 test('nothing in src/ taps or swipes through an Appium session', async () => {

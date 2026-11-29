@@ -1,6 +1,8 @@
 // Must stay the first import: it moves stray stdout logging to stderr.
 import { protocolStdout } from './stdout-guard.js';
 
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -387,7 +389,7 @@ server.registerTool('phone_tap', {
     try {
         const context = await exploreContext(app, udid ? { udid } : {});
         await tap(context, x, y);
-        await context.driver.pause(wait_ms ?? 1500);
+        await delay(wait_ms ?? 1500);
         return { content: await lookContent(context, words ?? true) };
     } catch (error) {
         return failure(error);
@@ -410,7 +412,7 @@ server.registerTool('phone_swipe', {
     try {
         const context = await exploreContext(app, udid ? { udid } : {});
         await swipe(context, { x: from_x, y: from_y }, { x: to_x, y: to_y }, duration_ms ?? 450);
-        await context.driver.pause(wait_ms ?? 1500);
+        await delay(wait_ms ?? 1500);
         return { content: await lookContent(context, words ?? true) };
     } catch (error) {
         return failure(error);

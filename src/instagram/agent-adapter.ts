@@ -4,6 +4,8 @@
 // the video progress, and which Reel is on screen. Comments go through the comment
 // sheet (src/instagram/comment.ts).
 
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { AgentAppAdapter, AppContext } from '../agent/session.js';
 import { leaveComment } from '../agent/comment-flow.js';
 import { followWithButton } from '../agent/follow-text.js';
@@ -31,7 +33,7 @@ export const instagramAdapter: AgentAppAdapter = {
     async openFeed(context) {
         const tab = reelsTabPoint(context.window);
         await tapCoordinate(context.touch, tab.x, tab.y, 'Reels tab', { radius: 6 });
-        await context.driver.pause(3000);
+        await delay(3000);
         // The first screen can be a card: allow a few swipes to find a Reel.
         for (let attempt = 0; attempt <= 3; attempt++) {
             const screen = await readScreen(context).catch(() => undefined);
@@ -39,7 +41,7 @@ export const instagramAdapter: AgentAppAdapter = {
             if (!screen?.onReels) break;
             if (attempt < 3) {
                 await this.fixedSwipe(context);
-                await context.driver.pause(2500);
+                await delay(2500);
             }
         }
         throw new Error('Could not confirm the Instagram Reels screen (no Reel with a J\'aime button found)');

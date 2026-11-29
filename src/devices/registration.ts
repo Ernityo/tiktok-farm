@@ -3,15 +3,15 @@ import { createRequire } from 'node:module';
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { remote, type Browser } from 'webdriverio';
 
 import { switchTikTokAccount, tapCoordinate } from '../tiktok/actions.js';
 import { coordinateProfiles, coordinatesForProfile, profileForProductType, type CoordinateProfile } from './coordinates.js';
 import { discoverConnectedDevices, type Device } from './discovery.js';
 import { allocatePhonePorts, loadRegisteredDevices, mutateRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { passcodeForDevice, setDevicePasscode } from './secrets.js';
-import { touchKeepingAppiumAlive } from './appium-keepalive.js';
+import { openAppSession, type WdaAppSession } from './wda-app-session.js';
 import { WdaRemoteControl } from './wda-remote.js';
 import { parseSupervisorMessage } from './connection-manager.js';
 import { checkWdaTarget } from './verify-wda.js';
@@ -22,7 +22,7 @@ import { isWdaConnectionLost, WDA_LOST_DURING_VERIFY } from './wda/connection-lo
 export type RegistrationCheckState = 'pending' | 'checking' | 'blocked' | 'passed' | 'failed';
 export type RegistrationAction = 'refresh' | 'prepare' | 'verify' | 'finalize';
 export type RegistrationCheckName = 'host' | 'connection' | 'signing' | 'developer'
-    | 'wda' | 'appium' | 'video' | 'touch' | 'tiktok' | 'accounts';
+    | 'wda' | 'launch' | 'video' | 'touch' | 'tiktok' | 'accounts';
 
 export interface RegistrationCheck {
     state: RegistrationCheckState;
@@ -83,7 +83,7 @@ interface RegistrationManagerOptions {
 }
 
 const checkNames: RegistrationCheckName[] = [
-    'host', 'connection', 'signing', 'developer', 'wda', 'appium', 'video', 'touch', 'tiktok', 'accounts',
+    'host', 'connection', 'signing', 'developer', 'wda', 'launch', 'video', 'touch', 'tiktok', 'accounts',
 ];
 
 function now(): string {
@@ -187,6 +187,10 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
                         Object.assign(restored, allocatePhonePorts(await this.loadDevices(), Array.from(this.sessions.values())));
                     }
                     delete restored.compatibleProfiles;
+                    // Drafts saved before Appium was removed have an 'appium' check instead of 'launch'.
+                    const checks = restored.checks as Partial<RegistrationSession['checks']> & { appium?: RegistrationCheck };
+                    delete checks.appium;
+                    for (const name of checkNames) checks[name] ??= check('pending', 'Not checked yet');
                     this.sessions.set(stored.id, restored);
                 }
             } catch {
@@ -332,9 +336,9 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             ?? '.appium2/node_modules/appium-xcuitest-driver', 'node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj');
         try {
             await Promise.all([access(driverProject), access(process.env.XCODE_DEVELOPER_DIR ?? '/Applications/Xcode_26.2.app/Contents/Developer')]);
-            session.checks.host = check('passed', 'Xcode, XCUITest, and WebDriverAgent are available');
+            session.checks.host = check('passed', 'Xcode and the WebDriverAgent source are available');
         } catch {
-            session.checks.host = check('blocked', 'Install the repository XCUITest driver and configure XCODE_DEVELOPER_DIR');
+            session.checks.host = check('blocked', 'Fetch the WebDriverAgent source (npm run wda:fetch-source) and configure XCODE_DEVELOPER_DIR');
         }
         const connected = (await this.discoverDevices()).find(({ udid }) => udid === session.device.udid);
         if (connected) {
@@ -396,7 +400,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
         await this.inspectWda(session);
         if (session.checks.wda.state !== 'passed') throw new Error('Prepare and start WDA before runtime verification');
         if (!session.coordinateProfile) throw new Error('Choose a coordinate profile that matches the device screen');
-        session.checks.appium = check('checking', 'Creating a no-reset Appium session');
+        session.checks.launch = check('checking', 'Opening TikTok through WDA without resetting it');
         session.checks.video = check('checking', 'Reading the WDA video stream');
         session.checks.touch = check('checking', 'Checking mapped TikTok touch input');
         session.checks.accounts = check('checking', 'Verifying TikTok accounts with OCR');
@@ -409,26 +413,13 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             passcode: session.passcode ?? await passcodeForDevice(session.device.udid, { allowLegacyFallback: false }),
             passcodeKeypadLayout: coordinatesForProfile(session.coordinateProfile).passcodeKeypad,
         });
-        let driver: Browser | undefined;
-        const wdaUrl = `http://127.0.0.1:${session.wdaLocalPort}`;
-        const createDriver = () => remote({
-            hostname: process.env.APPIUM_HOST ?? '127.0.0.1',
-            port: Number(process.env.APPIUM_PORT ?? 4725),
-            path: '/',
-            logLevel: 'error',
-            capabilities: {
-                platformName: 'iOS',
-                'appium:automationName': 'XCUITest',
-                'appium:udid': session.device.udid,
-                'appium:bundleId': process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically',
-                'appium:noReset': true,
-                'appium:forceAppLaunch': true,
-                'appium:webDriverAgentUrl': wdaUrl,
-            },
-        });
+        const tiktokBundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
+        // Relaunch TikTok from cold and leave it open afterwards (no reset, as the Appium check did).
+        const openTikTok = () => openAppSession(control, session.device.udid, tiktokBundleId, { launch: true, terminateOnClose: false });
+        let app: WdaAppSession | undefined;
         try {
-            driver = await createDriver();
-            session.checks.appium = check('passed', 'Appium attached to WDA and launched TikTok without resetting it');
+            app = await openTikTok();
+            session.checks.launch = check('passed', 'WDA launched TikTok without resetting it');
             const stream = await control.getMjpegStream(session.device.udid);
             const reader = stream.body!.getReader();
             const first = await reader.read();
@@ -436,32 +427,32 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             if (first.done || !first.value?.length) throw new Error('The WDA video stream returned no frames');
             session.checks.video = check('passed', 'WDA returned a live MJPEG frame');
             const coordinates = coordinatesForProfile(session.coordinateProfile).tiktok;
-            const checkTouch = async (touchDriver: Browser) => {
-                const touch = touchKeepingAppiumAlive(control.touch(session.device.udid), touchDriver);
+            const checkTouch = async () => {
+                const touch = control.touch(session.device.udid);
                 const beforeTouch = await control.captureScreen(session.device.udid);
                 await tapCoordinate(touch, coordinates.profileTab.x, coordinates.profileTab.y, 'Profile tab readiness check');
-                await touchDriver.pause(1_000);
+                await delay(1_000);
                 const profileScreen = await control.captureScreen(session.device.udid);
                 if (profileScreen.equals(beforeTouch)) throw new Error('The Profile tap produced no visible screen change');
                 await tapCoordinate(touch, coordinates.homeTab.x, coordinates.homeTab.y, 'Home tab readiness check');
-                await touchDriver.pause(1_000);
+                await delay(1_000);
                 const homeScreen = await control.captureScreen(session.device.udid);
                 if (homeScreen.equals(profileScreen)) throw new Error('The Home tap produced no visible screen change');
             };
             try {
-                await checkTouch(driver);
+                await checkTouch();
             } catch (error) {
                 if (!isWdaConnectionLost(error)) throw error;
                 // WDA exited on the phone and its port forward closed. Bring
-                // it back once, with a fresh Appium session, before failing.
+                // it back once, with a fresh app session, before failing.
                 this.log(session, 'WDA dropped during the touch check; restarting it and retrying once');
                 if (!session.supervisor) await this.startSupervisor(session);
                 if (!await this.waitForWda(session, 120_000)) throw new Error(WDA_LOST_DURING_VERIFY);
-                await driver.deleteSession().catch(() => undefined);
-                driver = undefined;
-                driver = await createDriver();
+                await app?.close().catch(() => undefined);
+                app = undefined;
+                app = await openTikTok();
                 try {
-                    await checkTouch(driver);
+                    await checkTouch();
                 } catch (retryError) {
                     throw isWdaConnectionLost(retryError) ? new Error(WDA_LOST_DURING_VERIFY) : retryError;
                 }
@@ -475,7 +466,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             };
             if (session.tiktokAccounts.length) {
                 for (const account of session.tiktokAccounts) {
-                    await switchTikTokAccount(driver, control, session.device.udid, account, accountCoordinates);
+                    await switchTikTokAccount(control, session.device.udid, account, accountCoordinates);
                 }
                 session.checks.accounts = check('passed', `Verified ${session.tiktokAccounts.length} TikTok account${session.tiktokAccounts.length === 1 ? '' : 's'}`);
             } else {
@@ -484,12 +475,12 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.log(session, message);
-            if (session.checks.appium.state === 'checking') session.checks.appium = check('failed', message);
+            if (session.checks.launch.state === 'checking') session.checks.launch = check('failed', message);
             else if (session.checks.video.state === 'checking') session.checks.video = check('failed', message);
             else if (session.checks.touch.state === 'checking') session.checks.touch = check('failed', message);
             else session.checks.accounts = check('blocked', message);
         } finally {
-            if (driver) await driver.deleteSession().catch(() => undefined);
+            if (app) await app.close().catch(() => undefined);
         }
     }
 

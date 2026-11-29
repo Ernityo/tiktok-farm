@@ -4,6 +4,8 @@
 // translated captions, and the progress bar. Comments go through the
 // comment sheet (src/facebook/comment.ts).
 
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { AgentAppAdapter, AppContext } from '../agent/session.js';
 import { FACEBOOK_PLUGIN_ID } from '../facebook-plugin.js';
 import { swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
@@ -35,13 +37,13 @@ export const facebookAdapter: AgentAppAdapter = {
         const facebook = layout(context);
         // A cold launch opens the home feed; Reels is a tab away.
         await tapCoordinate(context.touch, facebook.reelsTab.x, facebook.reelsTab.y, 'Reels tab', { radius: 6 });
-        await context.driver.pause(3000);
+        await delay(3000);
         // The first Reel can be a suggestion card: allow a few swipes to find the rail.
         for (let attempt = 0; attempt <= 3; attempt++) {
             if (await detectReelsControls(await context.screenshot(), context.scale).catch(() => undefined)) return;
             if (attempt < 3) {
                 await this.fixedSwipe(context);
-                await context.driver.pause(2500);
+                await delay(2500);
             }
         }
         throw new Error('Could not confirm the Facebook Reels screen (no like/comment/share column found)');

@@ -1,12 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-
-import { remote, type Browser } from 'webdriverio';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
-import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
+import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
@@ -100,40 +99,6 @@ const adSwipeDurationMs = Math.round(swipeDurationMs * (adSwipeStartY - swipeEnd
 const wdaUrl = process.env.WDA_URL;
 const tiktokBundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
 
-const capabilities: WebdriverIO.Capabilities & Record<string, unknown> = {
-    platformName: 'iOS',
-    'appium:automationName': 'XCUITest',
-    'appium:udid': udid,
-    'appium:bundleId': tiktokBundleId,
-    'appium:noReset': true,
-    'appium:forceAppLaunch': true,
-    'appium:shouldTerminateApp': true,
-    'appium:newCommandTimeout': 120,
-    'appium:wdaLaunchTimeout': 120000,
-    'appium:wdaConnectionTimeout': 120000,
-    // TikTok's video feed never becomes fully idle. Waiting for quiescence can
-    // make otherwise-completed gestures block until the WDA proxy times out.
-    'appium:waitForIdleTimeout': 0,
-    'appium:showXcodeLog': process.env.SHOW_XCODE_LOG === 'true',
-};
-
-if (wdaUrl) {
-    capabilities['appium:webDriverAgentUrl'] = wdaUrl;
-    capabilities['appium:wdaRemotePort'] = positiveInteger('WDA_REMOTE_PORT', 8100);
-} else if (process.env.XCODE_ORG_ID) {
-    capabilities['appium:xcodeOrgId'] = process.env.XCODE_ORG_ID;
-    capabilities['appium:xcodeSigningId'] = process.env.XCODE_SIGNING_ID ?? 'Apple Development';
-}
-if (!wdaUrl && process.env.WDA_BUNDLE_ID) {
-    capabilities['appium:updatedWDABundleId'] = process.env.WDA_BUNDLE_ID;
-}
-if (!wdaUrl && process.env.ALLOW_PROVISIONING_DEVICE_REGISTRATION === 'true') {
-    capabilities['appium:allowProvisioningDeviceRegistration'] = true;
-}
-if (!wdaUrl && process.env.WDA_BOOTSTRAP_PATH) {
-    capabilities['appium:useXctestrunFile'] = true;
-    capabilities['appium:bootstrapPath'] = process.env.WDA_BOOTSTRAP_PATH;
-}
 
 // Cooperative cancellation: a Stop request sends SIGTERM (see
 // src/automations/runner.ts). Every wait below races against stopPromise so
@@ -163,7 +128,7 @@ function interactionPauseMs(): number {
     return Math.round(200 + Math.random() * 400);
 }
 
-let driver: Browser | undefined;
+let app: WdaAppSession | undefined;
 let videosViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -182,27 +147,17 @@ try {
     await remoteControl.unlock(udid);
 
     console.log(`Opening TikTok on ${udid}`);
-    driver = await remote({
-        hostname: process.env.APPIUM_HOST ?? '127.0.0.1',
-        port: positiveInteger('APPIUM_PORT', 4725),
-        path: '/',
-        logLevel: 'info',
-        connectionRetryCount: 0,
-        connectionRetryTimeout: 180000,
-        capabilities,
-    });
-    const touch = touchKeepingAppiumAlive(remoteControl.touch(udid), driver);
-
-    await driver.updateSettings({ defaultActiveApplication: tiktokBundleId });
-    await driver.pause(appLaunchSettleMs()); // let a launch ad settle
+    app = await openAppSession(remoteControl, udid, tiktokBundleId, { launch: true });
+    const touch = remoteControl.touch(udid);
+    await delay(appLaunchSettleMs()); // let a launch ad settle
 
     if (switchAccountName) {
         console.log(`Switching to TikTok account "${switchAccountName}"`);
-        await switchTikTokAccount(driver, remoteControl, udid, switchAccountName, accountSwitchCoords);
+        await switchTikTokAccount(remoteControl, udid, switchAccountName, accountSwitchCoords);
         // switchTikTokAccount leaves the app on the Profile tab; the loop
         // below expects the Home feed.
         await tapCoordinate(touch, homeTabX, homeTabY, 'Home tab');
-        await driver.pause(1500);
+        await delay(1500);
     }
 
     const { scale } = await remoteControl.getScreenInfo(udid);
@@ -218,7 +173,7 @@ try {
     const debugShot = async (label: string, screenshot?: Buffer, settleMs = 0): Promise<void> => {
         if (!debugDir) return;
         try {
-            if (settleMs) await driver!.pause(settleMs);
+            if (settleMs) await delay(settleMs);
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
             const image = screenshot ?? await remoteControl.captureScreen(udid);
@@ -332,7 +287,5 @@ try {
     const reason = stopRequested ? 'stopped' : 'completed';
     console.log(`Finished doomscroll: videosViewed=${videosViewed} swipes=${swipes} likes=${likes} saves=${saves} elapsedMs=${elapsedMs} reason=${reason}`);
 } finally {
-    if (driver) {
-        await driver.deleteSession();
-    }
+    if (app) await app.close();
 }

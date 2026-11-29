@@ -1,8 +1,8 @@
 // Hands-on screen tools for the MCP server: look at the phone (screenshot
 // plus the text on it, read with OCR), tap, swipe. Used
 // to work out a new flow on the real app (e.g. account switching) before
-// it is scripted. One Appium session is kept open between calls and
-// reattached when the app changes.
+// it is scripted. One WDA session on the app is kept open between
+// calls and reopened when the app changes.
 
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -29,8 +29,8 @@ export async function exploreContext(app: string, { launch = false, udid }: { la
     const bundleId = bundleFor(app);
     const device = resolveDevice(await loadRegisteredDevices(), udid);
     if (current && current.bundleId === bundleId && current.udid === device.udid && !launch) {
-        // The session may have timed out between calls.
-        const alive = await current.context.driver.execute('mobile: queryAppState', { bundleId }).then(() => true, () => false);
+        // Another session (a doomscroll, the registration check) may have replaced it between calls.
+        const alive = await current.context.app.isAlive().catch(() => false);
         if (alive) return current.context;
     }
     await closeExplore();

@@ -19,7 +19,7 @@ function snapshot(): RegistrationSnapshot {
         tiktokAccounts: [], hasPasscode: false, busy: false,
         checks: {
             host: passed, connection: passed, signing: passed, developer: passed, wda: passed,
-            appium: passed, video: passed, touch: passed, tiktok: passed, accounts: passed,
+            launch: passed, video: passed, touch: passed, tiktok: passed, accounts: passed,
         },
         logs: [], canFinalize: true, finalized: false,
     };

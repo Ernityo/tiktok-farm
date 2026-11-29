@@ -1,12 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-
-import { remote, type Browser } from 'webdriverio';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
-import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
+import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
@@ -88,29 +87,6 @@ const FULL_WATCH_BAR_ATTEMPTS = 3;
 const MAX_LOST_BAR_READS = 8;
 const progressPollMs = () => Math.round(1000 + Math.random() * 800);
 
-const capabilities: WebdriverIO.Capabilities & Record<string, unknown> = {
-    platformName: 'iOS',
-    'appium:automationName': 'XCUITest',
-    'appium:udid': udid,
-    'appium:bundleId': facebookBundleId,
-    'appium:noReset': true,
-    'appium:forceAppLaunch': true,
-    'appium:shouldTerminateApp': true,
-    'appium:newCommandTimeout': 120,
-    'appium:wdaLaunchTimeout': 120000,
-    'appium:wdaConnectionTimeout': 120000,
-    // Reels autoplay video, so the app never becomes idle.
-    'appium:waitForIdleTimeout': 0,
-    'appium:showXcodeLog': process.env.SHOW_XCODE_LOG === 'true',
-};
-if (wdaUrl) {
-    capabilities['appium:webDriverAgentUrl'] = wdaUrl;
-    capabilities['appium:wdaRemotePort'] = positiveInteger('WDA_REMOTE_PORT', 8100);
-} else if (process.env.XCODE_ORG_ID) {
-    capabilities['appium:xcodeOrgId'] = process.env.XCODE_ORG_ID;
-    capabilities['appium:xcodeSigningId'] = process.env.XCODE_SIGNING_ID ?? 'Apple Development';
-}
-if (!wdaUrl && process.env.WDA_BUNDLE_ID) capabilities['appium:updatedWDABundleId'] = process.env.WDA_BUNDLE_ID;
 
 // Cooperative cancellation: Stop sends SIGTERM; every wait races against it.
 let stopRequested = false;
@@ -133,7 +109,7 @@ const interactionPauseMs = () => Math.round(200 + Math.random() * 400);
 // for the caption to render and to look like a person reading it.
 const glanceMs = () => Math.round(700 + Math.random() * 800);
 
-let driver: Browser | undefined;
+let app: WdaAppSession | undefined;
 let reelsViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -155,18 +131,9 @@ try {
     await remoteControl.unlock(udid);
 
     console.log(`Opening Facebook on ${udid}`);
-    driver = await remote({
-        hostname: process.env.APPIUM_HOST ?? '127.0.0.1',
-        port: positiveInteger('APPIUM_PORT', 4725),
-        path: '/',
-        logLevel: 'info',
-        connectionRetryCount: 0,
-        connectionRetryTimeout: 180000,
-        capabilities,
-    });
-    const touch = touchKeepingAppiumAlive(remoteControl.touch(udid), driver);
-    await driver.updateSettings({ defaultActiveApplication: facebookBundleId });
-    await driver.pause(4000);
+    app = await openAppSession(remoteControl, udid, facebookBundleId, { launch: true });
+    const touch = remoteControl.touch(udid);
+    await delay(4000);
     const { scale } = await remoteControl.getScreenInfo(udid);
 
     // Debug mode (DOOMSCROLL_DEBUG_DIR=<folder>): saves every screenshot the
@@ -176,7 +143,7 @@ try {
     const debugShot = async (label: string, screenshot?: Buffer, settleMs = 0): Promise<void> => {
         if (!debugDir) return;
         try {
-            if (settleMs) await driver!.pause(settleMs);
+            if (settleMs) await delay(settleMs);
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
             const image = screenshot ?? await remoteControl.captureScreen(udid);
@@ -272,13 +239,13 @@ try {
 
     // A cold launch opens the home feed; Reels is a tab away.
     await tapCoordinate(touch, facebook.reelsTab.x, facebook.reelsTab.y, 'Reels tab', { radius: 6 });
-    await driver.pause(3000);
+    await delay(3000);
     // Confirm we really are on Reels before scrolling. The first Reel can be
     // a suggestion card, so allow a couple of swipes to find the rail.
     let onReels = Boolean(await locateControls('arrival'));
     for (let attempt = 0; !onReels && attempt < 3 && !stopRequested; attempt++) {
         await swipeToNext();
-        await driver.pause(2500);
+        await delay(2500);
         onReels = Boolean(await locateControls(`arrival-retry${attempt + 1}`));
     }
     if (!onReels && !stopRequested) {
@@ -375,5 +342,5 @@ try {
     console.log(`Full watches: target=${fullWatchPercent}% chosen=${fullWatchChosen} completed=${fullWatchCompleted} noBar=${fullWatchNoBar} abandoned=${fullWatchAbandoned} completionRate=${completionRate}% averageVideoLength=${averageLength} videoLengths=${lengths}`);
     console.log(`Finished Facebook Reels doomscroll: reelsViewed=${reelsViewed} swipes=${swipes} likes=${likes} alreadyLiked=${alreadyLiked} translatedSkipped=${translatedSkipped} elapsedMs=${Date.now() - runStartedAt} reason=${reason}`);
 } finally {
-    if (driver) await driver.deleteSession();
+    if (app) await app.close();
 }

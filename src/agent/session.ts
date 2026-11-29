@@ -2,13 +2,12 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import sharp from 'sharp';
-import { remote, type Browser } from 'webdriverio';
 
 import {
     activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
-import { touchKeepingAppiumAlive } from '../devices/appium-keepalive.js';
 import { imageExtension } from '../devices/screen-capture.js';
+import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -97,7 +96,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What the session hands an adapter to act on the phone. */
 export interface AppContext {
-    driver: Browser;
+    /** The WDA session on the app (closed by disconnectApp). */
+    app: WdaAppSession;
     remoteControl: WdaRemoteControl;
     /** Taps and swipes, straight through WDA. */
     touch: PhoneTouch;
@@ -493,9 +493,10 @@ export function resolveDevice(devices: readonly RegisteredDevice[], udid: string
 }
 
 /**
- * Unlocks the phone and opens an Appium session on the app. `launch`
- * relaunches it from cold (a doomscroll); otherwise it attaches to the app
- * as it is on screen (e.g. to comment on the Reel already showing).
+ * Unlocks the phone and opens a WDA session on the app. `launch` relaunches
+ * it from cold (a doomscroll) and closes it again at disconnect; otherwise it
+ * attaches to the app as it is on screen (e.g. to comment on the Reel already
+ * showing) and leaves it open.
  */
 export async function connectApp(device: RegisteredDevice, bundleId: string, { launch }: { launch: boolean }): Promise<AppContext> {
     const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
@@ -512,50 +513,27 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
     await verifyWdaTarget(device.udid, wdaUrl);
     console.log(`[agent] unlocking ${device.udid}`);
     await remoteControl.unlock(device.udid);
-    const driver = await remote({
-        hostname: process.env.APPIUM_HOST ?? '127.0.0.1',
-        port: Number(process.env.APPIUM_PORT ?? 4725),
-        path: '/',
-        logLevel: 'warn',
-        connectionRetryCount: 0,
-        connectionRetryTimeout: 180000,
-        capabilities: {
-            platformName: 'iOS',
-            'appium:automationName': 'XCUITest',
-            'appium:udid': device.udid,
-            'appium:bundleId': bundleId,
-            'appium:noReset': true,
-            'appium:forceAppLaunch': launch,
-            'appium:shouldTerminateApp': launch,
-            // The model thinks between calls; keep the session alive.
-            'appium:newCommandTimeout': 300,
-            // Feeds autoplay video, so the app never becomes idle.
-            'appium:waitForIdleTimeout': 0,
-            'appium:webDriverAgentUrl': wdaUrl,
-            'appium:wdaRemotePort': device.wdaRemotePort ?? Number(process.env.WDA_REMOTE_PORT ?? 8100),
-        } as WebdriverIO.Capabilities,
-    });
+    const app = await openAppSession(remoteControl, device.udid, bundleId, { launch });
     let mjpegRestore: Record<string, unknown> | undefined;
     try {
-        mjpegRestore = await currentMjpegSettings(driver);
-        await driver.updateSettings({
-            defaultActiveApplication: bundleId,
-            // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
-            // (captureScreen checks every frame's size anyway, and falls back to /screenshot.)
+        mjpegRestore = await currentMjpegSettings(app);
+        // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
+        // (captureScreen checks every frame's size anyway, and falls back to /screenshot.)
+        await remoteControl.setSessionSettings(app.sessionId, {
             mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE,
         });
-        if (launch) await driver.pause(appLaunchSettleMs()); // let a launch ad settle
-        // From WDA, not driver.getWindowRect(): that looks up the app element,
-        // which hangs on TikTok's constantly updating feed.
+        if (launch) await sleep(appLaunchSettleMs()); // let a launch ad settle
+        // From /wda/screen, not the app's window rect: looking up the app
+        // element hangs on TikTok's constantly updating feed.
         const { scale, screenSize } = await remoteControl.getScreenInfo(device.udid);
         return {
-            driver, remoteControl, touch: touchKeepingAppiumAlive(remoteControl.touch(device.udid), driver), device, coordinates, scale,
+            app, remoteControl, touch: remoteControl.touch(device.udid), device, coordinates, scale,
             window: { width: screenSize.width, height: screenSize.height },
             screenshot: () => remoteControl.captureScreen(device.udid),
             ...(mjpegRestore ? { mjpegRestore } : {}),
         };
     } catch (error) {
-        await disconnectApp({ driver, mjpegRestore });
+        await disconnectApp({ app, mjpegRestore });
         throw error;
     }
 }
@@ -564,9 +542,9 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
 const MJPEG_SETTING_KEYS = ['mjpegScalingFactor', 'mjpegServerScreenshotQuality', 'mjpegServerFramerate'] as const;
 
 /** The MJPEG settings WDA has now, to put back on disconnect; undefined if they can't be read. */
-async function currentMjpegSettings(driver: Browser): Promise<Record<string, unknown> | undefined> {
+async function currentMjpegSettings(app: WdaAppSession): Promise<Record<string, unknown> | undefined> {
     try {
-        const settings = await driver.getSettings() as Record<string, unknown>;
+        const settings = await app.remote.sessionSettings(app.sessionId);
         const kept = Object.fromEntries(MJPEG_SETTING_KEYS.filter((key) => settings[key] !== undefined).map((key) => [key, settings[key]]));
         return Object.keys(kept).length ? kept : undefined;
     } catch (error) {
@@ -576,17 +554,19 @@ async function currentMjpegSettings(driver: Browser): Promise<Record<string, unk
 }
 
 /**
- * Ends the Appium session. The MJPEG settings are process-wide in WDA, so the
- * ones connectApp found are put back first: otherwise the dashboard's live view
- * would keep streaming full-res frames at 30 fps after the run.
+ * Ends the WDA session (closing the app if connectApp launched it). The MJPEG
+ * settings are process-wide in WDA, so the ones connectApp found are put back
+ * first: otherwise the dashboard's live view would keep streaming full-res
+ * frames at 30 fps after the run.
  */
-export async function disconnectApp(context: Pick<AppContext, 'driver' | 'mjpegRestore'>): Promise<void> {
+export async function disconnectApp(context: Pick<AppContext, 'app' | 'mjpegRestore'>): Promise<void> {
+    const { app } = context;
     if (context.mjpegRestore) {
-        await context.driver.updateSettings(context.mjpegRestore).catch((error: unknown) => {
+        await app.remote.setSessionSettings(app.sessionId, context.mjpegRestore).catch((error: unknown) => {
             console.warn(`[agent] could not restore WDA's MJPEG settings: ${error instanceof Error ? error.message : String(error)}`);
         });
     }
-    await context.driver.deleteSession().catch(() => undefined);
+    await app.close().catch(() => undefined);
 }
 
 export class AgentSession {
