@@ -1,13 +1,18 @@
 // TikTok for the agentic doomscroll (src/agent/session.ts). The app opens
 // straight on the For You feed; the heart/bookmark rail and the progress bar
 // are read from screenshots, and ads get a second, stricter OCR pass.
+// Comments go through the shared comment flow (src/tiktok/comment.ts), only
+// when the session turns them on (`commentsOptIn`): the TikTok sheet is not
+// confirmed on a screenshot yet.
 
 import { AppStuckError } from '../agent/comment.js';
+import { leaveComment } from '../agent/comment-flow.js';
 import type { AgentAppAdapter, AppContext } from '../agent/session.js';
 import { swipeCoordinates, tapCoordinate } from './actions.js';
 import { ensureTikTokAccount } from './account.js';
 import { detectAdStrict } from './ad-detection.js';
 import { TIKTOK_ADS_CHOICE_SCREEN } from './consent-screen.js';
+import { TIKTOK_COMMENT_SHEET } from './comment.js';
 import { detectEngagementControls } from './engagement-controls.js';
 import { followFromProfile } from './creator-profile.js';
 import { detectFollowPlus } from './follow-button.js';
@@ -47,6 +52,12 @@ export const tiktokAdapter: AgentAppAdapter = {
     // Profile tab → read the handle → switch if needed → back to For You.
     async ensureAccount(context, account) {
         return ensureTikTokAccount(context, account);
+    },
+
+    // Off unless the session is started with `comments: true` (Farm Bench's scripted runs).
+    commentsOptIn: true,
+    async comment(context, text) {
+        return leaveComment(context, TIKTOK_COMMENT_SHEET, text);
     },
 
     // The red + under the creator's avatar, above the heart; or the creator's

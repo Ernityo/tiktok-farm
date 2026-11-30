@@ -18,6 +18,11 @@ export interface AgentPlan {
     comment?: string | null;
     /** Follow the creator after watching (warm-up sessions that follow). */
     follow?: boolean;
+    /**
+     * How to follow ('plus': the + on the avatar, 'profile': from their profile).
+     * Only Farm Bench's scripted decider sets it; unset, the session draws one.
+     */
+    followHow?: 'plus' | 'profile';
 }
 
 /**
@@ -110,13 +115,19 @@ function jitter(value: number, random: () => number): number {
  * Turns a plan into timings. Skipped videos are never liked, saved or commented. The
  * session deadline doesn't shorten a video: it only decides whether another
  * one starts, so the last video plays out like any other.
+ *
+ * `keepPlanned` (Farm Bench's scripted runs, `BenchSessionOptions.exactPlan`):
+ * every planned like, save and comment is kept: no random drops and no rate
+ * limits. The timings still vary.
  */
 export function timePlan(
     plan: AgentPlan,
     personality: Personality = 'casual',
     soFar: EngagementSoFar = { judged: 0, likes: 0, saves: 0 },
     random: () => number = Math.random,
+    options: { keepPlanned?: boolean } = {},
 ): TimedPlan {
+    const keep = options.keepPlanned === true;
     const [min, max] = WATCH_RANGES[personality][plan.watch];
     let watchMs = between(min, max, random);
     if (plan.watch === 'skip') return { watchMs };
@@ -126,20 +137,20 @@ export function timePlan(
     const profile = PROFILES[personality];
     const judged = soFar.judged + 1;
     let likeAtMs: number | undefined;
-    if (plan.likeAtMs !== undefined && plan.likeAtMs !== null && random() >= ENGAGEMENT_DROP_CHANCE
-        && withinBudget(soFar.likes, judged, profile.likeChance)) {
+    if (plan.likeAtMs !== undefined && plan.likeAtMs !== null
+        && (keep || (random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.likes, judged, profile.likeChance)))) {
         likeAtMs = jitter(Math.max(0, plan.likeAtMs), random);
     }
     let saveAtMs: number | undefined;
-    if (plan.save && random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.saves, judged, profile.saveChance)) {
+    if (plan.save && (keep || (random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.saves, judged, profile.saveChance)))) {
         // Saving usually happens once the viewer has decided they like it.
         const after = (likeAtMs ?? 0) + MIN_ACTION_GAP_MS;
         saveAtMs = Math.max(after, between(Math.round(watchMs * 0.4), Math.round(watchMs * 0.8), random));
     }
     let commentAtMs: number | undefined;
     const comment = sanitizeComment(plan.comment);
-    if (comment && plan.watch === 'full' && random() < COMMENT_KEEP_CHANCE
-        && commentOpen(judged, soFar.comments ?? 0, soFar.lastCommentAt, commentChance(personality))) {
+    if (comment && plan.watch === 'full'
+        && (keep || (random() < COMMENT_KEEP_CHANCE && commentOpen(judged, soFar.comments ?? 0, soFar.lastCommentAt, commentChance(personality))))) {
         // People comment once they've watched a bit (and liked, if they did).
         commentAtMs = Math.max((likeAtMs ?? 0) + MIN_ACTION_GAP_MS, between(3000, 9000, random));
     }
