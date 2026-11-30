@@ -144,6 +144,61 @@ ${notes.length ? `<ul>${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join
 </figure>`;
 }
 
+/** Quartiles of a finger distribution as "q25–q75", or a dash. */
+function quartiles(d: Distribution | undefined, digits: number): string {
+    return d && d.n && d.q25 !== undefined && d.q75 !== undefined ? `${num(d.q25, digits)}–${num(d.q75, digits)}` : '–';
+}
+
+/**
+ * Speed vs curvature: the farm's swipes (orange) over the finger's (grey), with
+ * the finger's middle half of each as a dashed box. Inline SVG, no script.
+ */
+export function swipeScatter(farm: ReadonlyArray<{ speed?: number; curvature: number }>, finger: ReadonlyArray<{ speed: number; curvature: number }>, box?: { speed: [number, number]; curvature: [number, number] }): string {
+    const farmPoints = farm.filter((point): point is { speed: number; curvature: number } => point.speed !== undefined);
+    if (!farmPoints.length && !finger.length) return '';
+    const W = 360, H = 220, left = 44, bottom = 30, top = 10, right = 10;
+    const all = [...farmPoints, ...finger];
+    const maxSpeed = Math.max(1.5, ...all.map((point) => point.speed)) * 1.05;
+    const maxCurve = Math.max(0.1, ...all.map((point) => point.curvature)) * 1.05;
+    const x = (v: number) => left + (Math.min(v, maxSpeed) / maxSpeed) * (W - left - right);
+    const y = (c: number) => H - bottom - (Math.min(c, maxCurve) / maxCurve) * (H - bottom - top);
+    const ticks = (max: number, step: number) => Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step);
+    const parts: string[] = [];
+    for (const v of ticks(maxSpeed, 0.5)) parts.push(`<line x1="${x(v)}" y1="${top}" x2="${x(v)}" y2="${H - bottom}" class="grid"/><text x="${x(v)}" y="${H - bottom + 14}" class="tick" text-anchor="middle">${num(v, 1)}</text>`);
+    for (const c of ticks(maxCurve, 0.05)) parts.push(`<line x1="${left}" y1="${y(c)}" x2="${W - right}" y2="${y(c)}" class="grid"/><text x="${left - 4}" y="${y(c) + 4}" class="tick" text-anchor="end">${num(c, 2)}</text>`);
+    if (box) {
+        parts.push(`<rect x="${x(box.speed[0])}" y="${y(box.curvature[1])}" width="${x(box.speed[1]) - x(box.speed[0])}" height="${y(box.curvature[0]) - y(box.curvature[1])}" class="fingerbox"/>`);
+    }
+    for (const point of finger) parts.push(`<circle cx="${num(x(point.speed), 1)}" cy="${num(y(point.curvature), 1)}" r="2.5" class="fingerdot"/>`);
+    for (const point of farmPoints) parts.push(`<circle cx="${num(x(point.speed), 1)}" cy="${num(y(point.curvature), 1)}" r="4.5" class="farmdot"/>`);
+    parts.push(`<text x="${(left + W - right) / 2}" y="${H - 2}" class="axis" text-anchor="middle">speed (pt/ms)</text>`);
+    parts.push(`<text x="10" y="${(top + H - bottom) / 2}" class="axis" text-anchor="middle" transform="rotate(-90 10 ${(top + H - bottom) / 2})">curvature</text>`);
+    return `<figure class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Swipe speed against curvature, farm and finger">${parts.join('')}</svg>
+<figcaption class="dim"><span class="key farm"></span> farm (${farmPoints.length}) · <span class="key finger"></span> finger (${finger.length})${box ? ' · dashed box: the finger\'s middle half (25–75 %) of each' : ''}</figcaption></figure>`;
+}
+
+/** Every swipe of the farm with its measured values, the finger's quartiles under it, and the chart. */
+function swipesSection(scorecard: Scorecard): string {
+    const finger = scorecard.touch.finger;
+    const farm = scorecard.touch.farm;
+    const rows = scorecard.swipes.map((swipe) => `<tr class="${swipe.paged ? '' : 'bad'}"><td>${swipe.gesture}</td><td>${escapeHtml(swipe.screenId)}</td><td>${escapeHtml(swipe.kind)}</td><td>${Math.round(swipe.durationMs)}</td><td>${swipe.distancePt === undefined ? '–' : Math.round(swipe.distancePt)}</td><td>${num(swipe.speed)}</td><td>${num(swipe.peakSpeed)}</td><td>${swipe.curvature === undefined ? '–' : num(swipe.curvature, 3)}</td><td>${num(swipe.from.x, 0)},${num(swipe.from.y, 0)} → ${num(swipe.to.x, 0)},${num(swipe.to.y, 0)}</td><td>${swipe.paged ? 'yes' : 'no'}</td><td>${escapeHtml(swipe.target ?? swipe.action ?? '–')}</td></tr>`);
+    const median = (d: Distribution | undefined, digits: number) => (d && d.n ? num(d.median, digits) : '–');
+    const summary = (label: string, source: Record<string, Distribution>, cell: (d: Distribution | undefined, digits: number) => string) =>
+        `<tr class="summary"><td colspan="3">${label}</td><td>${cell(source.swipeDurationMs, 0)}</td><td>${cell(source.swipeDistance, 0)}</td><td>${cell(source.swipeSpeed, 2)}</td><td>${cell(source.swipePeakSpeed, 2)}</td><td>${cell(source.swipeCurvature, 3)}</td><td colspan="3"></td></tr>`;
+    const box = finger.swipeSpeed?.q25 !== undefined && finger.swipeCurvature?.q25 !== undefined
+        ? { speed: [finger.swipeSpeed.q25, finger.swipeSpeed.q75!] as [number, number], curvature: [finger.swipeCurvature.q25, finger.swipeCurvature.q75!] as [number, number] }
+        : undefined;
+    return `<h3>Swipes</h3>
+<p class="dim">Measured on the phone (first finger, coalesced points): speed = straight distance / duration; peak = fastest stretch of 16 ms or more; curvature = furthest point from the straight line / its length. The swipe speed and curvature checks hold the farm's median to the finger's 25–75 %.</p>
+<div class="scroll"><table><thead><tr><th>#</th><th>Screen</th><th>Kind</th><th>ms</th><th>Distance (pt)</th><th>Speed (pt/ms)</th><th>Peak (pt/ms)</th><th>Curvature</th><th>From → to (pt)</th><th>Paged</th><th>Next screen</th></tr></thead><tbody>
+${rows.join('\n') || '<tr><td colspan="11" class="dim">no swipes</td></tr>'}
+${scorecard.swipes.length ? summary('Farm median', farm, median) : ''}
+${summary('Finger median', finger, median)}
+${summary('Finger 25–75 %', finger, quartiles)}
+</tbody></table></div>
+${swipeScatter(scorecard.swipes, scorecard.touch.fingerSwipes ?? [], box)}`;
+}
+
 /** The gestures no farm touch explains (a person's finger): listed, never scored. */
 function notFromFarmSection(scorecard: Scorecard): string {
     const match = scorecard.touchMatch;
@@ -214,6 +269,12 @@ svg .misslabel { fill:#fff; font-size:13px; font-weight:600; paint-order:stroke;
 svg .trail { fill:none; stroke:var(--trail); stroke-width:4; stroke-linecap:round; stroke-linejoin:round; stroke-opacity:.9; }
 svg .trail.stuck { stroke:#e5534b; stroke-dasharray:6 4; } svg .trailend { fill:var(--trail); stroke:#fff; stroke-width:1; }
 svg .foreign { fill:#8c959f; fill-opacity:.8; stroke:#fff; stroke-width:1.5; stroke-dasharray:3 2; }
+figure.chart { margin:4px 0 8px; max-width:420px; } figure.chart svg { width:100%; height:auto; display:block; background:var(--surface-1); border:1px solid var(--border); border-radius:8px; }
+svg .grid { stroke:var(--border); stroke-width:1; } svg .tick { fill:var(--dim); font-size:10px; } svg .axis { fill:var(--dim); font-size:11px; }
+svg .fingerdot { fill:var(--info); fill-opacity:.45; } svg .farmdot { fill:var(--trail); stroke:var(--surface-1); stroke-width:1.5; }
+svg .fingerbox { fill:var(--info); fill-opacity:.08; stroke:var(--info); stroke-dasharray:4 3; }
+.key { display:inline-block; width:9px; height:9px; border-radius:50%; vertical-align:middle; } .key.farm { background:var(--trail); } .key.finger { background:var(--info); opacity:.6; }
+tr.summary td { color:var(--dim); font-size:12px; background:var(--surface-0); }
 svg .noimage { fill:#333; } svg .label { fill:#ccc; font-size:16px; }
 pre { background:var(--surface-1); border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; font-size:12px; white-space:pre-wrap; }
 code { font-size:12px; }
@@ -271,10 +332,7 @@ ${checksTable(scorecard.checks)}
 ${scorecard.taps.map((tap) => `<tr class="${tap.hit ? '' : 'bad'}"><td>${tap.gesture}</td><td>${escapeHtml(tap.screenId)}</td><td>${escapeHtml(tap.control ?? '–')}</td><td>${num(tap.at.x, 1)}, ${num(tap.at.y, 1)}</td><td>${tap.hit ? 'hit' : 'miss'}</td><td>${num(tap.missDistancePt, 1)}</td><td>${num(tap.centreDistancePt, 1)}</td><td>${escapeHtml(tap.action ?? '–')}</td></tr>`).join('\n') || '<tr><td colspan="8" class="dim">no taps</td></tr>'}
 </tbody></table></div>
 
-<h3>Swipes</h3>
-<div class="scroll"><table><thead><tr><th>#</th><th>Screen</th><th>Kind</th><th>From → to (pt)</th><th>ms</th><th>Paged</th><th>Next screen</th></tr></thead><tbody>
-${scorecard.swipes.map((swipe) => `<tr class="${swipe.paged ? '' : 'bad'}"><td>${swipe.gesture}</td><td>${escapeHtml(swipe.screenId)}</td><td>${escapeHtml(swipe.kind)}</td><td>${num(swipe.from.x, 0)},${num(swipe.from.y, 0)} → ${num(swipe.to.x, 0)},${num(swipe.to.y, 0)}</td><td>${Math.round(swipe.durationMs)}</td><td>${swipe.paged ? 'yes' : 'no'}</td><td>${escapeHtml(swipe.target ?? swipe.action ?? '–')}</td></tr>`).join('\n') || '<tr><td colspan="7" class="dim">no swipes</td></tr>'}
-</tbody></table></div>
+${swipesSection(scorecard)}
 
 ${notFromFarmSection(scorecard)}
 

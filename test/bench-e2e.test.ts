@@ -58,7 +58,8 @@ async function recordingsFolder(): Promise<string> {
     const gestures = [];
     for (let i = 0; i < 6; i++) {
         gestures.push({ kind: 'tap', durationMs: 60 + i * 10, samples: [{ tMs: 0, x: 200, y: 400, radius: 38 + i * 2 }, { tMs: 60 + i * 10, x: 200, y: 400, radius: 0 }] });
-        const samples = Array.from({ length: 12 }, (_, k) => ({ tMs: k * 16.6 + (k % 2) * 0.7, x: 200 + (k * (11 - k)) * (i * 0.05), y: 650 - k * 30, radius: 40 + k }));
+        // Half the finger's swipes dead straight, so the fixture's straight farm swipe sits in the finger's middle half.
+        const samples = Array.from({ length: 12 }, (_, k) => ({ tMs: k * 16.6 + (k % 2) * 0.7, x: 200 + (k * (11 - k)) * (Math.max(0, i - 2) * 0.05), y: 650 - k * 30, radius: 40 + k }));
         gestures.push({ kind: 'swipe_up', durationMs: 200 + i * 15, samples });
     }
     await writeFile(path.join(dir, 'trainer-test-20261126-000000.json'), JSON.stringify({ gestures, phoneUDID: UDID, screenWidth: 414, screenHeight: 896, startedAt: '2026-11-26T10:00:00Z', steps: [] }));

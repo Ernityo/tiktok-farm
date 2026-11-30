@@ -71,6 +71,10 @@ export interface FingerReference {
     /** Per swipe: duration (ms) and straight distance (pt). */
     swipeDurationMs: number[];
     swipeDistance: number[];
+    /** Per swipe: the fastest stretch of the path (peakSpeed), points per ms. */
+    swipePeakSpeed: number[];
+    /** Per swipe with a speed: its speed and curvature together (the report's scatter chart). */
+    swipePoints: Array<{ speed: number; curvature: number }>;
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -96,6 +100,29 @@ export function speed(points: ReadonlyArray<{ x: number; y: number }>, durationM
     const a = points[0]!;
     const b = points.at(-1)!;
     return Math.hypot(b.x - a.x, b.y - a.y) / durationMs;
+}
+
+/** Shortest stretch peakSpeed measures over: two 120 Hz samples, so one noisy sample can't make a peak. */
+export const PEAK_WINDOW_MS = 16;
+
+/**
+ * The fastest the finger went along the path: the largest distance over time
+ * between two points at least PEAK_WINDOW_MS apart (the shortest such stretch
+ * from each point), points per ms; undefined when the path is shorter than that.
+ */
+export function peakSpeed(points: ReadonlyArray<{ x: number; y: number; tMs: number }>): number | undefined {
+    let peak: number | undefined;
+    let j = 0;
+    for (let i = 0; i < points.length; i++) {
+        if (j <= i) j = i + 1;
+        while (j < points.length && points[j]!.tMs - points[i]!.tMs < PEAK_WINDOW_MS) j++;
+        if (j >= points.length) break;
+        const a = points[i]!;
+        const b = points[j]!;
+        const v = Math.hypot(b.x - a.x, b.y - a.y) / (b.tMs - a.tMs);
+        if (peak === undefined || v > peak) peak = v;
+    }
+    return peak;
 }
 
 const isSwipe = (kind: string) => kind.startsWith('swipe');
@@ -137,6 +164,7 @@ export function buildFingerReference(gestures: readonly RecordedGesture[], files
     const reference: FingerReference = {
         files, source: source ?? (gestures.length ? 'trainer' : 'none'), gestures: gestures.length, radius: [], tolerance: [], force: [], touchTypes: [],
         tapDownMs: [], swipeSpeed: [], swipeCurvature: [], sampleDtMs: [], touchRadiusSets: [], swipeDurationMs: [], swipeDistance: [],
+        swipePeakSpeed: [], swipePoints: [],
     };
     for (const gesture of gestures) {
         // Replay samples carry their phase; trainer files don't, and their last sample is the lift (radius 0).
@@ -154,8 +182,14 @@ export function buildFingerReference(gestures: readonly RecordedGesture[], files
         if (gesture.kind === 'tap' && finite(gesture.durationMs)) reference.tapDownMs.push(gesture.durationMs);
         if (isSwipe(gesture.kind)) {
             const v = speed(gesture.samples, gesture.durationMs);
-            if (v !== undefined) reference.swipeSpeed.push(v);
-            reference.swipeCurvature.push(curvature(gesture.samples));
+            const bend = curvature(gesture.samples);
+            if (v !== undefined) {
+                reference.swipeSpeed.push(v);
+                reference.swipePoints.push({ speed: v, curvature: bend });
+            }
+            reference.swipeCurvature.push(bend);
+            const peak = peakSpeed(gesture.samples);
+            if (peak !== undefined) reference.swipePeakSpeed.push(peak);
             reference.swipeDurationMs.push(gesture.durationMs);
             const first = gesture.samples[0];
             const last = gesture.samples.at(-1);

@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { compareWithBaseline } from '../src/bench/baseline.js';
-import { escapeHtml, renderE2eReport, visitGestures, type ReportInput } from '../src/bench/e2e-report.js';
+import { escapeHtml, renderE2eReport, swipeScatter, visitGestures, type ReportInput } from '../src/bench/e2e-report.js';
 import { buildFingerReference } from '../src/bench/finger-reference.js';
 import { parseReplayResults } from '../src/bench/replay-results.js';
 import type { Scenario } from '../src/bench/scenario.js';
@@ -86,4 +86,17 @@ test('gestures belong to the visit they started in', async () => {
     assert.deepEqual(visitGestures(results, 1).map((gesture) => gesture.index), [1]);
     assert.deepEqual(visitGestures(results, 2), []);
     assert.equal(escapeHtml('a<b>&"\''), 'a&#60;b&#62;&#38;&#34;&#39;');
+});
+
+test('the Swipes table shows each farm swipe\'s measured values next to the finger quartiles, with a speed/curvature chart', async () => {
+    const data = await input();
+    const html = renderE2eReport(data);
+    assert.match(html, /<th>Speed \(pt\/ms\)<\/th><th>Peak \(pt\/ms\)<\/th><th>Curvature<\/th>/);
+    assert.match(html, /Finger 25–75 %/);
+    const chart = swipeScatter([{ speed: 0.6, curvature: 0.02 }, { curvature: 0 }], [{ speed: 1, curvature: 0.05 }, { speed: 1.2, curvature: 0.07 }],
+        { speed: [0.8, 1.2], curvature: [0.036, 0.074] });
+    assert.equal((chart.match(/class="farmdot"/g) ?? []).length, 1); // a swipe without a speed has no dot
+    assert.equal((chart.match(/class="fingerdot"/g) ?? []).length, 2);
+    assert.match(chart, /class="fingerbox"/);
+    assert.equal(swipeScatter([], []), '');
 });

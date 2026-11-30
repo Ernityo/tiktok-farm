@@ -9,7 +9,7 @@
 // info (shown, not gated) or n/a (nothing to judge). Any `fail` fails the run.
 
 import type { ReplayGesture, ReplayResults, ReplaySample } from './replay-results.js';
-import { curvature, radiusSet, radiusVariation, speed, type FingerReference, type FingerSource } from './finger-reference.js';
+import { curvature, peakSpeed, radiusSet, radiusVariation, speed, type FingerReference, type FingerSource } from './finger-reference.js';
 import { matchFarmTouches, type TouchMatch, type TouchRequest } from './touch-match.js';
 
 export const BACKENDS = ['wda', 'ble'] as const;
@@ -36,8 +36,17 @@ export interface BenchThresholds {
     minTapHitRate: number;
     /** Share of swipes that must move replay to another screen. */
     minSwipePageRate: number;
-    /** A finger-shaped value passes when the farm's median is inside the finger's 5th-95th percentile, widened by this share. */
+    /**
+     * A finger-shaped value passes when the farm's median is inside the finger's range, widened by this
+     * share: the 5th-95th percentile for contact radius and tolerance, `middleRange` for swipe speed,
+     * swipe curvature and tap down time.
+     */
     rangeMargin: number;
+    /**
+     * The finger quantiles swipe speed, swipe curvature and tap down time are held to (the middle half).
+     * The wide 5-95 % range let a farm swipe a third slower and half as curved as the finger pass.
+     */
+    middleRange: readonly [number, number];
     /** Most samples whose spacing is an exact multiple of 8.333 ms (a synthetic clock); a finger's spacing wobbles. */
     maxCadenceExactShare: number;
     /** Largest share of coalesced touches that repeat the previous one's timestamp. */
@@ -77,6 +86,7 @@ const COMMON: Omit<BenchThresholds, 'expectedFail'> = {
     minTapHitRate: 1,
     minSwipePageRate: 1,
     rangeMargin: 0.15,
+    middleRange: [0.25, 0.75],
     maxCadenceExactShare: 0.6,
     maxCoalescedDuplicateShare: 0,
     minPredictedShare: 0.3,
@@ -121,18 +131,20 @@ export function coefficientOfVariation(values: readonly number[]): number | unde
     return Math.sqrt(variance) / Math.abs(average);
 }
 
-export interface Distribution { n: number; min?: number; p5?: number; median?: number; p95?: number; max?: number; distinct: number }
+export interface Distribution { n: number; min?: number; p5?: number; q25?: number; median?: number; q75?: number; p95?: number; max?: number; distinct: number }
 
 export function distribution(values: readonly number[]): Distribution {
     return {
         n: values.length,
         distinct: new Set(values.map((value) => Math.round(value * 1000) / 1000)).size,
         ...(values.length ? {
-            min: Math.min(...values), p5: quantile(values, 0.05), median: quantile(values, 0.5), p95: quantile(values, 0.95), max: Math.max(...values),
+            min: Math.min(...values), p5: quantile(values, 0.05), q25: quantile(values, 0.25), median: quantile(values, 0.5),
+            q75: quantile(values, 0.75), p95: quantile(values, 0.95), max: Math.max(...values),
         } : {}),
     };
 }
 
+const round = (value: number, digits: number) => Number(value.toFixed(digits));
 const fmt = (value: number | undefined, digits = 1) => (value === undefined ? '–' : value.toFixed(digits));
 const pct = (share: number | undefined) => (share === undefined ? '–' : `${Math.round(share * 100)}%`);
 
@@ -177,6 +189,12 @@ export interface SwipeScore {
     from: { x: number; y: number };
     to: { x: number; y: number };
     durationMs: number;
+    /** Straight distance first → last point of the first finger (pt). */
+    distancePt: number;
+    /** distancePt / durationMs (pt/ms), the fastest stretch (peakSpeed) and the curvature, as the realism checks measure them. */
+    speed?: number;
+    peakSpeed?: number;
+    curvature: number;
     /** Replay moved on (or reached the end of the scenario). */
     paged: boolean;
     action?: string;
@@ -200,17 +218,26 @@ export function scoreSwipes(results: ReplayResults): SwipeScore[] {
     return results.gestures
         .filter((gesture) => gesture.fingers === 1 && (SWIPE_KINDS.has(gesture.kind)
             || (gesture.kind === 'other' && Math.hypot(gesture.end.x - gesture.start.x, gesture.end.y - gesture.start.y) >= 30)))
-        .map((gesture) => ({
-            gesture: gesture.index,
-            kind: gesture.kind,
-            screenId: gesture.screenId,
-            from: gesture.start,
-            to: gesture.end,
-            durationMs: gesture.durationMs,
-            paged: SWIPE_KINDS.has(gesture.kind) && gesture.action !== undefined,
-            ...(gesture.action ? { action: gesture.action.name } : {}),
-            ...(gesture.action?.target ? { target: gesture.action.target } : {}),
-        }));
+        .map((gesture) => {
+            const path = fingerPath(gesture);
+            const v = speed(path, gesture.durationMs);
+            const peak = peakSpeed(path);
+            return {
+                gesture: gesture.index,
+                kind: gesture.kind,
+                screenId: gesture.screenId,
+                from: gesture.start,
+                to: gesture.end,
+                durationMs: gesture.durationMs,
+                distancePt: path.length >= 2 ? Math.hypot(path.at(-1)!.x - path[0]!.x, path.at(-1)!.y - path[0]!.y) : 0,
+                ...(v !== undefined ? { speed: v } : {}),
+                ...(peak !== undefined ? { peakSpeed: peak } : {}),
+                curvature: curvature(path),
+                paged: SWIPE_KINDS.has(gesture.kind) && gesture.action !== undefined,
+                ...(gesture.action ? { action: gesture.action.name } : {}),
+                ...(gesture.action?.target ? { target: gesture.action.target } : {}),
+            };
+        });
 }
 
 /** One comment the farm typed. */
@@ -313,6 +340,7 @@ export interface TouchStats {
     /** Per swipe: duration (ms) and straight distance of the first finger (pt). */
     swipeDurationMs: number[];
     swipeDistance: number[];
+    swipePeakSpeed: number[];
     /** Coalesced touches, and how many repeat the previous one's timestamp. */
     coalesced: number;
     coalescedDuplicates: number;
@@ -329,7 +357,7 @@ const isDown = (sample: ReplaySample) => sample.phase === 'began' || sample.phas
 export function touchStats(results: ReplayResults): TouchStats {
     const stats: TouchStats = {
         gestures: 0, radius: [], tolerance: [], force: [], touchTypes: [], tapDownMs: [], swipeSpeed: [], swipeCurvature: [], sampleDtMs: [],
-        touchRadiusSets: [], swipeDurationMs: [], swipeDistance: [], coalesced: 0, coalescedDuplicates: 0, moves: 0, movesWithPredicted: 0, gapsMs: [],
+        touchRadiusSets: [], swipeDurationMs: [], swipeDistance: [], swipePeakSpeed: [], coalesced: 0, coalescedDuplicates: 0, moves: 0, movesWithPredicted: 0, gapsMs: [],
     };
     // A double tap is also saved as its two taps: count those.
     const gestures = results.gestures.filter((gesture) => gesture.kind !== 'double_tap');
@@ -354,6 +382,8 @@ export function touchStats(results: ReplayResults): TouchStats {
             stats.swipeCurvature.push(curvature(path));
             stats.swipeDurationMs.push(gesture.durationMs);
             if (path.length >= 2) stats.swipeDistance.push(Math.hypot(path.at(-1)!.x - path[0]!.x, path.at(-1)!.y - path[0]!.y));
+            const peak = peakSpeed(path);
+            if (peak !== undefined) stats.swipePeakSpeed.push(peak);
             const moves = gesture.samples.filter((sample) => sample.finger === 0 && sample.phase === 'moved');
             stats.moves += moves.length;
             stats.movesWithPredicted += moves.filter((sample) => sample.predicted.length > 0).length;
@@ -396,12 +426,22 @@ export function exactCadenceShare(dts: readonly number[]): number | undefined {
     return exact / dts.length;
 }
 
-/** Whether `value` sits in the reference's 5th-95th percentile, widened by `margin`; undefined when either side is empty. */
-export function inFingerRange(value: number | undefined, reference: readonly number[], margin: number): { pass: boolean; low: number; high: number } | undefined {
+/** The wide finger range: 5th-95th percentile. */
+export const WIDE_RANGE = [0.05, 0.95] as const;
+
+/**
+ * Whether `value` sits between the reference's `quantiles` (default 5th-95th percentile),
+ * widened by `margin`; undefined when either side is empty. `from`/`to` are the unwidened quantiles.
+ */
+export function inFingerRange(
+    value: number | undefined, reference: readonly number[], margin: number, quantiles: readonly [number, number] = WIDE_RANGE,
+): { pass: boolean; low: number; high: number; from: number; to: number } | undefined {
     if (value === undefined || !reference.length) return undefined;
-    const low = quantile(reference, 0.05)! * (1 - margin);
-    const high = quantile(reference, 0.95)! * (1 + margin);
-    return { pass: value >= low && value <= high, low, high };
+    const from = quantile(reference, quantiles[0])!;
+    const to = quantile(reference, quantiles[1])!;
+    const low = from * (1 - margin);
+    const high = to * (1 + margin);
+    return { pass: value >= low && value <= high, low, high, from, to };
 }
 
 interface Draft { id: string; section: CheckSection; label: string; value: string; expected: string; pass: boolean | undefined; info?: boolean; note?: string }
@@ -444,16 +484,23 @@ export function radiusVariationCheck(stats: Pick<TouchStats, 'touchRadiusSets'>,
 /** The touch realism checks. */
 export function realismChecks(stats: TouchStats, reference: FingerReference, thresholds: BenchThresholds): Draft[] {
     const m = thresholds.rangeMargin;
-    const ranged = (id: string, label: string, values: number[], ref: number[], unit: string, digits = 1): Draft => {
+    const ranged = (id: string, label: string, values: number[], ref: number[], unit: string, digits = 1, quantiles: readonly [number, number] = WIDE_RANGE): Draft => {
         const value = median(values);
-        const range = inFingerRange(value, ref, m);
+        const range = inFingerRange(value, ref, m, quantiles);
+        const u = unit ? ` ${unit}` : '';
+        const share = (q: number) => Math.round(q * 100);
         return {
             id, section: 'realism', label,
-            value: `median ${fmt(value, digits)}${unit ? ` ${unit}` : ''} (n=${values.length})`,
-            expected: range ? `finger ${fmt(range.low, digits)}–${fmt(range.high, digits)}${unit ? ` ${unit}` : ''}` : 'no finger recording',
+            value: `median ${fmt(value, digits)}${u} (n=${values.length})`,
+            expected: !range
+                ? 'no finger recording'
+                : quantiles === WIDE_RANGE
+                    ? `finger ${fmt(range.low, digits)}–${fmt(range.high, digits)}${u}`
+                    : `finger ${share(quantiles[0])}–${share(quantiles[1])} % ${fmt(range.from, digits)}–${fmt(range.to, digits)}${u}, ±${share(m)} %: ${fmt(range.low, digits)}–${fmt(range.high, digits)}${u}`,
             pass: range?.pass,
         };
     };
+    const middle = thresholds.middleRange;
     const drafts: Draft[] = [];
     drafts.push(ranged('radius-range', 'Contact radius', stats.radius, reference.radius, 'pt', 2));
     drafts.push(radiusVariationCheck(stats, reference, thresholds));
@@ -504,9 +551,9 @@ export function realismChecks(stats: TouchStats, reference: FingerReference, thr
         expected: 'all direct (a finger on the glass)',
         pass: stats.touchTypes.length ? indirect.length === 0 : undefined,
     });
-    drafts.push(ranged('tap-down', 'Tap down time', stats.tapDownMs, reference.tapDownMs, 'ms', 0));
-    drafts.push(ranged('swipe-curvature', 'Swipe curvature', stats.swipeCurvature, reference.swipeCurvature, '', 3));
-    drafts.push(ranged('swipe-speed', 'Swipe speed', stats.swipeSpeed, reference.swipeSpeed, 'pt/ms', 2));
+    drafts.push(ranged('tap-down', 'Tap down time', stats.tapDownMs, reference.tapDownMs, 'ms', 0, middle));
+    drafts.push(ranged('swipe-curvature', 'Swipe curvature', stats.swipeCurvature, reference.swipeCurvature, '', 3, middle));
+    drafts.push(ranged('swipe-speed', 'Swipe speed', stats.swipeSpeed, reference.swipeSpeed, 'pt/ms', 2, middle));
     const gaps = stats.gapsMs;
     const cv = coefficientOfVariation(gaps);
     const shortest = gaps.length ? Math.min(...gaps) : undefined;
@@ -668,7 +715,11 @@ export interface Scorecard {
     swipes: SwipeScore[];
     typing: TypingScore[];
     decisions: DecisionScore[];
-    touch: { farm: Record<string, Distribution>; finger: Record<string, Distribution>; fingerFiles: string[]; fingerSource?: FingerSource };
+    touch: {
+        farm: Record<string, Distribution>; finger: Record<string, Distribution>; fingerFiles: string[]; fingerSource?: FingerSource;
+        /** The finger's swipes as (speed, curvature) pairs, for the report's chart. */
+        fingerSwipes?: Array<{ speed: number; curvature: number }>;
+    };
     latencies: ActionLatency[];
     /** Which gestures the farm made; the others (a person's finger) are listed, never scored. */
     touchMatch: TouchMatch;
@@ -777,14 +828,18 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
             farm: {
                 radius: distribution(stats.radius), tolerance: distribution(stats.tolerance), tapDownMs: distribution(stats.tapDownMs),
                 swipeSpeed: distribution(stats.swipeSpeed), swipeCurvature: distribution(stats.swipeCurvature), sampleDtMs: distribution(stats.sampleDtMs),
+                swipeDurationMs: distribution(stats.swipeDurationMs), swipeDistance: distribution(stats.swipeDistance), swipePeakSpeed: distribution(stats.swipePeakSpeed),
                 gapsMs: distribution(stats.gapsMs),
             },
             finger: {
                 radius: distribution(reference.radius), tolerance: distribution(reference.tolerance), tapDownMs: distribution(reference.tapDownMs),
                 swipeSpeed: distribution(reference.swipeSpeed), swipeCurvature: distribution(reference.swipeCurvature), sampleDtMs: distribution(reference.sampleDtMs),
+                swipeDurationMs: distribution(reference.swipeDurationMs), swipeDistance: distribution(reference.swipeDistance),
+                swipePeakSpeed: distribution(reference.swipePeakSpeed ?? []),
             },
             fingerFiles: reference.files,
             fingerSource: reference.source,
+            fingerSwipes: (reference.swipePoints ?? []).map((point) => ({ speed: round(point.speed, 3), curvature: round(point.curvature, 4) })),
         },
         latencies,
         touchMatch,

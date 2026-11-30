@@ -97,6 +97,34 @@ test('swipes page when replay moved on; a long `other` move counts as a swipe th
         { ...tap('c', { x: 300, y: 650 }, 2000), kind: 'other', end: { x: 300, y: 600 } },
     ]);
     assert.deepEqual(scoreSwipes(r).map((entry) => entry.paged), [true, false, false]);
+    // Each swipe carries what the realism checks measure: distance, speed, peak speed, curvature.
+    const first = scoreSwipes(r)[0]!;
+    assert.equal(Math.round(first.distancePt), Math.round(Math.hypot(18, 270)));
+    assert.equal(first.speed, first.distancePt / 160);
+    assert.ok(first.peakSpeed! > first.speed!, `peak ${first.peakSpeed} over mean ${first.speed}`);
+    assert.ok(first.curvature > 0 && first.curvature < 0.05);
+});
+
+test('swipe speed, curvature and tap down are held to the finger\'s middle half, widened by rangeMargin', () => {
+    const finger = [1, 2, 3, 4, 5, 6, 7, 8, 9]; // 25 %: 3, 75 %: 7; 5-95 %: 1.4-8.6
+    const middle = inFingerRange(2.6, finger, 0.15, [0.25, 0.75])!;
+    assert.deepEqual([middle.pass, middle.from, middle.to, middle.low.toFixed(2), middle.high.toFixed(2)], [true, 3, 7, '2.55', '8.05']);
+    assert.equal(inFingerRange(2.5, finger, 0.15, [0.25, 0.75])!.pass, false);
+    assert.equal(inFingerRange(2.5, finger, 0.15)!.pass, true); // the old wide range would let it pass
+    assert.deepEqual(BENCH_THRESHOLDS.wda.middleRange, [0.25, 0.75]);
+
+    // A finger whose swipes all go 1 pt/ms; the farm's go about 0.65 pt/ms (as in the run of 2026-11-30T10-12).
+    const fingerSwipes = buildFingerReference([0.9, 0.95, 1, 1.05, 1.1, 1.2].map((v) => ({
+        kind: 'swipe_up', durationMs: 270 / v, samples: [0, 1, 2, 3].map((k) => ({ tMs: (k * 90) / v, x: 300 + (k === 1 || k === 2 ? 14 : 0), y: 650 - k * 90, radius: 40 })),
+    })));
+    const slow = (startedAtMs: number) => swipe('a', startedAtMs, { durationMs: 420 });
+    const card = buildScorecard({ backend: 'wda', results: results([slow(100), slow(1500), slow(3000)]), rows: [], labels: new Map(), reference: fingerSwipes });
+    const check = card.checks.find((entry) => entry.id === 'swipe-speed')!;
+    assert.equal(check.status, 'fail');
+    assert.match(check.expected, /finger 25–75 % 0\.96–1\.09 pt\/ms, ±15 %: 0\.82–1\.25 pt\/ms/);
+    assert.equal(card.touch.finger.swipeSpeed!.q25 !== undefined, true);
+    assert.equal(card.touch.fingerSwipes!.length, 6);
+    assert.ok(card.touch.farm.swipeDurationMs!.median === 420 && card.touch.farm.swipeDistance!.n === 3);
 });
 
 test('typing: one stretch per comment box, compared with what the farm meant', () => {
@@ -150,7 +178,7 @@ test('cadence exactness: a synthetic 8.333 ms clock vs a wobbling finger', () =>
 
 test('finger ranges, quantiles, curvature and speed', () => {
     assert.equal(quantile([1, 2, 3, 4, 5], 0.5), 3);
-    assert.deepEqual(inFingerRange(10, [8, 9, 10, 11, 12], 0), { pass: true, low: 8.2, high: 11.8 });
+    assert.deepEqual(inFingerRange(10, [8, 9, 10, 11, 12], 0), { pass: true, low: 8.2, high: 11.8, from: 8.2, to: 11.8 });
     assert.equal(inFingerRange(20, [8, 9, 10, 11, 12], 0.15)!.pass, false);
     assert.equal(inFingerRange(1, [], 0.15), undefined);
     assert.equal(curvature([{ x: 0, y: 0 }, { x: 5, y: 50 }, { x: 0, y: 100 }]), 0.05);

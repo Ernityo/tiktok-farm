@@ -380,11 +380,29 @@ account check either.
   pressure, tap down time, swipe curve and speed, gaps between actions); environment (screen
   recording, AssistiveTouch, mouse, hover, hardware keys, accessibility reads, staying in front);
   capture and action latency.
+- **Swipes**: every farm swipe as the phone measured it (duration, straight distance, speed, peak
+  speed, curvature, start → end, paged or not), with the farm's median, the finger's median and the
+  finger's 25–75 % under it, and a small chart of speed against curvature (orange: farm, grey:
+  finger, dashed box: the finger's middle half of each). Speed is straight distance over duration,
+  peak speed the fastest stretch of 16 ms or more, curvature the furthest point from the straight
+  line over its length (`speed`, `peakSpeed`, `curvature` in `src/bench/finger-reference.ts`).
 - **Drawings hidden from captures: yes / no**: every capture the farm took is compared with the
   screen's own image where the counter and the tap dots are drawn. With `--drawings visible` this
   should say "no" (a good way to check the check).
 - The **offline suite** on the same app's confirmed screens, the `agent:bench` output if given, and
   the comparison with `.bench-runs/baseline.json` (regressions in red).
+
+**Swipe speed, swipe curvature and tap down time** pass when the farm's median is inside the
+finger's 25–75 % (`middleRange`), widened by `rangeMargin` (15 %). Contact radius and tolerance
+keep the wider 5–95 %. The wide range let swipes a third slower and half as curved as the finger's
+pass; with the middle half, the runs of 2026-11-30 fail (speed 0.65 pt/ms, curvature 0.019 against
+the finger's 0.80–1.20 and 0.036–0.074).
+
+What the phone measures for a swipe is the whole time the finger is down: WDA plays the farm's
+actions as one XCTest event path, so the touch-down pause before the finger moves counts. The
+farm's `humanSwipe` (`src/devices/humanize.ts`) therefore takes its duration as finger down to lift,
+pause included (request → measured factor 1; in those runs each swipe lasted its requested movement
+time plus the 30–160 ms pause, mean 84 ms, nothing else added).
 
 Each check is **pass**, **FAIL**, **known** or **info**. *Known* means the backend is known to fail
 it and it doesn't fail the run: with `--backend wda`, the low-level touch values (fixed contact
