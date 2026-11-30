@@ -139,3 +139,33 @@ is refused. Example:
 ```sh
 npm run bench:promote -- .agent-runs/2026-11-29T12-56-02-908Z-tiktok-francois2k 3
 ```
+
+## Checking screens on the dashboard (Screens page)
+
+Open the dashboard and click **Screens** in the top bar (or go to `/screens`).
+
+- **The list** (left): every screen, with filters for the app, the kind of screen, and whether it
+  is confirmed yet. Click a screen to open it.
+- **The screenshot** (middle): shown at its real size in points, with a box on each button and its
+  name above it. Drag a box to move it; drag one of its corners to resize it. Click a box and use the
+  arrow keys to nudge it by 1 point (hold Shift for 10). Untick **Show the boxes** to see the image
+  without them.
+- **The labels** (right): the kind of screen, each button (name, on/off, position and size), the
+  answers the farm's checks must give, the replay links, and a note. **Add a button** adds a new
+  box in the middle of the screen; **Remove** deletes one.
+- **Save changes** writes your changes. Changing a confirmed screen makes it unconfirmed again.
+- **Confirm** saves your changes and marks the screen as checked (by `user`, today). The tests and
+  replay mode only use confirmed screens.
+- **Reject** deletes the screen and its image, after asking you. Links to it from other screens are
+  removed too.
+
+Every save is checked first (see [The checks](#the-checks)); when something is wrong, nothing is
+written and the page lists the problems. The page talks to these routes:
+
+| Route | What it does |
+|---|---|
+| `GET /api/bench-screens` | All screens, each with `replay` (confirmed and phone-size). |
+| `GET /api/bench-screens/:id/image` | The screen's image. |
+| `PUT /api/bench-screens/:id` | Saves `screen`, `controls`, `expect`, `next`, `note`. |
+| `POST /api/bench-screens/:id/confirm` | Confirms it, with optional `edits` (same fields) and `by`. |
+| `DELETE /api/bench-screens/:id` | Removes it and its image. |

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Screens · Handler</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner screens-topbar">
+            <div class="brand">
+                <a class="brand-name" href="/">iOS Farm</a>
+                <a class="brand-by" href="https://gethandler.ai" target="_blank" rel="noopener">by Handler</a>
+            </div>
+            <nav class="topbar-nav"><a class="button secondary" href="/">Devices</a><a class="button secondary" href="/tasks">Tasks</a><button id="refresh-screens" class="button secondary" type="button">Refresh</button>__PLUGIN_NAV____AUTH_NAV__</nav>
+        </div>
+    </header>
+    <main class="shell screens-shell">
+        <header class="page-header">
+            <div>
+                <span class="eyebrow">Farm Bench</span>
+                <h1>Screens</h1>
+                <p>Real screenshots the farm is tested on. Check that the boxes sit on the right buttons and that the answers below are right, then press <strong>Confirm</strong>. Only confirmed screens are used by the tests.</p>
+            </div>
+        </header>
+        <div class="screens-layout">
+            <section class="panel screens-list-panel" aria-label="All screens">
+                <div class="screens-filters">
+                    <label>App<select id="filter-app"><option value="">All apps</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option></select></label>
+                    <label>Kind of screen<select id="filter-screen"><option value="">All kinds</option></select></label>
+                    <label>Checked?<select id="filter-status"><option value="">All</option><option value="unverified">Not checked yet</option><option value="verified">Confirmed</option></select></label>
+                </div>
+                <p id="screens-count" class="screens-count"></p>
+                <div id="screens-list" class="screens-list loading-card"><span class="spinner"></span>Loading screens…</div>
+            </section>
+            <section id="screen-detail" class="panel screen-detail">
+                <div class="empty-state"><h2>Pick a screen</h2><p>Choose a screenshot from the list to check its labels.</p></div>
+            </section>
+        </div>
+    </main>
+    <script type="module" src="/assets/screens.js"></script>
+    <footer class="app-footer">__FOOTER__</footer>
+</body>
+</html>
