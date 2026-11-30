@@ -27,7 +27,7 @@ const BUTTON_MIN_CENTRE_SHARE = 0.4;
  * a Facebook run), so any word ending in "uivre" counts, with the i read as
  * l or 1 too ("ulvre", frame 7). "Suivi(e)", the already-following state, doesn't.
  */
-const FOLLOW_WORD = /u[il1]vre$|^follow$/i;
+const FOLLOW_WORD = /u[il1t]vre$|^follow$/i;
 /** OCR confidence a word needs to count as caption text (the button word itself may be read with less). */
 const TEXT_CONFIDENCE = 30;
 
@@ -61,24 +61,34 @@ export function followWordFromWords(words: readonly OcrWord[], width: number): O
     return undefined;
 }
 
+/**
+ * White-text cut-offs tried in turn: on a pale video the pill's glass
+ * background is nearly white too, and only the stricter cut-off keeps the
+ * word apart (Farm Bench, facebook-reels-progress-no-bar: "Sui" at 200,
+ * "uivre" at 240).
+ */
+const WHITE_THRESHOLDS = [200, 240] as const;
+
 /** Centre of the name row's "Suivre" pill, in points, or undefined when there is none. */
 export async function findFollowButton(screenshot: Buffer, scale: number): Promise<Point | undefined> {
     const { data, info } = await sharp(screenshot).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const top = Math.round(info.height * BAND.top);
     const height = Math.round(info.height * BAND.bottom) - top;
-    // White text only, as black on white.
-    const mask = Buffer.alloc(info.width * height);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < info.width; x++) {
-            const o = ((y + top) * info.width + x) * info.channels;
-            mask[y * info.width + x] = Math.min(data[o]!, data[o + 1]!, data[o + 2]!) > 200 ? 0 : 255;
+    for (const threshold of WHITE_THRESHOLDS) {
+        // White text only, as black on white.
+        const mask = Buffer.alloc(info.width * height);
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < info.width; x++) {
+                const o = ((y + top) * info.width + x) * info.channels;
+                mask[y * info.width + x] = Math.min(data[o]!, data[o + 1]!, data[o + 2]!) > threshold ? 0 : 255;
+            }
         }
+        const image = await sharp(mask, { raw: { width: info.width, height, channels: 1 } }).withMetadata({ density: 300 }).png().toBuffer();
+        const words = (await recognizeWords(image, 0)).map((word) => ({ ...word, y: word.y + top }));
+        const word = followWordFromWords(words, info.width);
+        if (word) return { x: Math.round((word.x + word.width / 2) / scale), y: Math.round((word.y + word.height / 2) / scale) };
     }
-    const image = await sharp(mask, { raw: { width: info.width, height, channels: 1 } }).withMetadata({ density: 300 }).png().toBuffer();
-    const words = (await recognizeWords(image, 0)).map((word) => ({ ...word, y: word.y + top }));
-    const word = followWordFromWords(words, info.width);
-    if (!word) return undefined;
-    return { x: Math.round((word.x + word.width / 2) / scale), y: Math.round((word.y + word.height / 2) / scale) };
+    return undefined;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
