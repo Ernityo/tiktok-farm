@@ -1,7 +1,7 @@
 import { humanSwipe, type HumanSwipe, type Random } from './humanize.js';
 import { SWIPE_PROFILE_DATA, SWIPE_PROFILE_RULES } from './swipe-profile-data.js';
 
-// Swipe styles learned from real recordings (trainer-app). Each profile is a
+// Swipe styles learned from real recordings (bench-app). Each profile is a
 // thumb side: which finger swipes decides where on the screen the swipe
 // happens and which way it curves.
 //

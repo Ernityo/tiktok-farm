@@ -1,4 +1,4 @@
-TrainerApp.xcodeproj/
+FarmBench.xcodeproj/
 recordings/
 build/
 DerivedData/
@@ -6,4 +6,4 @@ xcuserdata/
 *.xcuserstate
 .DS_Store
 __pycache__/
-TrainerApp/Info.plist
+FarmBench/Info.plist

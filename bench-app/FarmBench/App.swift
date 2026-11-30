@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct TrainerApp: App {
+struct FarmBenchApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

@@ -1,4 +1,4 @@
-name: TrainerApp
+name: FarmBench
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
@@ -8,14 +8,15 @@ settings:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
 targets:
-  TrainerApp:
+  FarmBench:
     type: application
     platform: iOS
-    sources: [TrainerApp]
+    scheme: {}
+    sources: [FarmBench]
     info:
-      path: TrainerApp/Info.plist
+      path: FarmBench/Info.plist
       properties:
-        CFBundleDisplayName: Swipe Trainer
+        CFBundleDisplayName: Farm Bench
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         PhoneUDID: $(PHONE_UDID)
@@ -26,6 +27,6 @@ targets:
           - UIInterfaceOrientationPortrait
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.swipetrainer
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.farmbench
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO

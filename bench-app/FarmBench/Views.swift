@@ -2,6 +2,61 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var trainer = Trainer()
+    @State private var showTrainer = false
+    @State private var showTouchCheck = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button("Swipe trainer") { showTrainer = true }
+                } footer: {
+                    Text("Swipe up and double tap in different positions. Every touch is saved to a file.")
+                }
+
+                Section {
+                    Button("Contact size check") { showTouchCheck = true }
+                } footer: {
+                    Text("Tap yourself, then let WDA tap, and compare the touch values side by side.")
+                }
+
+                Section {
+                    NavigationLink("Replay") { ReplayPlaceholderView() }
+                } footer: {
+                    Text("Shows verified app screens for the farm to work on. Comes in a later step.")
+                }
+            }
+            .navigationTitle("Farm Bench")
+            .fullScreenCover(isPresented: $showTrainer) {
+                SwipeTrainerView(trainer: trainer)
+            }
+            .fullScreenCover(isPresented: $showTouchCheck) {
+                TouchCheckView(udid: trainer.udid.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+    }
+}
+
+struct ReplayPlaceholderView: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "play.rectangle")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+            Text("Replay comes in a later step.")
+                .font(.headline)
+            Text("It will show verified TikTok, Instagram and Facebook screens and record every touch.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding()
+        .navigationTitle("Replay")
+    }
+}
+
+struct SwipeTrainerView: View {
+    @ObservedObject var trainer: Trainer
 
     var body: some View {
         switch trainer.phase {
@@ -14,7 +69,7 @@ struct ContentView: View {
 
 struct SetupView: View {
     @ObservedObject var trainer: Trainer
-    @State private var showTouchCheck = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -38,16 +93,12 @@ struct SetupView: View {
                     Button("Start") { trainer.start() }
                         .disabled(trainer.udid.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-
-                Section {
-                    Button("Contact size check") { showTouchCheck = true }
-                } footer: {
-                    Text("Tap yourself, then let WDA tap, and compare the touch values side by side.")
-                }
             }
-            .navigationTitle("Swipe Trainer")
-            .fullScreenCover(isPresented: $showTouchCheck) {
-                TouchCheckView(udid: trainer.udid.trimmingCharacters(in: .whitespacesAndNewlines))
+            .navigationTitle("Swipe trainer")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
             }
         }
     }
@@ -148,7 +199,7 @@ struct DoneView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-            Text("To copy to the Mac: connect the phone, open Finder, select the iPhone, go to Files, open Swipe Trainer and drag the file out.")
+            Text("To copy to the Mac: connect the phone, open Finder, select the iPhone, go to Files, open Farm Bench and drag the file out.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
