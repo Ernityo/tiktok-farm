@@ -11,7 +11,9 @@ import sharp from 'sharp';
 
 import { findPlaceholder, findSendButton, readSheetWords } from '../agent/comment-flow.js';
 import { findFollowButton as findFollowPill } from '../agent/follow-text.js';
-import { autoSkipReason, SHOP_POST } from '../agent/plan.js';
+import { AGENT_ADAPTERS } from '../agent/adapters.js';
+import { captionText, frameAutoSkip, SHOP_POST } from '../agent/plan.js';
+import type { AppContext } from '../agent/session.js';
 import { readWholeScreen } from '../agent/verification.js';
 import { keyboardReferences, readKeyboardScreenshot } from '../devices/screen-keyboard.js';
 import { FACEBOOK_COMMENT_SHEET } from '../facebook/comment.js';
@@ -21,7 +23,6 @@ import { INSTAGRAM_COMMENT_SHEET } from '../instagram/comment.js';
 import { readReelScreenshot } from '../instagram/reels-screen.js';
 import { readOwnProfile } from '../tiktok/account.js';
 import { adFromWords, detectAd, readCaptionWords } from '../tiktok/ad-detection.js';
-import { detectAdsChoiceScreen } from '../tiktok/consent-screen.js';
 import { findCreatorName, readProfileScreenshot } from '../tiktok/creator-profile.js';
 import { detectEngagementControls } from '../tiktok/engagement-controls.js';
 import { detectFollowPlus } from '../tiktok/follow-button.js';
@@ -50,6 +51,18 @@ export const SEED_BOX_SIZES = {
  */
 export type ScreenKind = 'video' | 'consent' | 'own-profile' | 'creator-profile' | 'comment-sheet' | 'keyboard';
 
+/** Which detectors to run on a screen, from its name (bench:seed and the offline bench both go by it). */
+export function screenKind(screen: string): ScreenKind {
+    switch (screen) {
+        case 'ads-choice': return 'consent';
+        case 'own-profile': return 'own-profile';
+        case 'creator-profile': return 'creator-profile';
+        case 'comment-sheet': return 'comment-sheet';
+        case 'keyboard': return 'keyboard';
+        default: return 'video';
+    }
+}
+
 export interface PrefillInput {
     app: BenchApp;
     kind: ScreenKind;
@@ -66,6 +79,21 @@ export interface Prefill {
 }
 
 const size = (key: keyof typeof SEED_BOX_SIZES) => SEED_BOX_SIZES[key];
+
+/** The session's skip reasons (`autoSkip`) as bench decisions. */
+const DECISION_FOR_SKIP: Record<string, BenchExpect['decision']> = {
+    ad: 'skip-ad', shop: 'skip-shop', card: 'skip-card', foreign: 'skip-foreign',
+};
+
+/** The control a one-off screen's chosen option is labelled with (same names as bench:promote). */
+const CHOICE_CONTROLS: Record<string, string> = { 'tiktok-ads-choice': 'genericAds' };
+
+/**
+ * The adapters' `inspect` only reads the screenshot and `context.scale`
+ * (src/{instagram,facebook}/agent-adapter.ts), so it runs offline on a
+ * context with nothing else in it.
+ */
+const offlineContext = (scale: number) => ({ scale }) as unknown as AppContext;
 
 /** Runs the detectors that apply to this kind of screen and turns their answers into labels. */
 export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
@@ -97,12 +125,17 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
     }
 
     if (input.kind === 'consent') {
-        const choice = detectAdsChoiceScreen((await readWholeScreen(input.image)).words, scale);
-        if (choice) {
-            const word = choice.select;
-            controls.genericAds = { box: boxFromPixels([word.x, word.y, word.width, word.height], scale, device) };
+        // The app's one-off prompts, matched like the session does (passAppScreens in src/agent/session.ts).
+        const words = (await readWholeScreen(input.image)).words;
+        for (const prompt of AGENT_ADAPTERS[input.app].screens ?? []) {
+            const target = prompt.detect(words, scale);
+            if (!target) continue;
+            controls[CHOICE_CONTROLS[prompt.name] ?? 'choice'] = {
+                box: target.box ? boxFromPixels(target.box, scale, device) : boxAround(target, 40, 24, device),
+            };
             expect.decision = 'tap-past';
-            screen ??= 'ads-choice';
+            screen ??= prompt.name === 'tiktok-ads-choice' ? 'ads-choice' : prompt.name.replace(/^(tiktok|instagram|facebook)-/, '');
+            break;
         }
         return { screen: screen ?? 'other', controls, expect };
     }
@@ -132,12 +165,15 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
     // A feed video, or whatever took its place in the feed. The session reads the
     // caption for an ad label and a shop post on every app (src/agent/session.ts).
     const captionWords = await readCaptionWords(input.image).catch(() => []);
-    const caption = captionWords.map((word) => word.text).join(' ');
-    let isAd = adFromWords(captionWords).isAd;
-    let skip: BenchExpect['decision'];
+    const caption = captionText(captionWords);
+    // What the session decides on this frame, with the app adapter's own look at it.
+    const inspection = await AGENT_ADAPTERS[input.app].inspect?.(offlineContext(scale), input.image) ?? { isAd: false };
+    const verdict = frameAutoSkip(inspection, adFromWords(captionWords).isAd, caption);
+    let isAd = verdict.isAd;
 
     if (input.app === 'tiktok') {
-        // detectAd also runs the stricter second pass the session runs on TikTok.
+        // detectAd also runs the stricter second pass the session runs on TikTok
+        // (after the watch: it counts the ad but doesn't skip it, so it isn't in the decision).
         isAd ||= (await detectAd(input.image)).isAd;
         const rail = await detectEngagementControls(input.image, scale, { expectedGapPt: 603 - 471 });
         if (rail) {
@@ -160,8 +196,6 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
         if (reel.comment) controls.comment = { box: box(reel.comment, 'instagramRail') };
         if (reel.progress !== undefined) expect.progress = round(reel.progress);
         if (reel.reelId) expect.reelId = reel.reelId;
-        // Instagram's inspect: off the Reels tab, or no rail, is a card to skip.
-        if (!reel.onReels || reel.kind === 'other') skip = 'skip-card';
         if (reel.kind !== 'other') {
             const follow = await findFollowPill(input.image, scale);
             if (follow) controls.follow = { box: box(follow, 'followPill') };
@@ -181,16 +215,13 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
         }
         expect.noControls = !rail;
         expect.translated = translated.translated;
-        if (translated.translated) skip = 'skip-foreign';
         if (progress !== undefined) expect.progress = round(progress);
         screen ??= isAd ? 'ad' : rail ? 'feed' : undefined;
     }
 
     expect.isAd = isAd;
-    const rule = autoSkipReason({ isAd, caption });
     expect.shop = SHOP_POST.test(caption);
-    // The session's rules, in its order: ad, shop, then the app's own skip.
-    const decision = rule === 'ad' ? 'skip-ad' : rule === 'shop' ? 'skip-shop' : skip;
+    const decision = verdict.autoSkip ? DECISION_FOR_SKIP[verdict.autoSkip] : undefined;
     if (decision) expect.decision = decision;
     return { screen: screen ?? 'other', controls, expect };
 }

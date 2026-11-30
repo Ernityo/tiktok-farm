@@ -17,7 +17,7 @@ import { adFromWords, readCaptionWords } from '../tiktok/ad-detection.js';
 import { AppStuckError, commentAllowance, commentChance, commentOpen, commentWarmupMs } from './comment.js';
 import type { AgentApp, ScrollGoal } from './model.js';
 import {
-    autoSkipReason, engagementAllowance, finalLingerMs, FULL_WATCH_CAP_MS, MIN_ACTION_GAP_MS, reactionPoints, sameCaption, sessionLengthMs, SHOP_POST, swipeRecord, timePlan,
+    captionText, engagementAllowance, frameAutoSkip, finalLingerMs, FULL_WATCH_CAP_MS, MIN_ACTION_GAP_MS, reactionPoints, sameCaption, sessionLengthMs, SHOP_POST, swipeRecord, timePlan,
     type AgentPlan, type ProgressReaction, type SwipeRecord,
 } from './plan.js';
 import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
@@ -80,7 +80,6 @@ const FRAME_COMPARE = process.env.AGENT_FRAME_COMPARE === '1';
  * short video): a person takes a moment to react.
  */
 const REACTION_MIN_DELAY_MS = 1500;
-const CAPTION_MAX_CHARS = 400;
 /** Extra swipes when the feed did not move on (same video as before). */
 export const MAX_SWIPE_RETRIES = 2;
 /**
@@ -859,7 +858,7 @@ export class AgentSession {
         const verification = wholeScreen.then((read) => read.phrase);
         const screenWords = wholeScreen.then((read) => read.words);
         const [captionWords, inspected] = await Promise.all([words, inspection]);
-        const caption = captionWords.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
+        const caption = captionText(captionWords);
         const marks: CaptureMarks = { startedAt, settledAt, shotAt, imagesAt, ocrAt, inspectAt };
         const grabMs = shotAt - settledAt;
         return {
@@ -880,9 +879,8 @@ export class AgentSession {
             readCaptionWords(screenshot).catch((): OcrWord[] => []),
             this.adapter.inspect?.(this.context, screenshot) ?? Promise.resolve<VideoInspection>({ isAd: false }),
         ]);
-        const caption = words.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
-        const isAd = inspection.isAd || adFromWords(words).isAd;
-        const autoSkip = autoSkipReason({ isAd, caption }) ?? inspection.autoSkip;
+        const caption = captionText(words);
+        const { isAd, autoSkip } = frameAutoSkip(inspection, adFromWords(words).isAd, caption);
         await writeFile(`${stem}-png.jpg`, image).catch(() => undefined);
         return {
             directory: this.logDirectory,
@@ -950,7 +948,7 @@ export class AgentSession {
         if (handled.length) arrivedAt = Date.now();
         const { screenshot, words, image, captionImage, inspection, caption, marks, verification } = frame;
         const captionAd = adFromWords(words);
-        const isAd = inspection.isAd || captionAd.isAd;
+        const { isAd, autoSkip } = frameAutoSkip(inspection, captionAd.isAd, caption);
         if (inspection.noControls || inspection.autoSkip === 'card') {
             this.cardsInARow += 1;
             if (this.cardsInARow >= MAX_CARDS_IN_A_ROW) {
@@ -960,7 +958,6 @@ export class AgentSession {
             this.cardsInARow = 0;
         }
         this.videos += 1;
-        const autoSkip = autoSkipReason({ isAd, caption }) ?? inspection.autoSkip;
         // The full frame as captured: the model's images are rebuilt from it with `modelInput` (model-images.ts).
         const record = frameRecord(screenshot, String(this.videos).padStart(4, '0'), frame.info);
         this.keep(record.file, screenshot);

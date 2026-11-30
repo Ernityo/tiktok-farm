@@ -11,7 +11,7 @@
 import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { prefillLabels, type ScreenKind } from './prefill.js';
+import { prefillLabels, screenKind, type ScreenKind } from './prefill.js';
 import {
     BENCH_SCREENS_DIR, fitsPhone, imageSize, loadManifest, saveManifest, type BenchApp, type BenchScreen,
 } from './screens.js';
@@ -61,7 +61,11 @@ export function seedName(folder: string, file: string): { app: BenchApp; id: str
     let rest = base.startsWith(`${app}-`) ? base.slice(app.length + 1) : base;
     if (rest.startsWith(`${spec.part}-`)) rest = rest.slice(spec.part.length + 1);
     const name = `${spec.part}-${rest}`;
-    const screen = NAMED_SCREENS.find(([pattern]) => pattern.test(rest))?.[1];
+    let screen = NAMED_SCREENS.find(([pattern]) => pattern.test(rest))?.[1];
+    // A screen of another kind caught in the feed (a comment sheet left open) is
+    // checked with the feed's detectors (it must read as a card), and its name
+    // says so: the offline bench picks the detectors from the name (screenKind).
+    if (screen && spec.kind === 'video' && screenKind(screen) !== 'video') screen = `${screen}-in-feed`;
     return { app, id: `${app}-${name}`, image: `${app}/${name}${path.extname(file).toLowerCase()}`, kind: spec.kind, ...(screen ? { screen } : {}) };
 }
 

@@ -871,7 +871,7 @@
       "id": "instagram-reels-comment-sheet",
       "app": "instagram",
       "device": "iphone-xr",
-      "screen": "comment-sheet",
+      "screen": "comment-sheet-in-feed",
       "image": "instagram/reels-comment-sheet.jpg",
       "size": {
         "width": 828,

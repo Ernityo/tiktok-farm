@@ -211,6 +211,24 @@ export function autoSkipReason(video: { isAd: boolean; caption: string }): 'ad' 
     return undefined;
 }
 
+/** The caption text the session keeps (and matches its rules against): the OCR words, joined, cut at 400 characters. */
+export const CAPTION_MAX_CHARS = 400;
+export function captionText(words: ReadonlyArray<{ text: string }>): string {
+    return words.map((word) => word.text).join(' ').slice(0, CAPTION_MAX_CHARS);
+}
+
+/**
+ * The session's rule on a fresh frame (src/agent/session.ts): an ad when the
+ * app's adapter says so or the caption has an ad label; then skipped in code
+ * for an ad, a shop post, or the adapter's own reason ('card', 'foreign'),
+ * in that order. No `autoSkip`: the model decides.
+ */
+export function frameAutoSkip(inspection: { isAd: boolean; autoSkip?: string }, captionAd: boolean, caption: string): { isAd: boolean; autoSkip?: string } {
+    const isAd = inspection.isAd || captionAd;
+    const autoSkip = autoSkipReason({ isAd, caption }) ?? inspection.autoSkip;
+    return autoSkip ? { isAd, autoSkip } : { isAd };
+}
+
 function captionTokens(caption: string): Set<string> {
     return new Set(caption.toLowerCase().normalize('NFD').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((token) => token.length >= 3));
 }
