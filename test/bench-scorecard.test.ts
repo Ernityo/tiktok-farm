@@ -459,8 +459,9 @@ test('finger reference: trainer gestures and the finger taps of a contact size c
     assert.deepEqual(loaded.tapDownMs.sort(), [70, 90]);
     // The real recordings in the repo load too.
     const real = await loadFingerReference();
-    assert.ok(real.gestures > 100);
+    // (a bench:finger recording, once there is one, replaces the 240-gesture trainer session)
+    assert.ok(real.gestures >= 20);
     assert.ok(real.radius.length > 0);
-    assert.ok(real.touchRadiusSets.length > 100);
+    assert.ok(real.touchRadiusSets.length >= 20);
     assert.equal(real.swipeDurationMs.length, real.swipeDistance.length);
 });
