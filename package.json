@@ -55,6 +55,7 @@
     "bench:e2e": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/bench/e2e.ts",
     "bench:finger": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/bench/finger.ts",
     "ble:ping": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/ping.ts",
+    "ble:move-check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/move-check.ts",
     "detect:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/tiktok/detect-controls-check.ts"
   },
   "engines": {
