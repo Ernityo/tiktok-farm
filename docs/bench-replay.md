@@ -1,0 +1,202 @@
+# Replay mode: scenarios and results
+
+Replay mode in the Farm Bench app (`bench-app/`) shows real TikTok, Instagram and Facebook
+screenshots full screen on the iPhone XR, so the farm can work on them as if they were the real
+app. The app records every touch and writes what happened to a results file.
+
+Two files go between the Mac and the phone:
+
+1. **A scenario** (Mac → phone): which screens to show, where their buttons are, and which screen
+   comes after which action. Built from the confirmed screens in `test/bench-screens/`
+   ([bench-screens.md](bench-screens.md)).
+2. **A results file** (phone → Mac): every touch, what it hit, which screens were shown, what was
+   typed, and what the phone's environment looked like.
+
+Code: `src/bench/scenario.ts` (scenarios and the `devicectl` commands), `src/bench/replay-results.ts`
+(the results type), and in the app `bench-app/FarmBench/ReplayModels.swift` (both formats),
+`ReplayController.swift` (the replay screen), `ReplayOverlay.swift` (the tap drawings) and
+`ReplayViews.swift` (the menu screen and the "Replay taps" view).
+
+## Making a scenario: `npm run bench:scenario`
+
+```sh
+npm run bench:scenario                          # every confirmed screen
+npm run bench:scenario -- --app tiktok          # only TikTok
+npm run bench:scenario -- --ids tiktok-feed-normal-1,tiktok-feed-normal-2
+npm run bench:scenario -- --allow-unverified    # also unconfirmed screens: a dry run only
+npm run bench:scenario -- --name my-test --start tiktok-feed-normal-2 --out some/folder
+npm run bench:scenario -- --udid <phone-udid>   # also prints the push command (doesn't run it)
+```
+
+It writes `.bench-runs/scenarios/<name>/` (the default name is the app and the time). Screens left
+out are listed with the reason: not confirmed, or not the phone's own size (`offlineOnly`). `next`
+links to screens that are not in the scenario are dropped and listed too.
+
+From code, `planScenario(manifest, options)` picks the screens without touching any file, and
+`buildScenario(options)` writes the folder. Options: `apps`, `ids` (kept in that order),
+`allowUnverified`, `start`, `name`, and `frames` (below).
+
+## The scenario folder
+
+```
+<name>/
+  scenario.json
+  images/<screen id>.png     828 × 1792 pixels, shown 1:1 (2 pixels a point)
+```
+
+```jsonc
+{
+  "version": 1,
+  "name": "tiktok-2026-11-30T12-00-00-000",
+  "createdAt": "2026-11-30T12:00:00.000Z",   // the app picks the newest scenario by this
+  "device": { "model": "iphone-xr", "width": 414, "height": 896, "scale": 2 },
+  "start": "tiktok-feed-normal-1",            // shown when replay starts
+  "order": ["tiktok-feed-normal-1", "tiktok-feed-normal-2"],   // swipe order
+  "verifiedOnly": true,                        // false: unconfirmed screens were let in (dry run)
+  "screens": [
+    {
+      "id": "tiktok-feed-normal-1",
+      "app": "tiktok",
+      "screen": "feed",
+      "image": "images/tiktok-feed-normal-1.png",
+      "controls": { "like": { "box": [363, 452, 40, 40], "on": false } },   // points
+      "next": { "like": "tiktok-feed-normal-1-liked" },
+      "tapPast": false,
+      "textInput": { "box": [20, 840, 280, 30] },  // only when the screen has a textBox button
+      "frames": { "images": ["images/a.png", "images/b.png"], "intervalMs": 1000, "loop": false },
+      "decision": "watch"                        // from the manifest's expect.decision, for the report
+    }
+  ]
+}
+```
+
+### What the app does after each action
+
+| Action | What happens |
+|---|---|
+| Tap on a button that has a `next` link | Shows that screen (e.g. the liked version). |
+| Tap on a `tapPast` screen (a one-time prompt, `expect.decision` is `tap-past`) anywhere else | Shows `next.back`, or else the next screen in `order`. |
+| Double tap outside every button | Shows `next.doubleTap`, or else `next.like` (a double tap likes the video). |
+| Swipe up | Shows `next.swipeUp`, or else the next screen in `order`. Past the last screen nothing changes (recorded as `end`). |
+| Swipe down | Shows `next.swipeDown`, or else the previous screen in `order`. |
+| Swipe sideways | Shows `next.back` when there is one. |
+| Tap on the comment box | The real iOS keyboard opens (a real text field sits on the box). |
+| Anything with two or more fingers | Recorded, nothing changes. |
+
+Screens change at once, without an animation, so a capture right after shows exactly the image.
+
+**Frame sequences** show video progress: `frames.images` lists the screen's own image first, then
+the images of other screens, shown one after the other every `intervalMs`. At the end the last frame
+stays, or with `loop` it starts again. Set them from code:
+`planScenario(manifest, { frames: { 'tiktok-feed-1': { ids: ['tiktok-feed-1-later'], intervalMs: 2000 } } })`.
+
+## Moving files with `devicectl`
+
+Built by `scenario.ts`, run only by `runDevicectl` (the bench:e2e step calls it). Nothing here is
+run against a phone by `npm test`. `FARM_BENCH_BUNDLE_ID` changes the bundle ID when you had to
+change it to sign the app.
+
+| Function | Command |
+|---|---|
+| `pushScenarioCommand(udid, folder)` | `xcrun devicectl device copy to --device <udid> --source <folder> --destination Documents/scenarios/<name> --domain-type appDataContainer --domain-identifier com.example.farmbench --remove-existing-content true` |
+| `listDocumentsCommand(udid)` | `xcrun devicectl device info files --device <udid> --domain-type appDataContainer --domain-identifier com.example.farmbench --subdirectory Documents --no-recurse --json-output -` |
+| `pullResultsCommand(udid, name, dest)` | `xcrun devicectl device copy from --device <udid> --source Documents/<name> --destination <dest> --domain-type appDataContainer --domain-identifier com.example.farmbench` |
+| `launchReplayCommand(udid, { drawings })` | `xcrun devicectl device process launch --device <udid> --terminate-existing com.example.farmbench -replayAutostart YES -replayDrawings off -replayBoxes NO` |
+
+`pushScenario(udid, folder)` and `pullNewestResults(udid, localDir)` wrap them;
+`resultFilesFromListing(json)` finds the results files in the listing. The app looks for
+`scenario.json` one and two folders deep in `Documents/scenarios/`, so it still loads if
+`copy to` puts the folder one level deeper than expected.
+
+The launch arguments start replay straight away with the newest scenario (no taps needed), with the
+tap drawings `off`, `hidden` or `visible`, and the button outlines on (`YES`) or off.
+
+## The results file: `results-<yyyyMMdd-HHmmss>.json`
+
+Written into the app's Documents when a run starts, and rewritten after every gesture and screen
+change (and every half second when something else changed), so a crash keeps almost everything.
+`finished` is `false` until someone leaves replay mode. Times in `…Ms` fields are milliseconds since
+the run started, except inside a gesture's samples, where they are milliseconds since the gesture's
+first touch. Fields that don't apply are left out. The type is `ReplayResults` in
+`src/bench/replay-results.ts`; `parseReplayResults` checks a file and lists every problem.
+
+| Field | Meaning |
+|---|---|
+| `version` | 1. |
+| `phoneUDID` | From the build (`PHONE_UDID`), like the trainer's files. |
+| `scenario` | `name`, `createdAt`, `verifiedOnly` of the scenario played. |
+| `startedAt`, `updatedAt`, `endedAt` | Times (ISO). `endedAt` only once finished. |
+| `startedUptime` | Seconds since the phone booted when the run started. A sample's `timestamp` minus this is seconds into the run. |
+| `finished`, `endReason` | `human-exit` when someone held three fingers on the screen. |
+| `screen` | The phone's screen size in points, `scale` and `nativeScale`. |
+| `drawings`, `secureLayer`, `boxes` | The tap drawing mode, whether the hide-from-screenshots layer was set up, and whether button outlines were drawn. |
+| `autostart` | Started by the launch argument, not by a tap on Start. |
+| `visits` | Each screen shown: `screenId`, `atMs`, `reason` (`start` or the action), `fromScreenId`, `gestureIndex` (the gesture that caused it), and `frames` (frame changes: `atMs`, `frame`). |
+| `gestures` | Every gesture (below). |
+| `typing` | Every change to a comment box: `screenId`, `atMs`, `text` (the whole box after the change), and the change itself (`location`, `length`, `replacement`). |
+| `environment` | Environment checks over time (below). |
+| `counts` | `taps`, `hits`, `misses` (taps only), `swipes`, `screensShown`, `accessibilityReads`, `hoverEvents`, `keyPresses`. |
+
+### A gesture
+
+From the first finger down to the last finger up.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `tap` (moved under 30 pt, up within 350 ms), `double_tap` (two taps within 450 ms and 50 pt), `long_press` (under 30 pt, held 500 ms or more), `swipe_up` / `swipe_down` / `swipe_side` (moved 60 pt or more), `other`. Like the trainer, a double tap is also saved as its two `tap`s. |
+| `screenId` | The screen shown when the gesture started. |
+| `startedAtMs`, `durationMs` | When and how long. |
+| `fingers` | How many fingers touched. |
+| `start`, `end` | Where the first finger went down and came up, in points. |
+| `match` | Taps and double taps on a screen with buttons: `control` (the button it landed in, or the nearest one), `hit`, `missDistancePt` (0 for a hit, else points to the box's edge), `centreDistancePt`. |
+| `action` | What replay did: `name` (a control, `swipeUp`, `swipeDown`, `doubleTap`, `back`, `tapPast`, `end`) and `target` (the screen shown next). Absent when nothing happened. |
+| `samples` | Every touch sample (below). |
+
+A sample has everything an app can read from `UITouch`: `finger` (0 = first finger), `phase`, `tMs`,
+`timestamp` (`UITouch.timestamp`), `x`, `y`, `preciseX`, `preciseY`, `radius` (`majorRadius`),
+`radiusTolerance`, `force` (left out when the phone has no pressure sensor, as on the XR),
+`maximumPossibleForce`, `altitudeAngle`, `azimuthAngle`, `type` (`direct`, `indirect`, `pencil`,
+`pointer`), `tapCount`, and `coalesced` / `predicted`: the coalesced and predicted touches iOS gave
+with it (`tMs`, `timestamp`, `x`, `y`, `preciseX`, `preciseY`, `radius`, `radiusTolerance`, `force`).
+
+### Environment checks
+
+Each check is recorded when the run starts and again whenever it changes (checked every second and on
+iOS's change notifications), as `{ atMs, name, value }`:
+
+| Name | Value |
+|---|---|
+| `screenCaptured` | `UIScreen.isCaptured`: the screen is being recorded, mirrored or AirPlayed. |
+| `assistiveTouch`, `voiceOver`, `switchControl` | Those accessibility features are on. |
+| `mice` | How many mice/trackpads are connected (`GCMouse`). |
+| `hardwareKeyboard` | A hardware keyboard is connected (`GCKeyboard`). |
+| `hover` | A pointer hovered (first 50, `x,y state n`); the total is `counts.hoverEvents`. |
+| `keyPress` | A hardware key press reached the app (`pressesBegan`). |
+| `accessibilityRead` | Something read the screen's accessibility tree (at most one entry a second; the value is the total so far). WDA and XCTest read it; a finger doesn't. |
+| `background` | The app went to the background (`true`) or came back (`false`). |
+| `keyboardOpened`, `textReturn` | The comment box got the keyboard; Return was pressed. |
+| `screenSizeMismatch` | The phone isn't 414 × 896 points, so the images don't fill it 1:1. |
+| `secureLayerUnavailable` | The hide-from-screenshots layer couldn't be set up; drawings are visible. |
+| `missingScreen`, `missingImage` | A scenario problem. |
+
+## Tap drawings and screenshots
+
+The app can draw on top of the screens while the farm works: a dot where each tap landed (green
+inside the expected button, red outside, yellow on a screen without buttons), a fading orange trail
+along each swipe's real path, optional cyan button outlines, and a small counter (✓ hits, ✗ misses,
+▢ screens shown). Three modes:
+
+- **Off**: nothing is drawn. Use this for scored runs until the hidden mode is proven.
+- **Live, hidden from screenshots**: the drawings go inside the layer of a secure (password) text
+  field. iOS leaves that layer out of screenshots and screen recordings, so the person watching the
+  phone sees the dots but a capture shouldn't. Whether the farm's DVT screenshots leave it out too is
+  checked in the bench:e2e step. `secureLayer` in the results says if the layer was set up.
+- **Live, visible**: drawn normally; they will appear in every capture.
+
+After a run, **Replay taps** on the Replay screen redraws every tap and swipe over each screen that
+was shown, swipe left and right between screens.
+
+## Leaving replay mode
+
+Hold **three fingers** on the screen for **2 seconds**. The farm never touches with three fingers.
+The results file is finished and the Replay screen shows the run's summary.

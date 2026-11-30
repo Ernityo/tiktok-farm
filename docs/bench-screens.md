@@ -59,7 +59,7 @@ To turn a pixel position on the image into points, divide it by 2.
 | `offlineOnly` | `true` when the image is **not** 828 × 1792 pixels. The phone can't show it 1:1, so replay mode skips it. The offline tests still use it. Set automatically. |
 | `controls` | The buttons, by name, each with a `box` (`[x, y, width, height]` in points) and, for buttons that turn on and off (a red heart, a yellow bookmark), `on`. |
 | `expect` | What the farm's checks must say about the screen. Every field is optional: leave out what doesn't apply. |
-| `next` | For replay mode: which screen to show after an action. The action is a control name or a gesture: `swipeUp`, `swipeDown`, `doubleTap`, `back`. |
+| `next` | For replay mode: which screen to show after an action. The action is a control name or a gesture: `swipeUp`, `swipeDown`, `doubleTap`, `back`. See [bench-replay.md](bench-replay.md). |
 | `source` | Where the image came from: `{ "fixture": "test/fixtures/..." }`, or `{ "run": ".agent-runs/...", "video": 12 }` for a frame from an agent run (with `file` when it is not the video's own frame). |
 | `note` | Free text for people. |
 | `verified` | Who confirmed the labels and when (`YYYY-MM-DD`). **Absent = not checked yet**, and then the screen is not used. |

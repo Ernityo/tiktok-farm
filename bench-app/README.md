@@ -4,7 +4,7 @@ The iOS test app for the farm (it used to be called Swipe Trainer). The first sc
 
 - **Swipe trainer**: records your real swipes and double taps (below).
 - **Contact size check**: compares a real finger with a WDA tap (below).
-- **Replay**: will show verified app screens for the farm to work on. Not built yet; it shows a placeholder.
+- **Replay**: shows verified TikTok / Instagram / Facebook screens full screen for the farm to work on, and records every touch (below).
 
 The swipe trainer asks you to swipe up and double tap in different positions and hand setups, and saves every touch to a JSON file. Nothing is sent to the phone's apps, and no input is injected, so the data is your real touch.
 
@@ -83,6 +83,75 @@ Compares what an app can read from a real finger and from a WDA tap.
 4. The table at the top counts taps and swipes and shows, for each side, every distinct contact size, size tolerance, touch type and pressure seen while the finger was down. Identical columns mean an app can't tell the two apart from these values.
 
 Each check is saved as `touchcheck-<udid>-<time>.json` (share icon at the top, or copy it off with Finder like a session file).
+
+## Replay mode
+
+Replay shows real app screenshots full screen, exactly like the real app would look, so the farm can tap and swipe on them. Every touch is recorded to a `results-….json` file. The formats are in [docs/bench-replay.md](../docs/bench-replay.md).
+
+### 1. Make a scenario on the Mac (I can do this for you)
+
+A scenario is the list of screens to show. In the repo folder, run:
+
+```sh
+npm run bench:scenario -- --app tiktok
+```
+
+Only screens you confirmed on the dashboard's **Screens** page are used. To try it before confirming any, add `--allow-unverified` (a test only, not a real run). It prints the folder it wrote, `.bench-runs/scenarios/<name>/`.
+
+### 2. Put the scenario on the phone
+
+The easy way: ask me (Claude) to push it, or let `bench:e2e` do it. It is one terminal command, printed by `npm run bench:scenario -- --udid <phone-udid>`.
+
+By hand with Finder, if you prefer:
+
+1. Plug the iPhone into the Mac and unlock it.
+2. On the Mac, make an empty folder called `scenarios` (for example on the Desktop) and drag your scenario folder from `.bench-runs/scenarios/` into it.
+3. Open **Finder**, click the iPhone in the sidebar, then the **Files** tab.
+4. Drag the `scenarios` folder onto **Farm Bench** in the list, and wait for the copy to finish.
+
+The app always plays the newest scenario it finds.
+
+### 3. Start replay
+
+1. Open **Farm Bench** on the phone and tap **Replay**.
+2. Under **Scenario**, check the name is the one you just made. If not, tap **Look again**.
+3. Under **Drawings**, pick one:
+   - **Off**: nothing is drawn (use this for real test runs for now).
+   - **Live, hidden from screenshots**: dots and trails you can see, which should not show up in screenshots.
+   - **Live, visible**: dots and trails that show up everywhere.
+4. Turn on **Show button outlines** if you want to see the button boxes (only with drawings on).
+5. Tap **Start**. The first screen fills the whole screen: no clock, no battery, no bar at the bottom.
+6. Tap, double tap and swipe like in the real app: tap the heart to like, swipe up for the next screen, swipe down to go back. A tap lands as a green dot when it's inside the button, red when it's outside. The small box at the bottom left counts ✓ inside, ✗ outside and ▢ screens.
+7. On a comment screen, tap the comment box: the real keyboard opens and what you type is recorded.
+
+### 4. Leave replay
+
+Hold **three fingers** flat on the screen for **2 seconds**. You are back on the Replay screen, which shows the run's numbers.
+
+- **Replay taps** shows every screen you saw with all your taps and swipes drawn on it. Swipe left and right to move between screens; **Done** closes it.
+- **Share results** sends the `results-….json` file, or copy it off with Finder like a session file (drag it out of **Farm Bench** to `.bench-runs/results/` in the repo).
+
+### Test: are the dots hidden from screenshots?
+
+1. Go to the Replay screen, pick **Live, hidden from screenshots**, and tap **Start**.
+2. Tap the screen a few times, so you see some dots.
+3. Take a normal screenshot: press the **side button** and **volume up** at the same time, then let go.
+4. Tap the small screenshot preview that appears in the corner and look at it:
+   - **No dots in the screenshot** (but you still see them on the phone): the trick works for iOS screenshots.
+   - **Dots in the screenshot**: it doesn't work on this iOS version. Use **Off** for test runs.
+5. Close the preview (**Done** → **Delete Screenshot**), then hold three fingers for 2 seconds to leave.
+6. Tell me what you saw. The farm's own screenshots (the ones it uses to see the screen) are checked separately, in the next step.
+
+### Start replay from the Mac
+
+The farm starts replay straight away, without tapping Start, by launching the app with:
+
+```sh
+xcrun devicectl device process launch --device <phone-udid> --terminate-existing com.example.farmbench \
+  -replayAutostart YES -replayDrawings off -replayBoxes NO
+```
+
+`-replayDrawings` is `off`, `hidden` or `visible`.
 
 ## What is in the file
 
