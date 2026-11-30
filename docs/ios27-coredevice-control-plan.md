@@ -181,3 +181,29 @@ the `iphone750-en-qwerty-light` reference still matches without the dot (no reca
 - [ ] Unexplained: once a second GCMouse appeared before any helper connected; twice Farm Bench lost the foreground to Settings 2–4 s after a gesture.
 - [ ] Dashboard, worker and MCP server each start their own helper for the same phone; consider one shared helper per phone.
 - [ ] Later: HEVC live view from the media stream (sets `isCaptured`, so only for watching, not during app sessions).
+
+### SE3 as a farm and Farm Bench phone (2026-11-30)
+
+- [x] `iphonese3` coordinate profile (`src/devices/coordinates.ts`, product types iPhone14,6 / iPhone12,8, picked
+  automatically at registration). Feed targets measured from SE3 TikTok screenshots (English app, 7 swipes, a comment
+  sheet, a creator profile, the own Profile tab); create/post flow, picker and passcode keypad copied from `iphone8`,
+  unverified. New per-profile `profileBack` / `playerBack` (the SE's status bar is 20 pt, the XR's 44).
+- [x] TikTok detectors on the SE3: rail, Follow +, creator name, profile and own profile work as they are. Fixed: the
+  progress bar (the SE's tab bar is see-through, so the divider has video under it, not black) and the English "Ad" pill.
+- [x] Farm Bench device `iphone-se3` (375 × 667): 10 SE3 TikTok screens added **unconfirmed**; `bench:scenario
+  --device iphone-se3` (or `--udid` of an SE) and `bench:e2e` pick the SE3 screens and the `iphonese3` profile.
+  Farm Bench takes the image scale from the scenario (built, not reinstalled: the old build already works at 375 × 667).
+- [ ] User: confirm the SE3 screens on the dashboard's Screens page. Leave `tiktok-se3-ad-amazon` (the rail detector
+  misses its icons) and `tiktok-se3-feed-ai-popcorn` (the Follow + detector misses it) unconfirmed, or the offline suite
+  fails every bench:e2e run until the detectors are fixed.
+- [ ] Test run on the SE3, not done (another process was using the phone): `bench:scenario --app tiktok --device
+  iphone-se3 --allow-unverified`, then `bench:e2e --backend coredevice --udid 00008110-0004189901FB801E --allow-unverified
+  --videos 5` with a temp devices.json (DEVICES_CONFIG_PATH) that lists the SE3; check scenario-ok, decisions, tap hits and
+  no `screenSizeMismatch`.
+- [ ] Measure the unverified `iphonese3` values (create/upload/picker/caption/draft/finish, playerBack, passcode keypad)
+  when posting from the SE3 is allowed.
+- [ ] The first tap after the HID helper connected was dropped once (TikTok comment bubble, 2026-11-30); the retry landed.
+  Check whether the first touch of a fresh helper connection is lost.
+- [ ] `src/tiktok/coordinates.ts` duplicates `src/devices/coordinates.ts` and has drifted: the swipe durations of commit
+  641b4fc (400 / 540 ms) only went into the tiktok copy, which only the swipe-speed test reads; the farm still swipes
+  450 ms on iphone8 and iphonexr.

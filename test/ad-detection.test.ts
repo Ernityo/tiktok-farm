@@ -50,3 +50,14 @@ for (const name of notAds) {
         assert.equal(result.isAd, false, `matched "${result.label}"`);
     });
 }
+
+test('the English app\'s "Ad" pill counts, the word "ad" in a caption does not (SE3 screenshots)', async () => {
+    assert.equal(isAdLabel('Ad'), true);
+    assert.equal(isAdLabel('ad'), false);
+    assert.equal(isAdLabel('ad?'), false);
+    assert.equal(isAdLabel('Add'), false);
+    assert.equal(isAdLabel('Adidas'), false);
+    for (const [file, isAd] of [['se3-ad-amazon', true], ['se3-ad-muse', true], ['se3-feed-monster', false], ['se3-feed-black-friday', false]] as const) {
+        assert.equal((await detectAd(await readFile(`test/bench-screens/tiktok/${file}.png`))).isAd, isAd, file);
+    }
+});

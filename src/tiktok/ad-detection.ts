@@ -21,7 +21,9 @@ function normalize(text: string): string {
 
 export function isAdLabel(text: string): boolean {
     const word = normalize(text);
-    return AD_LABEL_PREFIXES.some((prefix) => word.startsWith(prefix));
+    // The English app's pill says just "Ad" (seen on the SE3, 2026-11-30): matched whole and
+    // with its capital only, so the word "ad" in a caption doesn't count.
+    return AD_LABEL_PREFIXES.some((prefix) => word.startsWith(prefix)) || text.replace(/[^A-Za-z]/g, '') === 'Ad';
 }
 
 // Caption area: left 80% of the width (clear of the button rail), from mid

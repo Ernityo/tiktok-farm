@@ -53,3 +53,14 @@ test('a screen without the tab bar has no progress', async () => {
     const blank = await sharp({ create: { width: 828, height: 1792, channels: 3, background: '#808080' } }).png().toBuffer();
     assert.equal(await readTikTokProgress(blank, SCALE), undefined);
 });
+
+test('reads the bar on the SE, whose tab bar is see-through (no black under the divider)', async () => {
+    const read = async (name: string) => readTikTokProgress(await readFile(`test/bench-screens/tiktok/${name}.png`), 2);
+    const booking = await read('se3-feed-booking-anchor');
+    assert.ok(booking !== undefined && Math.abs(booking - 0.26) < 0.03, `booking ${booking}`);
+    const popcorn = await read('se3-feed-ai-popcorn');
+    assert.ok(popcorn !== undefined && popcorn < 0.1, `popcorn ${popcorn}`);
+    // No bar on this short video, and none on an ad.
+    assert.equal(await read('se3-feed-monster'), undefined);
+    assert.equal(await read('se3-ad-muse'), undefined);
+});

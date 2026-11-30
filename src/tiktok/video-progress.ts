@@ -60,13 +60,34 @@ export function findTabBarDivider(pixels: Pixels): number | undefined {
 }
 
 /**
+ * The tab bar's top divider when the tab bar is see-through (the iPhone SE:
+ * the video goes on under the tab bar, so there is no black under the line):
+ * a 1-pixel row lighter than the rows right above and below it across almost
+ * the whole width (a translucent white line over the video).
+ */
+export function findTranslucentDivider(pixels: Pixels): number | undefined {
+    const step = 4;
+    for (let y = pixels.height - 3; y >= Math.floor(pixels.height * 0.7); y--) {
+        let ridge = 0;
+        let count = 0;
+        for (let x = 0; x < pixels.width; x += step) {
+            const value = luma(pixels, x, y);
+            if (value - luma(pixels, x, y - 1) >= 4 && value - luma(pixels, x, y + 1) >= 4) ridge += 1;
+            count += 1;
+        }
+        if (ridge >= count * 0.9) return y;
+    }
+    return undefined;
+}
+
+/**
  * Reads TikTok's progress bar. Returns 0..1 (share of the video played), or
  * undefined when no bar is on screen (short video, ad, LIVE, other screen).
  */
 export async function readTikTokProgress(screenshot: Buffer, scale: number): Promise<number | undefined> {
     const { data, info } = await sharp(screenshot).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const pixels: Pixels = { data, width: info.width, height: info.height, channels: info.channels };
-    const divider = findTabBarDivider(pixels);
+    const divider = findTabBarDivider(pixels) ?? findTranslucentDivider(pixels);
     if (divider === undefined) return undefined;
     const at = (pt: number) => divider - Math.round(pt * scale);
     const rows = [at(BAR_INNER_PT[0]), at(BAR_INNER_PT[1])];
