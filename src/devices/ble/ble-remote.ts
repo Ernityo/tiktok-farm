@@ -45,6 +45,8 @@
 // CoreDevice. Neither needs WDA. The serial port is opened on the first input and closed after idleCloseMs
 // without input, so a dashboard process taking frames never holds it.
 
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import sharp from 'sharp';
@@ -174,7 +176,10 @@ export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
     swipeCorrectionPt: 8,
     maxMovesWithoutSync: 6,
     driftBasePt: 2,
-    driftPerPt: 0.01,
+    // 1% was the quiet-radio drift. When iOS rations the link (clumps of ~3 connection events, then ~85 ms
+    // gaps; seen 2026-12-01 in bluetoothd's per-link stats) reports arrive bunched, iOS accelerates the bunches and
+    // a 209 pt glide landed 17 pt past the target. 4% verifies taps after glides over ~100 pt.
+    driftPerPt: 0.04,
     dragDriftPerPt: 0.05,
     syncedUncertaintyPt: 1,
     blindPressLimitPt: 10,
@@ -938,12 +943,23 @@ export class BleRemoteControl implements RemoteControl {
         const frame = await this.pointerCapture.grab();
         this.stats.grabs += 1;
         const observation = await this.tracker.observe(frame);
+        await this.debugFrame(frame, observation);
         if (observation.resynced) {
             this.markSynced();
             // The tracker isn't bound to the link (it is built before the link opens), so tell the link here.
             if (link.positionLost) link.markPositionKnown();
         }
         return observation;
+    }
+
+    /** BLE_FRAME_DIR=<dir>: keep every pointer frame, named by what the tracker made of it (debugging). */
+    private async debugFrame(frame: Buffer, observation: CursorObservation): Promise<void> {
+        const dir = process.env.BLE_FRAME_DIR;
+        if (!dir) return;
+        const d = observation.detection;
+        const at = d ? `${d.x.toFixed(0)}-${d.y.toFixed(0)}` : 'none';
+        const name = `${String(this.stats.grabs).padStart(3, '0')}-ptr-${at}.png`;
+        await mkdir(dir, { recursive: true }).then(() => writeFile(path.join(dir, name), frame)).catch(() => undefined);
     }
 
     private markSynced(): void {
