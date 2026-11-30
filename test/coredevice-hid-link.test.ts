@@ -190,7 +190,7 @@ print(json.dumps({
     "two": check([{"t": 0, "contacts": [d(0, 1, 1), d(1, 2, 2)]}, {"t": 5, "contacts": [d(0, 1, 1, False), d(1, 2, 2)]}, {"t": 9, "contacts": [d(1, 3, 3, False)]}]),
 }))
 `;
-    const run = spawnSync(python, ['-I', '-c', script, realHelper], { encoding: 'utf8' });
+    const run = spawnSync(python, ['-I', '-B', '-c', script, realHelper], { encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
     const out = JSON.parse(run.stdout) as Record<string, unknown>;
     assert.deepEqual(out.tap, [[0, [[0, 10, 20, true]]], [50, [[0, 10, 20, false]]]]);
