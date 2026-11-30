@@ -296,6 +296,12 @@ export interface BenchSessionOptions {
      * plan's `followHow`. The model's runs leave it off.
      */
     exactPlan?: boolean;
+    /**
+     * Opens the app context instead of connectApp (WDA). Only the bench's dry-run
+     * tests set it: a fake Farm Bench that shows the scenario's images and plays
+     * the touches back. Real bench runs leave it unset.
+     */
+    connect?(device: RegisteredDevice, bundleId: string): Promise<AppContext>;
 }
 
 /**
@@ -814,7 +820,9 @@ export class AgentSession {
 
         const swipeStyle = resolveSwipeStyle(options.swipeStyle, coordinateProfile(device));
         console.log(`[agent] opening ${adapter.label}`);
-        const connected = await connectApp(device, adapter.bundleId, { launch: steps.relaunch });
+        const connected = options.bench?.connect
+            ? await options.bench.connect(device, adapter.bundleId)
+            : await connectApp(device, adapter.bundleId, { launch: steps.relaunch });
         const context = options.bench?.wrapContext?.(connected) ?? connected;
         try {
             if (steps.openFeed) await adapter.openFeed?.(context);
