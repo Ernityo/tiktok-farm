@@ -20,7 +20,10 @@ Measured with ScreenGuard (`iphone-research/capture/blue-app`) and DVT screensho
   The stream is what sets `isCaptured`, so **we never open it**. (Not re-checked after a phone reboot:
   step 5 does that.)
 - While the HID service is connected, iOS shows a virtual mouse (`GCMouse.mice` = 1) and a grey pointer
-  dot. That is a remaining tell; step 5 measures it and tries ways to avoid it.
+  dot. That is a remaining tell; step 5 measures it and tries ways to avoid it. **Fixed 2026-11-30**: the
+  helper now removes dtuhidd's mouse surface (1281) on connect, so there is no GCMouse to count — see step 5 and its
+  "touchscreenGesture surface" section. The grey dot itself was AssistiveTouch's pointer, so it only
+  existed with AssistiveTouch on.
 - CoreDevice `getlockstate` is "not implemented" on iOS 27.2.1. Use the notification proxy state
   `com.apple.springboard.lockstate` instead (pymobiledevice3 `cli/developer/accessibility/__init__.py`
   `_read_lock_state` shows how).
@@ -30,7 +33,8 @@ Measured with ScreenGuard (`iphone-research/capture/blue-app`) and DVT screensho
 
 1. **HID helper** — `src/devices/coredevice/hid_helper.py` + `src/devices/coredevice/hid-link.ts`.
    One process per phone under pymobiledevice3's Python (like `dvt/dvt_screenshot.py`), native tunnel.
-   Keeps `UniversalHIDServiceService` open (no media stream) and a DVT screenshot channel.
+   Keeps `UniversalHIDServiceService` open (no media stream), removes dtuhidd's mouse surface 1281 on
+   connect (so no GCMouse), and keeps a DVT screenshot channel.
    JSON-line commands on stdin, JSON replies on stdout (screenshots as base64 or length-prefixed):
    `touch` (a timeline of `{x, y, t, down}` samples in 0–65535 space, played by the helper with its own
    clock, up to 5 contacts), `button` (home / lock / volume via `IndigoHIDService.send_button`),
@@ -100,9 +104,10 @@ scratchpad.
 | sample cadence (coalesced) | median 8.47 ms (6.3–9.4), 2 % exact multiples | | |
 
 Bench scorecard (strict `ble` thresholds, finger reference = the XR finger recording):
-**fail** `radius-range` (3335 vs 34–46 pt), **fail** `tolerance` (0 %), **fail** `mice` (1),
-fail `swipe-speed`/`swipe-curvature` (swipe planner, not the transport); pass cadence-exact,
-coalesced-duplicates, predicted-share, touch-type, tap-down, action-gaps, accessibility-reads, screen-captured.
+**fail** `radius-range` (3335 vs 34–46 pt), **fail** `tolerance` (0 %), **fail** `mice` (1, since fixed —
+the mouse surface is removed on connect now), fail `swipe-speed`/`swipe-curvature` (swipe planner, not the
+transport); pass cadence-exact, coalesced-duplicates, predicted-share, touch-type, tap-down, action-gaps,
+accessibility-reads, screen-captured.
 
 The 58-byte mainTouchscreen report carries no size or pressure field that pymobiledevice3 knows about;
 iOS fills `majorRadius` with 3335 pt (larger than the screen), which is a stronger tell than WDA's 24.19.
@@ -120,8 +125,8 @@ The Mac and phone clocks differ by 0.1–0.5 s between runs, so absolute deliver
 | Phase | `screen_isCaptured` / `scene_captureState` | `hid_devices` mice | `uplink_egress` | `loopback_traffic` / `uplink_strong_candidate` | verdict |
 |---|---|---|---|---|---|
 | idle, nothing connected | false / inactive | 0* | normal | normal / no | CLEAR* |
-| HID service connected, idle 60 s | false / inactive | **+1** | normal | normal / no | **SUSPICIOUS** |
-| burst: 8 taps + 5 swipes | false / inactive | +1 | normal | normal / no | SUSPICIOUS |
+| HID service connected, idle 60 s | false / inactive | **+1** (0 after the 1281 removal) | normal | normal / no | **SUSPICIOUS** |
+| burst: 8 taps + 5 swipes | false / inactive | +1 (0 after the 1281 removal) | normal | normal / no | SUSPICIOUS |
 | HID closed | false / inactive | back to 0* | normal | normal / no | CLEAR* |
 | DVT screenshots (1 every ~2 s) | false / inactive | 0 | **tunnel ~180–190 KB/s per shot (dev tunnel utun)** | normal / no | **SUSPICIOUS** |
 | CoreDevice screen-capture shots | false / inactive | 0 | **tunnel ~180–195 KB/s per shot** | normal / no | SUSPICIOUS |
@@ -153,18 +158,58 @@ the `iphone750-en-qwerty-light` reference still matches without the dot (no reca
   (Generic Desktop Mouse), `DeviceTypeHint: Trackpad`, `_CoreDevice_suppressMousePointer: true`. That surface is
   the GCMouse. dtuhidd (DDI) holds a "pointer hide assertion" for it, which hides the system pointer but not
   AssistiveTouch's.
-- The universalhidservice protocol pymobiledevice3 knows has no way to leave 1281 unregistered. A guessed
-  `disconnect` request makes dtuhidd reset the stream.
-- Opening the service only around each gesture: connecting takes 40–45 ms (closing < 1 ms), and mice toggles
-  0 → 1 → 0 around every gesture (21 changes over 10 gestures), so the GCMouse becomes a flicker that lines up
-  with each touch. All 10 + 10 gestures landed with or without a 150 ms settle. Twice during these runs, Farm Bench
-  lost the foreground to Settings 2–4 s after a gesture (once with two swipes not delivered), but this didn't
-  happen again in two more runs or in connect-only cycles, so the cause is unknown. No helper option was added.
+- A guessed `disconnect` request made dtuhidd reset the stream; the real request is `removeService`, which
+  takes the surface ID: payload `{"removeService": {"_0": <uint64 serviceID>}}`
+  (`CoreDeviceUtilities.DDIUniversalHIDServicePayload.Request` has `createService`, `removeService`, `send`,
+  `resetGestureState`, `connectedServices` and `changeOrientation`). Connected services expose no
+  descriptor, so the built-in 58-byte layout cannot be changed in place.
+- **Fixed 2026-11-30** (`hid_helper.py`, `remove_touchscreen_gesture_surface`): the helper sends
+  `removeService` for 1281 right after connecting and before anything else, so the mouse surface exists for
+  about 5 ms per session instead of the whole session. dtuhidd logs `Removed HID service
+  touchscreenGesture(0x501)` and backboardd `Service removed`, so `GCMouse.mice()` has nothing to count.
+  Removal is **per connection**: dtuhidd registers 1281 again on every connect, so it must be re-sent after
+  every (re)connect, and every helper holder (dashboard, worker, MCP) needs to run the new code — an old
+  helper process keeps its own surface and the phone keeps a GCMouse.
+- Send it **fire-and-forget** (`send_request`, no reply). `removeService` sends no reply body; with
+  `send_receive_request` the reply stream is reset (`RST`, error_code 5), with `send_request` nothing is
+  disturbed. Requests are ordered on the one channel, so the removal is handled before any later touch.
+  `removeService` returns without an ack: `removedGestureSurface` in the ready line only means the request
+  was written, not that the surface went — verify 1281 against `connectedServices` and retry once instead.
+- 1281 is not needed for input. Three taps at +2 s, +8 s and +14 s all landed after the removal, and pinch
+  and multi-finger gestures run on 257 as multitouch reports anyway. The "Resetting gesture state then
+  canceling" in the dtuhidd log is the surface's own teardown.
+- Opening the service only around each gesture (the pre-fix alternative): connecting takes 40–45 ms (closing
+  < 1 ms), and mice toggles 0 → 1 → 0 around every gesture (21 changes over 10 gestures), so the GCMouse becomes
+  a flicker that lines up with each touch. All 10 + 10 gestures landed with or without a 150 ms settle. It is
+  superseded by the 1281 removal: the helper keeps one long-lived HID service and mice stays 0 for the session.
+  Twice during those runs, Farm Bench lost the foreground to Settings 2–4 s after a gesture (once with two swipes
+  not delivered), but this didn't happen again in two more runs or in connect-only cycles, so the cause is unknown.
+
+### Contact size: measured, not fixable on this backend
+
+- The 58-byte mainTouchscreen report has no size or pressure field. Filling every reserved byte (28–39,
+  40–43, 50–57) with a non-zero value and appending trailing bytes past 58 leaves `majorRadius` at
+  **3335.00 pt** and `majorRadiusTolerance` at **0.00** on every sample. `3335 = 750 px × 667 pt ÷ 150`: it is
+  the panel width as a fallback, because dtuhidd's descriptor for 257 declares no `Width`/`Height` and no
+  units, which is also why the tolerance is 0.
+- A host-declared surface (`createService` with a real Digitizer descriptor carrying TipSwitch / InRange /
+  X / Y / Width / Height / ContactId, as the BLE firmware does) registers and backboardd logs `digitizer
+  attached`, but always as `eventSource: externalAccessory` / `verifiedExternalAccessory`, and every event is
+  dropped: `ignoring digitizer event for display <main> from unsupported service`. `BuiltIn`, `Built-In`,
+  `Authenticated`, `EventSource: builtin`, `UniversalControlBuiltIn`, `DeviceTypeHint: Digitizer`, and
+  re-registering the same descriptor under `_ServiceID` 257 after removing the built-in one all changed
+  nothing; only the surfaces dtuhidd creates at session start are accepted. Opening the media stream does not
+  help either (the built-in 257 turns `authenticated; builtIn`, the created surface stays
+  `verifiedExternalAccessory`) and would cost `isCaptured` on top.
+- So 3335/0 is structural for the CoreDevice DDI on 27.2.1. Treat `radius-range` and `tolerance` as known
+  fails until a newer iOS/dtuhidd routes host digitizers; the BLE path gets finger-like 40.11/6.69 because its
+  own descriptor declares Width/Height.
 
 ### Not done
 
-- Contact size fields in the HID report: not pursued.
 - Taps after a phone reboot with no stream ever opened: not done (no reboot allowed without a passcode on file).
+- `mice` read with Farm Bench after the 1281 removal, and a long session (lock/unlock, display reconfiguration):
+  not done; only 20 s with three taps was exercised.
 
 ## TODO
 
@@ -178,7 +223,9 @@ the `iphone750-en-qwerty-light` reference still matches without the dot (no reca
 - [ ] SE3 keyboard reference only has the lowercase and uppercase layers; calibrate the numbers and symbols layers.
 - [ ] `devicectl` sometimes fails with "Failed to allocate RSD device" (seen 2026-11-30 on the SE3 after many helper sessions): add a retry, or report it clearly to the user.
 - [ ] The fix for "Failed to allocate RSD device" is `pkill -x CoreDeviceService` on the Mac (it relaunches by itself); replugging the cable doesn't help. The backend could do this automatically, or at least suggest it in its error.
-- [ ] Unexplained: once a second GCMouse appeared before any helper connected; twice Farm Bench lost the foreground to Settings 2–4 s after a gesture.
+- [ ] `mice` with the 1281 removal: read it in a Farm Bench replay (expect 0) and confirm a long session keeps it at 0.
+- [ ] `removedGestureSurface` is only "request written": verify 1281 against `connectedServices` and retry once, or it fails silently for the session with one warning.
+- [ ] Unexplained: once a second GCMouse appeared before any helper connected (a leftover client session is the likely source); twice Farm Bench lost the foreground to Settings 2–4 s after a gesture.
 - [ ] Dashboard, worker and MCP server each start their own helper for the same phone; consider one shared helper per phone.
 - [ ] Later: HEVC live view from the media stream (sets `isCaptured`, so only for watching, not during app sessions).
 
