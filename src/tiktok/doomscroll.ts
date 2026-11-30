@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl,
+    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type AppSession, type PhoneControl,
 } from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
@@ -130,6 +130,8 @@ function interactionPauseMs(): number {
 }
 
 let app: AppSession | undefined;
+// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
+let control: PhoneControl | undefined;
 let videosViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -139,10 +141,9 @@ const runStartedAt = Date.now();
 console.log(`Starting doomscroll: profile=${personality} swipeStyle=${swipeStyle ?? 'fixed'} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} saveEnabled=${saveEnabled}`);
 
 try {
-    const remoteControl: PhoneControl = new WdaRemoteControl({
-        deviceUdid: udid,
-        wdaUrl,
-        passcodeKeypadLayout: coordinates.passcodeKeypad,
+    // WDA, or CoreDevice when devices.json says so (no WDA URL used then).
+    const remoteControl: PhoneControl = control = phoneControlForDevice(registeredDevice, udid, {
+        wda: { wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad },
     });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
@@ -289,4 +290,5 @@ try {
     console.log(`Finished doomscroll: videosViewed=${videosViewed} swipes=${swipes} likes=${likes} saves=${saves} elapsedMs=${elapsedMs} reason=${reason}`);
 } finally {
     if (app) await app.close();
+    control?.close();
 }

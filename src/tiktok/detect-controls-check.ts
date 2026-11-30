@@ -13,7 +13,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type PhoneControl,
+    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type PhoneControl,
 } from '@git-agni/phone-farm-core';
 import { detectAd } from './ad-detection.js';
 import { detectEngagementControls, MIN_RAIL_CONFIDENCE } from './engagement-controls.js';
@@ -39,12 +39,17 @@ if (imagePath) {
     console.log(`Using image ${imagePath} (scale ${scale})`);
 } else {
     if (!udid) throw new Error('Pass --udid or set IOS_UDID (more than one device is registered).');
-    const remote: PhoneControl = new WdaRemoteControl({
-        deviceUdid: udid,
-        wdaUrl: process.env.WDA_URL ?? `http://127.0.0.1:${device?.wdaLocalPort ?? 8100}`,
-        mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device?.mjpegLocalPort ?? 9100}`,
+    const remote: PhoneControl = phoneControlForDevice(device, udid, {
+        wda: {
+            wdaUrl: process.env.WDA_URL ?? `http://127.0.0.1:${device?.wdaLocalPort ?? 8100}`,
+            mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device?.mjpegLocalPort ?? 9100}`,
+        },
     });
-    [screenshot, { scale }] = await Promise.all([remote.captureScreen(udid), remote.getScreenInfo(udid)]);
+    try {
+        [screenshot, { scale }] = await Promise.all([remote.captureScreen(udid), remote.getScreenInfo(udid)]);
+    } finally {
+        remote.close();
+    }
     console.log(`Took live screenshot from ${udid} (scale ${scale})`);
 }
 

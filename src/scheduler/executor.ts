@@ -7,7 +7,7 @@ import { discoverConnectedDevices, type Device } from '../devices/discovery.js';
 import { loadRegisteredDevices, type RegisteredDevice } from '../devices/registry.js';
 import { passcodeForDevice } from '../devices/secrets.js';
 import type { PhoneControl } from '../devices/phone-control.js';
-import { WdaRemoteControl } from '../devices/wda-remote.js';
+import { backendOfDevice, phoneControlForDevice } from '../devices/phone-control-factory.js';
 import { checkWdaTarget } from '../devices/verify-wda.js';
 import type { ExecutionRow } from '../database/schema.js';
 import type { PluginRegistry } from '../registry.js';
@@ -21,7 +21,9 @@ async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevi
         if (signal.aborted) throw new Error('Execution stopped while waiting for the device');
         const device = (await discoverConnectedDevices()).find(({ udid }) => udid === execution.deviceUdid);
         // Ready and verified as this phone's WDA, not just "something answers on the port".
-        const wdaProblem = device ? await checkWdaTarget(device.udid, `http://127.0.0.1:${wdaPort}`) : undefined;
+        // A CoreDevice phone has no WDA: being plugged in is enough.
+        const wdaProblem = device && backendOfDevice(registered) === 'wda'
+            ? await checkWdaTarget(device.udid, `http://127.0.0.1:${wdaPort}`) : undefined;
         if (!device) lastProblem = 'device is offline';
         else if (wdaProblem) lastProblem = wdaProblem;
         else return device;
@@ -34,18 +36,29 @@ function mjpegUrlFor(registered: RegisteredDevice): string {
     return `http://127.0.0.1:${registered.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`;
 }
 
-export function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation {
+/**
+ * The phone controls a plugin task gets in the worker, on the phone's backend
+ * (WDA or CoreDevice). Built on first use; close() releases them (a CoreDevice
+ * phone's HID helper) once the task is over.
+ */
+export function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation & { close(): void } {
     const udid = registered.udid;
-    const remote: PhoneControl = new WdaRemoteControl({
-        deviceUdid: udid,
-        wdaUrl: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
-        mjpegUrl: mjpegUrlFor(registered),
-        passcode,
+    let control: PhoneControl | undefined;
+    const controlNow = (): PhoneControl => control ??= phoneControlForDevice(registered, udid, {
+        wda: {
+            wdaUrl: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
+            mjpegUrl: mjpegUrlFor(registered),
+            passcode,
+        },
     });
     return {
+        close: () => {
+            control?.close();
+            control = undefined;
+        },
         // On WDA these use the open session or a short-lived one without an app.
-        activateApp: (bundleId) => remote.activateApp(udid, bundleId),
-        terminateApp: async (bundleId) => { await remote.terminateApp(udid, bundleId); },
+        activateApp: (bundleId) => controlNow().activateApp(udid, bundleId),
+        terminateApp: async (bundleId) => { await controlNow().terminateApp(udid, bundleId); },
         pause: (milliseconds, signal) => new Promise((resolve, reject) => {
             if (signal?.aborted) return reject(signal.reason);
             const onAbort = () => { clearTimeout(timer); reject(signal!.reason); };
@@ -55,12 +68,12 @@ export function deviceAutomation(registered: RegisteredDevice, passcode: string 
             }, milliseconds);
             signal?.addEventListener('abort', onAbort, { once: true });
         }),
-        screenshot: () => remote.captureScreen(udid),
+        screenshot: () => controlNow().captureScreen(udid),
         // Plugin taps/swipes stay exact; plugins that want variation can
         // randomize their own coordinates.
-        tap: (x, y) => remote.performAction(udid, { type: 'tap', x, y }),
+        tap: (x, y) => controlNow().performAction(udid, { type: 'tap', x, y }),
         swipe: (startX, startY, endX, endY, durationMs) =>
-            remote.performAction(udid, { type: 'swipe', startX, startY, endX, endY, durationMs }),
+            controlNow().performAction(udid, { type: 'swipe', startX, startY, endX, endY, durationMs }),
     };
 }
 
@@ -138,11 +151,13 @@ export async function executeAutomation(
         signal.removeEventListener('abort', forwardAbort);
         return { exitCode: null, stopped: controller.signal.aborted, error: error instanceof Error ? error.message : String(error) };
     }
+    let automation: ReturnType<typeof deviceAutomation> | undefined;
     const workspaceDirectory = await mkdtemp(`${os.tmpdir()}/phone-farm-${execution.id}-`);
     const task = { pluginId: execution.pluginId, taskType: execution.taskType, taskVersion: execution.taskVersion, payload: execution.payload };
     try {
         const definition = plugins.task(task);
         const passcode = await passcodeForDevice(device.udid);
+        automation = deviceAutomation(registered, passcode);
         const environment: NodeJS.ProcessEnv = {
             ...process.env,
             IOS_UDID: device.udid,
@@ -158,7 +173,7 @@ export async function executeAutomation(
             workspaceDirectory,
             device,
             devicePluginData: registered.pluginData[execution.pluginId] ?? {},
-            automation: deviceAutomation(registered, passcode),
+            automation,
             assets: await repository.executionAssets(execution),
             signal: controller.signal,
             log: (line) => repository.appendLogs(execution.id, attempt, [line]),
@@ -170,6 +185,7 @@ export async function executeAutomation(
     } finally {
         clearInterval(stopPoll);
         signal.removeEventListener('abort', forwardAbort);
+        automation?.close();
         await rm(workspaceDirectory, { recursive: true, force: true });
     }
 }

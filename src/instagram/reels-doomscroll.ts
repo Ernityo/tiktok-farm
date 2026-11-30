@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl,
+    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type AppSession, type PhoneControl,
 } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
@@ -116,6 +116,8 @@ const adLookMs = () => Math.round(800 + Math.random() * 1700);
 const cardLookMs = () => Math.round(1000 + Math.random() * 1500);
 
 let app: AppSession | undefined;
+// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
+let control: PhoneControl | undefined;
 let reelsViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -136,7 +138,7 @@ const runStartedAt = Date.now();
 console.log(`Starting Instagram Reels doomscroll: profile=${personality} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} fullWatchPercent=${fullWatchPercent}`);
 
 try {
-    const remoteControl: PhoneControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
+    const remoteControl: PhoneControl = control = phoneControlForDevice(registeredDevice, udid, { wda: { wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad } });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
 
@@ -384,4 +386,5 @@ try {
     console.log(`Finished Instagram Reels doomscroll: reelsViewed=${reelsViewed} swipes=${swipes} likes=${likes} likesConfirmed=${likesConfirmed} alreadyLiked=${alreadyLiked} likeSkippedReelChanged=${likeSkippedReelChanged} adsSkipped=${adsSkipped} cardsSkipped=${cardsSkipped} autoAdvances=${autoAdvances} elapsedMs=${Date.now() - runStartedAt} reason=${reason}`);
 } finally {
     if (app) await app.close();
+    control?.close();
 }

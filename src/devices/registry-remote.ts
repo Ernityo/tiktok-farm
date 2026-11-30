@@ -1,5 +1,6 @@
 import { coordinatesForProfile } from './coordinates.js';
 import type { PhoneControl } from './phone-control.js';
+import { phoneControlForDevice, type PhoneControlOptions } from './phone-control-factory.js';
 import { loadRegisteredDevices } from './registry.js';
 import { WdaRemoteControl, type RemoteAction, type RemoteControl, type ScreenInfo } from './wda-remote.js';
 import { passcodeForDevice } from './secrets.js';
@@ -8,13 +9,26 @@ import { verifyWdaTarget } from './verify-wda.js';
 /** How long a WDA identity check stays good for a cached client (the dashboard keeps them for hours). */
 const REVERIFY_AFTER_MS = 60_000;
 
-export class RegistryWdaRemoteControl implements RemoteControl {
+/**
+ * The dashboard's and MCP tools' multi-phone controls: each registered phone
+ * gets the backend devices.json names (phone-control-factory.ts); a CoreDevice
+ * phone never goes near WDA here. (Was RegistryWdaRemoteControl; that name still works.)
+ */
+export class RegistryRemoteControl implements RemoteControl {
     private readonly controls = new Map<string, PhoneControl>();
     private readonly verifiedAt = new Map<string, number>();
     private readonly verify: (udid: string, wdaUrl: string) => Promise<void>;
     private readonly now: () => number;
 
-    constructor(options: { verify?: (udid: string, wdaUrl: string) => Promise<void>; now?: () => number } = {}) {
+    private readonly factoryOptions: Pick<PhoneControlOptions, 'createCoreDevice'>;
+
+    constructor(options: {
+        verify?: (udid: string, wdaUrl: string) => Promise<void>;
+        now?: () => number;
+        /** Tests: build CoreDevice controls on a fake helper. */
+        createCoreDevice?: PhoneControlOptions['createCoreDevice'];
+    } = {}) {
+        this.factoryOptions = options.createCoreDevice ? { createCoreDevice: options.createCoreDevice } : {};
         this.verify = options.verify ?? ((udid, wdaUrl) => verifyWdaTarget(udid, wdaUrl));
         this.now = options.now ?? Date.now;
     }
@@ -44,22 +58,24 @@ export class RegistryWdaRemoteControl implements RemoteControl {
     }
 
     /**
-     * Builds (and caches) the controls for a registered phone. Every phone is
-     * on WDA for now; this is where RegisteredDevice.controlBackend will pick
-     * another PhoneControl.
+     * Builds (and caches) the controls for a registered phone, on the backend
+     * its RegisteredDevice.controlBackend names: WDA (verified in control()),
+     * CoreDevice (no WDA at all) or BLE (refused: not implemented yet).
      */
     private async client(udid: string): Promise<PhoneControl> {
         const cached = this.controls.get(udid);
         if (cached) return cached;
         const device = (await loadRegisteredDevices()).find((candidate) => candidate.udid === udid);
         if (!device) return new WdaRemoteControl();
-        const control = new WdaRemoteControl({
-            deviceUdid: udid,
-            passcode: device.passcode ?? await passcodeForDevice(udid),
-            passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad,
-            captureSource: device.captureSource,
-            wdaUrl: `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
-            mjpegUrl: `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
+        const control = phoneControlForDevice(device, udid, {
+            ...this.factoryOptions,
+            wda: {
+                passcode: device.passcode ?? await passcodeForDevice(udid),
+                passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad,
+                captureSource: device.captureSource,
+                wdaUrl: `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
+                mjpegUrl: `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
+            },
         });
         this.controls.set(udid, control);
         return control;
@@ -72,3 +88,7 @@ export class RegistryWdaRemoteControl implements RemoteControl {
     async performAction(udid: string, action: RemoteAction): Promise<void> { return (await this.control(udid)).performAction(udid, action); }
     async isLocked(udid: string): Promise<boolean> { return (await this.control(udid)).isLocked(udid); }
 }
+
+/** The old name, kept for existing imports. */
+export const RegistryWdaRemoteControl = RegistryRemoteControl;
+export type RegistryWdaRemoteControl = RegistryRemoteControl;

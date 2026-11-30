@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
-    loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl, type PhoneTouch,
+    loadRegisteredDevices, requireWdaBackend, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
 import { SOUND_POSTING_UNSUPPORTED, type PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
@@ -164,6 +164,8 @@ if (manifest.musicUrl) throw new Error(SOUND_POSTING_UNSUPPORTED);
 
 const switchAccountName = manifest.account?.trim() || undefined;
 const registeredDevice = (await loadRegisteredDevices()).find((device) => device.udid === manifest.device.udid);
+// The media goes into Photos through WDA's /wda/import-media: no CoreDevice equivalent yet.
+requireWdaBackend(registeredDevice ?? { udid: manifest.device.udid }, 'Posting to TikTok (media import)');
 const coordinates = resolveDeviceCoordinates(coordinateProfile(registeredDevice), registeredDevice?.coordinates);
 const tiktokCoordinates = coordinates.tiktok;
 const accountSwitchCoords = {

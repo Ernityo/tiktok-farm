@@ -309,7 +309,7 @@ async function pollConnection(reloadWhenReady = false) {
                 location.reload();
                 return;
             }
-            setStatus('Phone connected', 'ready');
+            setStatus(connection.controlBackend === 'coredevice' ? 'Phone connected (CoreDevice, no WDA)' : 'Phone connected', 'ready');
             return;
         }
         setStatus(`${connection.message}.`.replace('..', '.'), connection.wda === 'error' ? 'error' : '');

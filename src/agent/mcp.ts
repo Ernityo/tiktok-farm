@@ -22,7 +22,7 @@ import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
 import type { Niche } from '../tiktok/niche.js';
 import { SWIPE_STYLES } from '../devices/swipe-profiles.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
-import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
+import { RegistryRemoteControl } from '../devices/registry-remote.js';
 import { MAX_TYPING_LENGTH } from '../devices/typing.js';
 import { closeExplore, exploreContext, look, saveScreenshot, swipe, tap } from './explore.js';
 
@@ -221,7 +221,7 @@ server.registerTool('doomscroll_stop', {
     return { content: [{ type: 'text' as const, text: summaryText(summary) }] };
 });
 
-const remotes = new RegistryWdaRemoteControl();
+const remotes = new RegistryRemoteControl();
 
 server.registerTool('type_text', {
     title: 'Type text on the phone',

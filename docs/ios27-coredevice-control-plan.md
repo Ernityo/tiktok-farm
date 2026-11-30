@@ -55,6 +55,25 @@ Measured with ScreenGuard (`iphone-research/capture/blue-app`) and DVT screensho
    dot go away if the HID service is opened only around each gesture, and is that worse (flicker
    correlated with touches)?; taps after a phone reboot with no stream ever opened.
 
+## Step 4 notes (wiring)
+
+- Turn a phone into a CoreDevice phone with `"controlBackend": "coredevice"` on its devices.json entry
+  (or `controlBackend` in `POST /api/devices` / `PATCH /api/devices/:udid`; `null` puts it back on WDA).
+- `phone-control-factory.ts` is the one place that picks the backend. CoreDevice controls are shared per
+  phone and process (one HID helper); each user holds a lease and the helper stops with the last lease.
+  Separate processes (dashboard, worker child, MCP) each open their own helper; two helpers on the SE3 at
+  once worked (screenshots and taps from both).
+- wda-service never launches, forwards or probes WDA for a CoreDevice phone; it reports it `ready` while it
+  is plugged in (`controlBackend: "coredevice"` in the status). The dashboard says "Phone connected
+  (CoreDevice, no WDA)" and the device card shows "· CoreDevice".
+- Still WDA-only: the guided registration wizard (prepare/verify WDA), `agent:frame-check`, TikTok posting
+  (media import goes through WDA's `/wda/import-media`); the last two refuse CoreDevice phones.
+- The SE3 keyboard reference (`keyboards/iphone750-en-qwerty-light`) has the letter layers only; typing digits
+  or symbols needs its numbers/symbols layers calibrated. The CoreDevice pointer dot sits at a fixed place
+  (375, 1000 px on the SE3; touches don't move it), so it is part of the reference.
+- Seen on the SE3 while the HID helper is connected: a purple status bar with a screen icon and an
+  AssistiveTouch-like floating button at the top left (both in every screenshot): step 5 should measure them.
+
 ## Out of scope for now
 
 - HEVC live view from the media stream (it sets `isCaptured`).

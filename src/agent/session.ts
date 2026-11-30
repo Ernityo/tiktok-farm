@@ -9,6 +9,7 @@ import {
 } from '@git-agni/phone-farm-core';
 import { imageExtension } from '../devices/screen-capture.js';
 import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
+import { backendOfDevice, phoneControlForDevice } from '../devices/phone-control-factory.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -628,36 +629,54 @@ export function resolveDevice(devices: readonly RegisteredDevice[], udid: string
 }
 
 /**
- * Unlocks the phone and opens a WDA session on the app. `launch` relaunches
+ * Unlocks the phone and opens the app for automation (WDA: a WDA session on
+ * it, after the identity check; CoreDevice: devicectl, no WDA at all). `launch` relaunches
  * it from cold (a doomscroll) and closes it again at disconnect; otherwise it
  * attaches to the app as it is on screen (e.g. to comment on the Reel already
  * showing) and leaves it open.
  */
 export async function connectApp(device: RegisteredDevice, bundleId: string, { launch }: { launch: boolean }): Promise<AppContext> {
     const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
-    const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
-    const remoteControl = new WdaRemoteControl({
-        deviceUdid: device.udid,
-        wdaUrl,
-        mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
-        passcode: device.passcode ?? process.env.IOS_PASSCODE,
-        passcodeKeypadLayout: coordinates.passcodeKeypad,
-        captureSource: device.captureSource,
-    });
-    // Before anything reaches the phone: the WDA on this port must be the one
-    // wda-service launched on this device (not another project's forward).
-    await verifyWdaTarget(device.udid, wdaUrl);
-    console.log(`[agent] unlocking ${device.udid}`);
-    await remoteControl.unlock(device.udid);
-    const app = await openAppSession(remoteControl, device.udid, bundleId, { launch });
+    const passcode = device.passcode ?? process.env.IOS_PASSCODE;
+    let remoteControl: PhoneControl;
+    let wda: WdaRemoteControl | undefined;
+    if (backendOfDevice(device) === 'wda') {
+        const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
+        wda = new WdaRemoteControl({
+            deviceUdid: device.udid,
+            wdaUrl,
+            mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
+            passcode,
+            passcodeKeypadLayout: coordinates.passcodeKeypad,
+            captureSource: device.captureSource,
+        });
+        // Before anything reaches the phone: the WDA on this port must be the one
+        // wda-service launched on this device (not another project's forward).
+        await verifyWdaTarget(device.udid, wdaUrl);
+        remoteControl = wda;
+    } else {
+        // CoreDevice (or a refused backend): no WDA URL, no identity check, no MJPEG.
+        remoteControl = phoneControlForDevice(device, device.udid, { wda: { passcode, passcodeKeypadLayout: coordinates.passcodeKeypad } });
+    }
+    let app: AppSession;
+    let wdaApp: WdaAppSession | undefined;
+    try {
+        console.log(`[agent] unlocking ${device.udid}`);
+        await remoteControl.unlock(device.udid);
+        if (wda) app = wdaApp = await openAppSession(wda, device.udid, bundleId, { launch });
+        else app = await remoteControl.openApp(device.udid, bundleId, { launch });
+    } catch (error) {
+        remoteControl.close();
+        throw error;
+    }
     let restoreCapture: (() => Promise<void>) | undefined;
     try {
-        if (remoteControl.captureSource !== 'dvt') {
-            const mjpegRestore = await currentMjpegSettings(app);
-            if (mjpegRestore) restoreCapture = () => restoreMjpegSettings(app, mjpegRestore);
+        if (wda && wdaApp && wda.captureSource !== 'dvt') {
+            const mjpegRestore = await currentMjpegSettings(wdaApp);
+            if (mjpegRestore) restoreCapture = () => restoreMjpegSettings(wdaApp!, mjpegRestore);
             // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
             // (captureScreen checks every frame's size anyway, and falls back to lossless screenshot.)
-            await remoteControl.setSessionSettings(app.sessionId, {
+            await wda.setSessionSettings(wdaApp.sessionId, {
                 mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE,
             });
         }
@@ -820,7 +839,7 @@ export class AgentSession {
             const lengthMs = sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
                 app: adapter.app, udid: device.udid, account, niche, personality: options.personality, minutes: options.minutes,
-                frames: { source: 'mjpeg', quality: FRAME_QUALITY, ...(FRAME_COMPARE ? { compare: true } : {}) },
+                frames: { source: backendOfDevice(device) === 'coredevice' ? 'coredevice' : 'mjpeg', quality: FRAME_QUALITY, ...(FRAME_COMPARE ? { compare: true } : {}) },
                 goal: options.goal ?? 'niche',
                 ...(options.follows ? { follows: options.follows } : {}),
                 ...(options.search ? { search: options.search } : {}),

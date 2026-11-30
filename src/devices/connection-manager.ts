@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { discoverConnectedDeviceUdids } from './discovery.js';
-import { activeDevices, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
+import type { ControlBackend } from './phone-control.js';
+import { activeDevices, controlBackendOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
 
 export type DeviceConnectionPhase = 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
 
@@ -21,6 +22,27 @@ export interface DeviceConnectionStatus {
      * see verify-wda.ts.
      */
     wdaLaunchMarker?: string;
+    /**
+     * Set when the phone is not driven through WDA ('coredevice'): no WDA is
+     * launched for it, and `wda` then only says whether it can be driven
+     * ('ready' while it is plugged in).
+     */
+    controlBackend?: ControlBackend;
+}
+
+/** The message a plugged-in CoreDevice phone shows instead of a WDA state. */
+export const COREDEVICE_READY_MESSAGE = 'Connected over USB; driven through CoreDevice (no WDA)';
+
+/**
+ * A phone that isn't on WDA: never launched, forwarded or health-checked
+ * through WDA. CoreDevice phones are ready while plugged in (each control
+ * process opens its own HID helper when it first touches the phone); BLE is
+ * not implemented, so it is reported as an error.
+ */
+export function nonWdaConnectionPhase(backend: Exclude<ControlBackend, 'wda'>, attached: boolean): { wda: DeviceConnectionPhase; message: string } {
+    if (!attached) return { wda: 'disconnected', message: 'Reconnect the USB cable' };
+    if (backend === 'coredevice') return { wda: 'ready', message: COREDEVICE_READY_MESSAGE };
+    return { wda: 'error', message: `The ${backend} control backend is not implemented yet` };
 }
 
 export interface DeviceConnections {
@@ -164,6 +186,17 @@ export class DeviceConnectionManager implements DeviceConnections {
             await Promise.all(devices.map(async (device) => {
                 const runtime = this.runtimes.get(device.udid) ?? this.createRuntime(device);
                 runtime.device = device;
+                const backend = controlBackendOf(device);
+                if (backend !== 'wda') {
+                    // No WDA for this phone: stop one left from before a backend switch.
+                    if (runtime.child) await this.stopChild(runtime);
+                    runtime.status.physical = attached.has(device.udid) ? 'connected' : 'disconnected';
+                    runtime.status.controlBackend = backend;
+                    const phase = nonWdaConnectionPhase(backend, attached.has(device.udid));
+                    this.update(runtime, phase.wda, phase.message);
+                    return;
+                }
+                delete runtime.status.controlBackend;
                 if (runtime.child && runtime.childPorts !== portSignature(device)) {
                     await this.stopChild(runtime);
                     runtime.retryAt = 0;
@@ -194,6 +227,7 @@ export class DeviceConnectionManager implements DeviceConnections {
     async reconnect(udid: string): Promise<DeviceConnectionStatus | undefined> {
         const runtime = this.runtimes.get(udid);
         if (!runtime) return;
+        if (controlBackendOf(runtime.device) !== 'wda') return this.status(udid); // nothing to restart
         await this.stopChild(runtime);
         runtime.status.retryCount = 0;
         runtime.retryAt = 0;
@@ -245,7 +279,7 @@ export class DeviceConnectionManager implements DeviceConnections {
     }
 
     private startChild(runtime: RuntimeState): void {
-        if (runtime.child || this.closing) return;
+        if (runtime.child || this.closing || controlBackendOf(runtime.device) !== 'wda') return;
         try {
             const child = this.spawnSupervisor(runtime.device);
             runtime.child = child;

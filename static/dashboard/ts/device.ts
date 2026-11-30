@@ -3,6 +3,8 @@ export {};
 interface DeviceConnectionStatus {
     physical: 'connected' | 'disconnected';
     wda: 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
+    /** Set for a phone not driven through WDA ('coredevice'). */
+    controlBackend?: 'wda' | 'coredevice' | 'ble';
     message: string;
 }
 
@@ -359,7 +361,7 @@ async function pollConnection(reloadWhenReady = false): Promise<void> {
                 location.reload();
                 return;
             }
-            setStatus('Phone connected', 'ready');
+            setStatus(connection.controlBackend === 'coredevice' ? 'Phone connected (CoreDevice, no WDA)' : 'Phone connected', 'ready');
             return;
         }
         setStatus(`${connection.message}.`.replace('..', '.'), connection.wda === 'error' ? 'error' : '');
