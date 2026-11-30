@@ -200,3 +200,110 @@ was shown, swipe left and right between screens.
 
 Hold **three fingers** on the screen for **2 seconds**. The farm never touches with three fingers.
 The results file is finished and the Replay screen shows the run's summary.
+
+## Running the end-to-end bench: `npm run bench:e2e`
+
+One command plays a scenario through the **farm's normal code** on the phone and writes a report.
+It builds a scenario from your confirmed screens, pushes it into Farm Bench, opens Farm Bench in
+replay mode, runs the same agent session as `npm run agent:scroll` (capture → detection →
+decision → tap, swipe, type) with the app pointed at Farm Bench, pulls the results back, scores
+them and writes `.bench-runs/<time>/report.html`. It exits with 1 when anything fails or got worse
+than the last good run.
+
+### Before the first run
+
+1. Farm Bench is installed on the iPhone XR (see `bench-app/README.md`) and you have confirmed
+   some screens on the dashboard's **Screens** page.
+2. Plug the iPhone into the Mac with the cable and unlock it.
+3. Quit Tailscale and NordVPN on the Mac if they are running (they hide the phone from Xcode tools).
+4. Open a terminal in the repo folder and start WebDriverAgent yourself, and leave it running:
+
+   ```sh
+   npm run wda:service
+   ```
+
+   Wait until it says the phone is ready. `worker` and `web` are not needed for the bench.
+5. Find the phone's UDID: it is the `udid` of the iPhone XR in `devices.json`.
+
+### Run it
+
+In a **second** terminal, in the repo folder:
+
+```sh
+npm run bench:e2e -- --udid <phone-udid>
+```
+
+1. Farm Bench opens by itself on the phone and shows the first screen full screen. Don't touch the
+   phone; the farm taps and swipes on it (about 6 screens, a minute or two).
+2. When the terminal says `PASS` or `FAIL`, it prints where the report is. Open that
+   `report.html` in your browser (double-click it in Finder, under `.bench-runs/<time>/`).
+3. To leave replay mode on the phone, hold three fingers on the screen for 2 seconds.
+
+### Options
+
+| Option | What it does |
+|---|---|
+| `--app tiktok\|instagram\|facebook` | Which app's screens to play (default `tiktok`). |
+| `--ids a,b,c` | Only these screens, in this order. |
+| `--allow-unverified` | Also unconfirmed screens: a dry run (never saved as the baseline). |
+| `--videos N` | How many videos the farm carries out (default 6). Keep it small. |
+| `--model-decisions` | Ask the real model (OpenRouter, costs a little, needs `OPENROUTER_API_KEY`) instead of the script. |
+| `--backend wda\|ble` | Which pass thresholds to use (below). Today the farm controls the phone through WDA; `ble` is for when the BLE finger exists. |
+| `--drawings off\|hidden\|visible` | The tap drawings on the phone (default `hidden`). |
+| `--boxes` | Also draw the button outlines on the phone. |
+| `--agent-bench <file>` | Fold a saved `npm run agent:bench` output (`... > file.txt`) into the report. |
+| `--update-baseline` | After a passing run, save it as the last good run to compare the next ones with. |
+
+### How the farm decides on the bench
+
+By default a **scripted decider** (`src/bench/scripted-decider.ts`) stands in for the model, so runs
+are free and every run decides the same way. It recognises which screen it is shown and follows its
+label: a screen labelled `skip-…` is skipped. Other screens follow a fixed pattern by their place in
+the scenario: like and watch briefly, watch briefly, skip, and again. When a screen's comment
+button leads to a comment sheet with a text box, it comments once (`trop bien cette video`). The
+farm's own humanising still applies (timings vary, and now and then a like or comment is dropped, as
+in a real session), so the number of likes can change between runs; the decisions don't.
+
+What the session does differently on Farm Bench (only with the bench option, `StartOptions.bench`;
+a normal run is unchanged): it attaches to Farm Bench as it is instead of relaunching it (a relaunch
+would lose replay mode), skips opening the Reels tab, writes its run folder into
+`.bench-runs/<time>/agent/`, and never checks or creates account pauses. There is no account, so no
+account check either.
+
+### What the report shows
+
+- **PASS / FAIL** with every reason, and the tags: git commit, a hash of the WDA patches
+  (`Patches/*.patch`), phone model, iOS version, backend.
+- **Every screen shown**, with the farm's taps (green inside the button, red outside with the
+  distance in points), swipe paths (red dashed when the swipe didn't move to the next screen) and
+  the button boxes.
+- **Scorecard**: taps in their button, swipes that paged, typed text exactly as meant, decisions vs
+  the labels; touch values next to your finger recordings in `bench-app/recordings/` (contact size,
+  size tolerance, 8.333 ms sample spacing, repeated coalesced timestamps, predicted touches,
+  pressure, tap down time, swipe curve and speed, gaps between actions); environment (screen
+  recording, AssistiveTouch, mouse, hover, hardware keys, accessibility reads, staying in front);
+  capture and action latency.
+- **Drawings hidden from captures: yes / no**: every capture the farm took is compared with the
+  screen's own image where the counter and the tap dots are drawn. With `--drawings visible` this
+  should say "no" (a good way to check the check).
+- The **offline suite** on the same app's confirmed screens, the `agent:bench` output if given, and
+  the comparison with `.bench-runs/baseline.json` (regressions in red).
+
+Each check is **pass**, **FAIL**, **known** or **info**. *Known* means the backend is known to fail
+it and it doesn't fail the run: with `--backend wda`, the low-level touch values (fixed contact
+size, zero tolerance, synthetic sample timing, no predicted touches, no pressure) and the
+accessibility reads are known WDA tells. With `--backend ble` they must all pass. The thresholds are
+in one place: `BENCH_THRESHOLDS` in `src/bench/scorecard.ts`.
+
+### Files of a run
+
+```
+.bench-runs/
+  baseline.json            the last good run per app and backend (--update-baseline)
+  <time>/
+    report.html            the report
+    scorecard.json         everything the report shows, as data
+    scenario/<name>/       the scenario that was pushed
+    results/results-….json the replay results pulled from the phone
+    agent/                 the farm session's run folder (frames, decisions.jsonl, its own report)
+```
