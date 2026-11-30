@@ -94,7 +94,8 @@ User on the phone afterwards: rebuild/install Farm Bench, run `bench:finger` and
 
 ## Step 5: On the phone (the user), then the coordinator
 
-1. Install the new Farm Bench build.
+1. Coordinator installs the new Farm Bench build from the terminal (`xcodebuild` + `devicectl device install app`,
+   see "Rebuild for another phone (terminal)" in `bench-app/README.md`), not the user through Xcode.
 2. `npm run bench:finger -- --udid <xr>`: scroll by hand for a minute.
 3. Take the missing TikTok screenshots from step 3 and confirm them on the Screens page.
 4. `npm run bench:e2e -- --udid <xr>` (TikTok, 10 videos), then `--app instagram` and
