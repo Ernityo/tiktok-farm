@@ -165,10 +165,14 @@ async function main(): Promise<void> {
             const seen: Point[] = [];
             for (let round = 0; round < 2; round += 1) {
                 await homeOnce(link);
+                // In the corner the ring is mostly off screen and can't be found, so step out by a known
+                // single-axis amount (fitted axis model, the most precise one) and subtract it.
+                const S = 20, NX = 4, NY = 6;
+                for (let i = 0; i < NX; i += 1) await link.move(S, 0);
+                for (let i = 0; i < NY; i += 1) await link.move(0, S);
+                const step = axisFit.slope * S - axisFit.offsetPt;
                 const p = await locate(`home ${round + 1}`);
-                seen.push(p);
-                // Leave the corner before the next round so it really slides in again.
-                for (let i = 0; i < 6; i += 1) await link.move(14, 12);  // >= 8 units on both axes
+                seen.push({ x: p.x - NX * step, y: p.y - NY * step });
             }
             homePoint = { x: (seen[0]!.x + seen[1]!.x) / 2, y: (seen[0]!.y + seen[1]!.y) / 2 };
             console.log(`home corner (${homePoint.x.toFixed(2)}, ${homePoint.y.toFixed(2)}) (two rounds ${Math.hypot(seen[0]!.x - seen[1]!.x, seen[0]!.y - seen[1]!.y).toFixed(2)} pt apart)`);
