@@ -1,0 +1,121 @@
+# Verified screens (`test/bench-screens/`)
+
+Farm Bench tests the farm on real screenshots of TikTok, Instagram and Facebook. Each screenshot
+comes with **labels**: where the buttons are, and what the farm should conclude about the screen.
+A person checks the labels on the dashboard and **confirms** them. Only confirmed screens are used
+by the tests (`npm test`) and by the Farm Bench app's replay mode.
+
+## Where things are
+
+- `test/bench-screens/manifest.json`: the list of screens and their labels.
+- `test/bench-screens/<app>/`: the images (`tiktok/`, `instagram/`, `facebook/`).
+- `src/bench/screens.ts`: the format, and the code that reads, checks and writes the manifest.
+
+## Coordinates
+
+Boxes are in **points**, measured from the top-left corner of the screen, like every tap in the
+farm. The iPhone XR is 414 × 896 points. Its screenshots are 828 × 1792 pixels: 2 pixels per point.
+To turn a pixel position on the image into points, divide it by 2.
+
+## One screen in the manifest
+
+```jsonc
+{
+  "version": 1,
+  "screens": [
+    {
+      "id": "tiktok-feed-normal-1",          // unique; lowercase letters, digits and dashes
+      "app": "tiktok",                       // tiktok | instagram | facebook
+      "device": "iphone-xr",
+      "screen": "feed",                      // what kind of screen it is (see below)
+      "image": "tiktok/feed-normal-1.png",   // inside the app's folder
+      "size": { "width": 828, "height": 1792 },  // the image's real size in pixels
+      "controls": {                          // the buttons on screen
+        "like": { "box": [363, 452, 40, 40], "on": false },  // [x, y, width, height] in points
+        "save": { "box": [363, 583, 40, 40], "on": false }
+      },
+      "expect": {                            // what the farm's checks must say
+        "isAd": false,
+        "noControls": false
+      },
+      "next": { "like": "tiktok-feed-normal-1-liked", "swipeUp": "tiktok-feed-normal-2" },
+      "source": { "fixture": "test/fixtures/tiktok-feed/feed-normal-1.png" },
+      "verified": { "by": "user", "at": "2026-11-30" }
+    }
+  ]
+}
+```
+
+### The fields
+
+| Field | Meaning |
+|---|---|
+| `id` | A unique name for the screen. |
+| `app` | Which app the screenshot is from. |
+| `device` | The phone it was taken on. Only `iphone-xr` for now. |
+| `screen` | What kind of screen it is. Names in use: `feed` (a normal video), `ad`, `live-preview`, `shop-promo`, `follow-card`, `suggestion-card`, `comment-sheet`, `keyboard`, `ads-choice`, `own-profile`, `creator-profile`, `home-feed`, `ad-browser`, `other`. A new kind of screen just gets a new name. |
+| `image` | The image file, relative to `test/bench-screens/`. |
+| `size` | The image's real size in pixels. The checks make sure it matches the file. |
+| `offlineOnly` | `true` when the image is **not** 828 × 1792 pixels. The phone can't show it 1:1, so replay mode skips it. The offline tests still use it. Set automatically. |
+| `controls` | The buttons, by name, each with a `box` (`[x, y, width, height]` in points) and, for buttons that turn on and off (a red heart, a yellow bookmark), `on`. |
+| `expect` | What the farm's checks must say about the screen. Every field is optional: leave out what doesn't apply. |
+| `next` | For replay mode: which screen to show after an action. The action is a control name or a gesture: `swipeUp`, `swipeDown`, `doubleTap`, `back`. |
+| `source` | Where the image came from: `{ "fixture": "test/fixtures/..." }`, or `{ "run": ".agent-runs/...", "video": 12 }` for a frame from an agent run (with `file` when it is not the video's own frame). |
+| `note` | Free text for people. |
+| `verified` | Who confirmed the labels and when (`YYYY-MM-DD`). **Absent = not checked yet**, and then the screen is not used. |
+
+### Control names
+
+`like`, `comment`, `save`, `share`, `follow` (TikTok's red + on the avatar, Instagram/Facebook's
+"Suivre" pill, or the Follow button on a TikTok profile), `profile` (the creator's name, which opens
+their profile), `switcher` (the ▼ that opens TikTok's account switcher), `genericAds` ("Sélectionner"
+under "Pubs génériques" on TikTok's ads-choice screen), `textBox` (the empty comment box's placeholder
+text), `send` (the comment send button), `video1`… (the first row of videos on a TikTok profile).
+
+### `expect` fields
+
+| Field | Meaning |
+|---|---|
+| `isAd` | It is an ad. |
+| `shop` | The caption says it's a TikTok Shop / paid commission post. |
+| `noControls` | The like button column was **not** found. |
+| `progress` | How much of the video has played, 0 to 1. |
+| `decision` | What the farm must do without asking the model: `skip-ad`, `skip-shop`, `skip-card` (not a video), `skip-foreign` (translated caption), `tap-past` (a one-time prompt to tap through), or `watch`. Leave it out when the model decides. |
+| `reelId` | Instagram's "Reel de <account>" name. |
+| `translated` | Facebook shows "Afficher l'original" (the caption was translated). |
+| `handle` | The @handle on a profile screen. |
+| `following` | On a creator's profile: this account already follows them. |
+| `keyboard` | The keyboard on screen: `closed`, `unknown`, or `<layout>/<layer>` (e.g. `iphone828-fr-azerty-light/lower`). |
+
+## The checks
+
+The manifest is checked every time it is read or saved (and by `npm test`). The checks refuse:
+
+- two screens with the same `id`;
+- an image that is missing, unreadable, outside the app's folder, or not the size the manifest says;
+- an image that is not 828 × 1792 without `offlineOnly`, or one that is with it;
+- a box that is not fully inside the 414 × 896 point screen;
+- a `next` link to a screen that isn't in the manifest, or from an action that is neither a control
+  of the screen nor a gesture;
+- any field with the wrong type or an unknown name.
+
+## Adding screens
+
+### From the test fixtures: `npm run bench:seed`
+
+Copies the screenshots in `test/fixtures/` into `test/bench-screens/` (the fixtures themselves are
+not changed) and prefills the labels with what the farm's detectors say about each image today.
+Screens already in the manifest are left alone. `npm run bench:seed -- --refresh` runs the detectors
+again on the screens that are not confirmed yet.
+
+- The detectors give the centre of each button. The box around it starts at a fixed size (40 × 40
+  points for TikTok's like button, for example); adjust it on the review page.
+- What a detector can't tell is left out, not guessed.
+- The screen name comes from the fixture's file name when it says it (`live-preview-1.png`), and
+  from the detectors otherwise.
+- `test/fixtures/tiktok-progress/` is not imported: it only holds strips of the progress bar, not
+  whole screens.
+- Many TikTok fixtures are partly blacked out (only the caption area, or only the button column, is
+  kept), so a detector that reads the blacked-out part finds nothing there.
+
+All seeded screens are **not confirmed**. Check each one on the review page.

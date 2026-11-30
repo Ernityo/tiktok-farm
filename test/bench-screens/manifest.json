@@ -1,0 +1,2248 @@
+{
+  "version": 1,
+  "screens": [
+    {
+      "id": "facebook-comment-sheet-empty",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "facebook/comment-sheet-empty.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            25,
+            824,
+            98,
+            23
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "closed"
+      },
+      "source": {
+        "fixture": "test/fixtures/comment-sheet/facebook-empty.jpg"
+      }
+    },
+    {
+      "id": "facebook-comment-sheet-typed",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "facebook/comment-sheet-typed.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "send": {
+          "box": [
+            360.5,
+            553.5,
+            40,
+            32
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light/lower"
+      },
+      "source": {
+        "fixture": "test/fixtures/comment-sheet/facebook-typed.jpg"
+      }
+    },
+    {
+      "id": "facebook-keyboard-comment-after-abc",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "facebook/keyboard-comment-after-abc.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light/lower"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/facebook-comment-after-abc.jpg"
+      }
+    },
+    {
+      "id": "facebook-keyboard-comment-lower",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "facebook/keyboard-comment-lower.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            25,
+            557,
+            98,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light/lower"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/facebook-comment-lower.jpg"
+      }
+    },
+    {
+      "id": "facebook-keyboard-comment-numbers",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "facebook/keyboard-comment-numbers.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light/numbers"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/facebook-comment-numbers.jpg"
+      }
+    },
+    {
+      "id": "facebook-keyboard-comment-symbols",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "facebook/keyboard-comment-symbols.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light/symbols"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/facebook-comment-symbols.jpg"
+      }
+    },
+    {
+      "id": "facebook-keyboard-comment-upper",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "facebook/keyboard-comment-upper.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            18,
+            556.5,
+            105,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light/upper"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/facebook-comment-upper.jpg"
+      }
+    },
+    {
+      "id": "facebook-reels-progress-chapters",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-progress-chapters.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            365,
+            480,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            365,
+            552,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            168,
+            762,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/progress-chapters.png"
+      }
+    },
+    {
+      "id": "facebook-reels-progress-no-bar",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-progress-no-bar.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            365,
+            481,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            365,
+            553,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            254,
+            747,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/progress-no-bar.png"
+      }
+    },
+    {
+      "id": "facebook-reels-progress-start",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-progress-start.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true,
+        "progress": 0.013,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/progress-start.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-count-two-lines",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-count-two-lines.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            365,
+            464,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            365,
+            552,
+            40,
+            40
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-count-two-lines.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-dark",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-dark.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            480,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            553,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            234,
+            666,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-foreign",
+        "translated": true
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-dark.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-fake-app-ui",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-fake-app-ui.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            480,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            365,
+            552,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            249,
+            744,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-fake-app-ui.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-interest-popup",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-interest-popup.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            365,
+            480,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            365,
+            552,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            249,
+            607,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-foreign",
+        "translated": true
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-interest-popup.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-light-background",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-light-background.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            365,
+            480,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            365,
+            552,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            243,
+            734,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-light-background.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-liked",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-liked.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            365,
+            460,
+            40,
+            40
+          ],
+          "on": true
+        },
+        "comment": {
+          "box": [
+            365,
+            552,
+            40,
+            40
+          ]
+        },
+        "follow": {
+          "box": [
+            249,
+            740,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-liked.png"
+      }
+    },
+    {
+      "id": "facebook-reels-reel-white-behind-rail",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "facebook/reels-reel-white-behind-rail.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/reel-white-behind-rail.png"
+      }
+    },
+    {
+      "id": "facebook-reels-suggestion-card",
+      "app": "facebook",
+      "device": "iphone-xr",
+      "screen": "suggestion-card",
+      "image": "facebook/reels-suggestion-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true,
+        "translated": false
+      },
+      "source": {
+        "fixture": "test/fixtures/facebook-reels/suggestion-card.png"
+      }
+    },
+    {
+      "id": "instagram-comment-sheet-empty",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "instagram/comment-sheet-empty.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            82.5,
+            830.5,
+            172.5,
+            13
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "closed"
+      },
+      "source": {
+        "fixture": "test/fixtures/comment-sheet/instagram-empty.jpg"
+      }
+    },
+    {
+      "id": "instagram-comment-sheet-typed",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "instagram/comment-sheet-typed.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "send": {
+          "box": [
+            344.5,
+            553,
+            40,
+            32
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-dark-at-hash/lower"
+      },
+      "source": {
+        "fixture": "test/fixtures/comment-sheet/instagram-typed.jpg"
+      }
+    },
+    {
+      "id": "instagram-keyboard-comment-after-abc",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "instagram/keyboard-comment-after-abc.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            82,
+            563.5,
+            173.5,
+            13
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-dark-at-hash/lower"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/instagram-comment-after-abc.jpg"
+      }
+    },
+    {
+      "id": "instagram-keyboard-comment-lower",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "instagram/keyboard-comment-lower.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-dark-at-hash/lower"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/instagram-comment-lower.jpg"
+      }
+    },
+    {
+      "id": "instagram-keyboard-comment-numbers",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "instagram/keyboard-comment-numbers.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            82,
+            563.5,
+            173.5,
+            13
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-dark-at-hash/numbers"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/instagram-comment-numbers.jpg"
+      }
+    },
+    {
+      "id": "instagram-keyboard-comment-symbols",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "instagram/keyboard-comment-symbols.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-dark-at-hash/symbols"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/instagram-comment-symbols.jpg"
+      }
+    },
+    {
+      "id": "instagram-keyboard-comment-upper",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "instagram/keyboard-comment-upper.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            82,
+            563.5,
+            173.5,
+            13
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-dark-at-hash/upper"
+      },
+      "source": {
+        "fixture": "test/fixtures/keyboard/instagram-comment-upper.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-ad-browser",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "ad-browser",
+      "image": "instagram/reels-ad-browser.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "decision": "skip-card"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/ad-browser.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-ad-light",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "instagram/reels-ad-light.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            490,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            537,
+            36,
+            36
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "decision": "skip-ad",
+        "reelId": "Reel de textboba"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/ad-light.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-ad-photo",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "instagram/reels-ad-photo.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            490,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            537,
+            36,
+            36
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "decision": "skip-ad",
+        "reelId": "Reel de Evelyn Foster"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/ad-photo.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-comment-sheet",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "instagram/reels-comment-sheet.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "decision": "skip-card"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/comment-sheet.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-home-feed",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "home-feed",
+      "image": "instagram/reels-home-feed.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/home-feed.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-reel-bright",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "instagram/reels-reel-bright.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            424,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            495,
+            36,
+            36
+          ]
+        },
+        "follow": {
+          "box": [
+            180,
+            727,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "progress": 0.957,
+        "reelId": "Reel de laviedevirginie_"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/reel-bright.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-reel-busy",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "instagram/reels-reel-busy.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            424,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            495,
+            36,
+            36
+          ]
+        },
+        "follow": {
+          "box": [
+            201,
+            727,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "progress": 0.169,
+        "reelId": "Reel de laurence.trochu"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/reel-busy.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-reel-liked-synthetic",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "instagram/reels-reel-liked-synthetic.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            424,
+            36,
+            36
+          ],
+          "on": true
+        },
+        "comment": {
+          "box": [
+            366,
+            495,
+            36,
+            36
+          ]
+        },
+        "follow": {
+          "box": [
+            171,
+            731,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "progress": 0.175,
+        "reelId": "Reel de gino_corleone_"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/reel-liked-synthetic.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-reel-progress-17",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "instagram/reels-reel-progress-17.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            424,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            495,
+            36,
+            36
+          ]
+        },
+        "follow": {
+          "box": [
+            171,
+            731,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "progress": 0.175,
+        "reelId": "Reel de gino_corleone_"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/reel-progress-17.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-reel-progress-25",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "instagram/reels-reel-progress-25.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            424,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            495,
+            36,
+            36
+          ]
+        },
+        "follow": {
+          "box": [
+            171,
+            731,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "progress": 0.248,
+        "reelId": "Reel de gino_corleone_"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/reel-progress-25.jpg"
+      }
+    },
+    {
+      "id": "instagram-reels-reel-white",
+      "app": "instagram",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "instagram/reels-reel-white.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            366,
+            424,
+            36,
+            36
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            366,
+            495,
+            36,
+            36
+          ]
+        },
+        "follow": {
+          "box": [
+            201,
+            727,
+            70,
+            28
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "progress": 0.528,
+        "reelId": "Reel de laurence.trochu"
+      },
+      "source": {
+        "fixture": "test/fixtures/instagram-reels/reel-white.jpg"
+      }
+    },
+    {
+      "id": "tiktok-account-own-profile",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "own-profile",
+      "image": "tiktok/account-own-profile.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "switcher": {
+          "box": [
+            190,
+            108,
+            20,
+            20
+          ]
+        }
+      },
+      "expect": {
+        "handle": "@metafruit67"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-account/own-profile.jpg"
+      }
+    },
+    {
+      "id": "tiktok-ads-ad-booking",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/ads-ad-booking.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            24,
+            661,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": true,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/ad-booking.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-ad-carrefour",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/ads-ad-carrefour.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            20,
+            624,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": true,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/ad-carrefour.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-ad-label-over-silver-chain",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/ads-ad-label-over-silver-chain.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            4,
+            687,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": true,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/ad-label-over-silver-chain.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-ad-paypal-with-form-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/ads-ad-paypal-with-form-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            11,
+            698,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": true,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/ad-paypal-with-form-card.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-ad-tiktok-sticker",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/ads-ad-tiktok-sticker.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            0,
+            705,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": true,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/ad-tiktok-sticker.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-ad-tiktok-with-form-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/ads-ad-tiktok-with-form-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            25,
+            678,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": true,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/ad-tiktok-with-form-card.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-follow-back-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "follow-card",
+      "image": "tiktok/ads-follow-back-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/follow-back-card.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-live-preview",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "live-preview",
+      "image": "tiktok/ads-live-preview.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/live-preview.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-post-capcut-caption",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/ads-post-capcut-caption.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            22,
+            651,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/post-capcut-caption.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-post-normal-1",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/ads-post-normal-1.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            24,
+            651,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/post-normal-1.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-post-normal-2",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/ads-post-normal-2.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            15,
+            712,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/post-normal-2.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-post-normal-3",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/ads-post-normal-3.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            24,
+            678,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/post-normal-3.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-post-striped-background",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/ads-post-striped-background.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            5,
+            740,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/post-striped-background.png"
+      }
+    },
+    {
+      "id": "tiktok-ads-shop-promo",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "shop-promo",
+      "image": "tiktok/ads-shop-promo.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-ads/tiktok-shop-promo.png"
+      }
+    },
+    {
+      "id": "tiktok-consent-ads-choice-fr",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ads-choice",
+      "image": "tiktok/consent-ads-choice-fr.jpg",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "genericAds": {
+          "box": [
+            161.5,
+            802,
+            92,
+            12
+          ]
+        }
+      },
+      "expect": {
+        "decision": "tap-past"
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-consent/ads-choice-fr.jpg"
+      }
+    },
+    {
+      "id": "tiktok-feed-ad-shifted-down",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/feed-ad-shifted-down.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-ad-shifted-down.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-follow-back-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "follow-card",
+      "image": "tiktok/feed-follow-back-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/follow-back-card.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-liked-and-saved",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/feed-liked-and-saved.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            453,
+            40,
+            40
+          ],
+          "on": true
+        },
+        "comment": {
+          "box": [
+            363,
+            516,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            582,
+            40,
+            40
+          ],
+          "on": true
+        },
+        "follow": {
+          "box": [
+            371,
+            410,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-liked-and-saved.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-live-preview-1",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "live-preview",
+      "image": "tiktok/feed-live-preview-1.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/live-preview-1.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-live-preview-2",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "live-preview",
+      "image": "tiktok/feed-live-preview-2.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/live-preview-2.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-normal-1",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/feed-normal-1.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            452,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            583,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            411,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-normal-1.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-normal-2",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/feed-normal-2.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            453,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            582,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            410,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-normal-2.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-normal-3",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/feed-normal-3.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            455,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            583,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            411,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-normal-3.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-shifted-down",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/feed-shifted-down.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            446,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-shifted-down.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-shifted-down-striped-background",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/feed-shifted-down-striped-background.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            491,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/feed-shifted-down-striped-background.png"
+      }
+    },
+    {
+      "id": "tiktok-feed-shop-promo",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "shop-promo",
+      "image": "tiktok/feed-shop-promo.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-feed/tiktok-shop-promo.png"
+      }
+    },
+    {
+      "id": "tiktok-profile-follow-back",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "creator-profile",
+      "image": "tiktok/profile-follow-back.jpg",
+      "size": {
+        "width": 500,
+        "height": 1082
+      },
+      "offlineOnly": true,
+      "controls": {
+        "follow": {
+          "box": [
+            47,
+            220,
+            100,
+            36
+          ]
+        },
+        "video1": {
+          "box": [
+            4,
+            313,
+            130,
+            170
+          ]
+        },
+        "video2": {
+          "box": [
+            142,
+            313,
+            130,
+            170
+          ]
+        },
+        "video3": {
+          "box": [
+            280,
+            313,
+            130,
+            170
+          ]
+        }
+      },
+      "expect": {
+        "handle": "@lenny.azais",
+        "following": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-profile/profile-follow-back.jpg"
+      }
+    },
+    {
+      "id": "tiktok-profile-following",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "creator-profile",
+      "image": "tiktok/profile-following.jpg",
+      "size": {
+        "width": 500,
+        "height": 1082
+      },
+      "offlineOnly": true,
+      "controls": {
+        "video1": {
+          "box": [
+            4,
+            628,
+            130,
+            170
+          ]
+        },
+        "video2": {
+          "box": [
+            142,
+            628,
+            130,
+            170
+          ]
+        },
+        "video3": {
+          "box": [
+            280,
+            628,
+            130,
+            170
+          ]
+        }
+      },
+      "expect": {
+        "handle": "@histoiresfruitees_",
+        "following": true
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-profile/profile-following.jpg"
+      }
+    },
+    {
+      "id": "tiktok-profile-not-following",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "creator-profile",
+      "image": "tiktok/profile-not-following.jpg",
+      "size": {
+        "width": 500,
+        "height": 1082
+      },
+      "offlineOnly": true,
+      "controls": {
+        "follow": {
+          "box": [
+            108,
+            220,
+            100,
+            36
+          ]
+        },
+        "video1": {
+          "box": [
+            4,
+            393,
+            130,
+            170
+          ]
+        },
+        "video2": {
+          "box": [
+            142,
+            393,
+            130,
+            170
+          ]
+        },
+        "video3": {
+          "box": [
+            280,
+            393,
+            130,
+            170
+          ]
+        }
+      },
+      "expect": {
+        "handle": "@histoiresfruitees_",
+        "following": false
+      },
+      "source": {
+        "fixture": "test/fixtures/tiktok-profile/profile-not-following.jpg"
+      }
+    }
+  ]
+}
