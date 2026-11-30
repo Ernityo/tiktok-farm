@@ -123,7 +123,10 @@ export interface ProfileScreen {
     videos: Point[];
 }
 
-/** The profile's "<", top left (points). The feed's LIVE button sits in the same spot: only tap it on a profile. */
+/**
+ * The profile's "<", top left (points), on the XR. The feed's LIVE button sits in the same spot: only
+ * tap it on a profile. Other phones: the coordinate profile's tiktok.profileBack (the SE's is 28 pt higher).
+ */
 export const PROFILE_BACK: Point = { x: 29, y: 70 };
 
 /** The header OCR'd for the stats row, handle and "Message": shares of the screen (the avatar on the right is left out). */
@@ -350,7 +353,8 @@ export async function followFromProfile(context: AppContext, deps: ProfileFollow
             // shows it's the player, never on the feed (LIVE is in that spot).
             for (let attempt = 1; attempt <= 3; attempt++) {
                 if ((await readBottomBar(await context.screenshot())) !== 'player') break;
-                await tapCoordinate(context.touch, 22, 70, `Player back (attempt ${attempt})`, { radius: 3 });
+                const playerBack = context.coordinates.tiktok.playerBack;
+                await tapCoordinate(context.touch, playerBack.x, playerBack.y, `Player back (attempt ${attempt})`, { radius: 3 });
                 await sleep(1800);
             }
         }
@@ -374,7 +378,8 @@ async function backToFeed(context: AppContext, deps: ProfileFollowDeps): Promise
             await sleep(1000);
             if (!(await readProfileScreenshot(await context.screenshot(), context.scale).catch(() => undefined))) break;
         }
-        await tapCoordinate(context.touch, PROFILE_BACK.x, PROFILE_BACK.y, `Profile back (attempt ${attempt})`, { radius: 4 });
+        const back = context.coordinates.tiktok.profileBack ?? PROFILE_BACK;
+        await tapCoordinate(context.touch, back.x, back.y, `Profile back (attempt ${attempt})`, { radius: 4 });
         await sleep(2000);
     }
     for (let check = 0; check < 3; check++) {

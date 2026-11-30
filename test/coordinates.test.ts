@@ -31,3 +31,24 @@ test('every calibratable point exists on the profile', () => {
         assert.equal(typeof point.y, 'number', name);
     }
 });
+
+test('the SE 2nd/3rd gen gets its own measured profile from its product type', async () => {
+    const { profileForProductType, modelNameForProductType } = await import('../src/devices/coordinates.js');
+    assert.equal(profileForProductType('iPhone14,6'), 'iphonese3');
+    assert.equal(profileForProductType('iPhone12,8'), 'iphonese3');
+    assert.equal(profileForProductType('iPhone10,1'), 'iphone8');
+    assert.equal(profileForProductType('iPhone11,8'), 'iphonexr');
+    assert.equal(modelNameForProductType('iPhone14,6'), 'iPhone SE (2nd/3rd gen)');
+    const se = coordinatesForProfile('iphonese3');
+    assert.deepEqual(se.screenSize, { width: 375, height: 667 });
+    // Measured on the SE3: the rail, the tab bar and the profile "<" (20 pt status bar, not the XR's 44).
+    assert.deepEqual(se.tiktok.like, { x: 344, y: 315 });
+    assert.deepEqual(se.tiktok.save, { x: 344, y: 444 });
+    assert.deepEqual(se.tiktok.profileTab, { x: 337, y: 643 });
+    assert.deepEqual(se.tiktok.profileBack, { x: 29, y: 42 });
+    assert.deepEqual(coordinatesForProfile('iphonexr').tiktok.profileBack, { x: 29, y: 70 });
+    for (const name of CALIBRATABLE_POINTS) {
+        const point = se.tiktok[name];
+        assert.ok(point.x > 0 && point.x < 375 && point.y > 0 && point.y < 667, name);
+    }
+});
