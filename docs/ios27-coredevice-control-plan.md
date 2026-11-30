@@ -78,3 +78,90 @@ Measured with ScreenGuard (`iphone-research/capture/blue-app`) and DVT screensho
 
 - HEVC live view from the media stream (it sets `isCaptured`).
 - The virtual HID keyboard (iOS hides the on-screen keyboard when a hardware keyboard is attached).
+
+## Step 5 findings (SE3, iOS 27.2.1, 2026-11-30)
+
+Measured with Farm Bench replay (`results-*.json`; same UITouch fields as the contact size check plus
+coalesced/predicted touches), ScreenGuard telemetry (its usbmux TCP 47800 link, no screenshots), and
+screenshots from the CoreDevice screen capture service and DVT. Evidence (not committed) is in the step 5
+scratchpad.
+
+### What an app reads from CoreDevice HID touches (10 taps, 5 swipes, `CoreDeviceRemoteControl`)
+
+| UITouch value | CoreDevice HID | WDA (XR) | Finger (XR) |
+|---|---|---|---|
+| `majorRadius` | **3335.00 pt**, every sample | 24.19 | 40.11 |
+| `majorRadiusTolerance` | **0.00** | 0.00 | 6.69 |
+| `type` | direct | direct | direct |
+| `force` / `maximumPossibleForce` | none / 0 (the SE3 has no pressure sensor) | – | none |
+| altitude / azimuth | 1.571 / 0 | | |
+| coalesced touches per sample | 1–2 (126 total, 0 duplicates) | | |
+| predicted touches | on 80 % of moves | | |
+| sample cadence (coalesced) | median 8.47 ms (6.3–9.4), 2 % exact multiples | | |
+
+Bench scorecard (strict `ble` thresholds, finger reference = the XR finger recording):
+**fail** `radius-range` (3335 vs 34–46 pt), **fail** `tolerance` (0 %), **fail** `mice` (1),
+fail `swipe-speed`/`swipe-curvature` (swipe planner, not the transport); pass cadence-exact,
+coalesced-duplicates, predicted-share, touch-type, tap-down, action-gaps, accessibility-reads, screen-captured.
+
+The 58-byte mainTouchscreen report carries no size or pressure field that pymobiledevice3 knows about;
+iOS fills `majorRadius` with 3335 pt (larger than the screen), which is a stronger tell than WDA's 24.19.
+Not investigated further in this step.
+
+### Timing
+
+The helper's send offsets were within 0.21 ms of plan (max `lateMs`). On the phone, the samples arrive
+at the jittered ~8.3 ms grid the timeline asks for (median 8.47 ms); the tap length recorded by the app
+matched the plan to < 1 ms (e.g. planned 70/77/84/91/98 ms → recorded 70.8/77.6/84.3/91.2/98.2 ms).
+The Mac and phone clocks differ by 0.1–0.5 s between runs, so absolute delivery latency could not be measured.
+
+### ScreenGuard over a session (AssistiveTouch off)
+
+| Phase | `screen_isCaptured` / `scene_captureState` | `hid_devices` mice | `uplink_egress` | `loopback_traffic` / `uplink_strong_candidate` | verdict |
+|---|---|---|---|---|---|
+| idle, nothing connected | false / inactive | 0* | normal | normal / no | CLEAR* |
+| HID service connected, idle 60 s | false / inactive | **+1** | normal | normal / no | **SUSPICIOUS** |
+| burst: 8 taps + 5 swipes | false / inactive | +1 | normal | normal / no | SUSPICIOUS |
+| HID closed | false / inactive | back to 0* | normal | normal / no | CLEAR* |
+| DVT screenshots (1 every ~2 s) | false / inactive | 0 | **tunnel ~180–190 KB/s per shot (dev tunnel utun)** | normal / no | **SUSPICIOUS** |
+| CoreDevice screen-capture shots | false / inactive | 0 | **tunnel ~180–195 KB/s per shot** | normal / no | SUSPICIOUS |
+| 1 s after the last shot | false / inactive | 0 | normal | normal / no | CLEAR |
+
+- The HID service alone never sets `isCaptured`/`sceneCaptureState`. The only HID tell is the GCMouse.
+- Each screenshot, from either channel, sends a ~180 KB burst over the developer tunnel, and ScreenGuard sees it
+  as `uplink_egress` (weak), so the verdict flips to SUSPICIOUS for as long as screenshots go on. Pure HID traffic
+  didn't trip it.
+- \* In the second run (after the user turned AssistiveTouch off), an extra mouse showed before and after the
+  run (mice 1 → 2 while connected → 1), and no process on this Mac was holding a HID helper. Its source is unknown
+  (a leftover session on the phone, or another client).
+
+### Visible artifacts
+
+| Artifact | Source |
+|---|---|
+| Grey pointer dot at (375, 1000) px | **AssistiveTouch's pointer for the CoreDevice mouse.** With AssistiveTouch on (it was on, with "Always Show Menu", probably left by earlier BLE work), the dot showed while the HID service was connected and lingered a few seconds after. After the user turned AssistiveTouch off, connecting shows no dot. |
+| Floating button top left | AssistiveTouch's menu button ("Always Show Menu"); gone with AssistiveTouch off. Farm Bench's `UIAccessibility.isAssistiveTouchRunning` and ScreenGuard's `assistive_tech` both said off/none while it was on. |
+| Purple status bar with a screen icon | In every screenshot from both channels, with or without the HID service, including the first one after a long idle. Screenshots alone can't tell whether it is shown only while capturing or for the whole developer session. Apps can't read the status bar. |
+
+With AssistiveTouch off, typing "wallpaper" in Settings search over the CoreDevice backend came out exact:
+the `iphone750-en-qwerty-light` reference still matches without the dot (no recalibration needed).
+
+### The touchscreenGesture surface (the GCMouse)
+
+- While a client is connected, dtuhidd registers five surfaces: 257 touchscreen (Digitizer), 512 keyboard,
+  1026 mainScreenButtons, 1280 avpCustom, and **1281 "CoreDevice touchscreenGesture"**: usage page 1 / usage 2
+  (Generic Desktop Mouse), `DeviceTypeHint: Trackpad`, `_CoreDevice_suppressMousePointer: true`. That surface is
+  the GCMouse. dtuhidd (DDI) holds a "pointer hide assertion" for it, which hides the system pointer but not
+  AssistiveTouch's.
+- The universalhidservice protocol pymobiledevice3 knows has no way to leave 1281 unregistered. A guessed
+  `disconnect` request makes dtuhidd reset the stream.
+- Opening the service only around each gesture: connecting takes 40–45 ms (closing < 1 ms), and mice toggles
+  0 → 1 → 0 around every gesture (21 changes over 10 gestures), so the GCMouse becomes a flicker that lines up
+  with each touch. All 10 + 10 gestures landed with or without a 150 ms settle. Twice during these runs, Farm Bench
+  lost the foreground to Settings 2–4 s after a gesture (once with two swipes not delivered), but this didn't
+  happen again in two more runs or in connect-only cycles, so the cause is unknown. No helper option was added.
+
+### Not done
+
+- Contact size fields in the HID report: not pursued.
+- Taps after a phone reboot with no stream ever opened: not done (no reboot allowed without a passcode on file).
