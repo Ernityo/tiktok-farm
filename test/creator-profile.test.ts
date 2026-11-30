@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { bottomBarFromWords, findCreatorName, profileHeaderFromWords, readProfileScreenshot } from '../src/tiktok/creator-profile.js';
+import { bottomBarFromWords, cleanHandle, findCreatorName, profileHeaderFromWords, readProfileScreenshot } from '../src/tiktok/creator-profile.js';
 import type { OcrWord } from '../src/tiktok/ocr.js';
 
 // Name lines measured on the fixtures (points, iPhone XR at 2×).
@@ -96,4 +96,11 @@ test('the header words: the stats row makes a profile, Message means following',
     // No handle, or only one label: not a profile.
     assert.equal(profileHeaderFromWords(['Suivis', 'Followers', "J'aime"].map(word)).profile, false);
     assert.equal(profileHeaderFromWords(['@someone', 'Followers', 'Pour', 'toi'].map(word)).profile, false);
+});
+
+test('a handle drops characters a handle cannot hold', () => {
+    assert.equal(cleanHandle('@vtc2nuité63'), '@vtc2nuit63');
+    assert.equal(cleanHandle('@nadimf1é '), '@nadimf1');
+    assert.equal(cleanHandle('@histoiresfruitees_'), '@histoiresfruitees_');
+    assert.equal(cleanHandle('@lenny.azais,'), '@lenny.azais');
 });

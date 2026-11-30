@@ -24,6 +24,9 @@
       "expect": {
         "keyboard": "closed"
       },
+      "next": {
+        "swipeDown": "facebook-reels-reel-count-two-lines"
+      },
       "source": {
         "fixture": "test/fixtures/comment-sheet/facebook-empty.jpg"
       },
@@ -347,6 +350,14 @@
             40,
             40
           ]
+        },
+        "follow": {
+          "box": [
+            254,
+            774,
+            70,
+            28
+          ]
         }
       },
       "expect": {
@@ -354,6 +365,9 @@
         "shop": false,
         "noControls": false,
         "translated": false
+      },
+      "next": {
+        "comment": "facebook-comment-sheet-empty"
       },
       "source": {
         "fixture": "test/fixtures/facebook-reels/reel-count-two-lines.png"
@@ -693,6 +707,9 @@
       },
       "expect": {
         "keyboard": "closed"
+      },
+      "next": {
+        "swipeDown": "instagram-reels-reel-busy"
       },
       "source": {
         "fixture": "test/fixtures/comment-sheet/instagram-empty.jpg"
@@ -1131,6 +1148,9 @@
         "progress": 0.169,
         "reelId": "Reel de laurence.trochu"
       },
+      "next": {
+        "comment": "instagram-comment-sheet-empty"
+      },
       "source": {
         "fixture": "test/fixtures/instagram-reels/reel-busy.jpg"
       },
@@ -1232,6 +1252,9 @@
         "shop": false,
         "progress": 0.175,
         "reelId": "Reel de gino_corleone_"
+      },
+      "next": {
+        "like": "instagram-reels-reel-liked-synthetic"
       },
       "source": {
         "fixture": "test/fixtures/instagram-reels/reel-progress-17.jpg"
@@ -1805,6 +1828,71 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-ads/tiktok-shop-promo.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
+    },
+    {
+      "id": "tiktok-comment-sheet-empty",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "tiktok/comment-sheet-empty.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "textBox": {
+          "box": [
+            72,
+            843.5,
+            174.5,
+            13.5
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "closed"
+      },
+      "next": {
+        "swipeDown": "tiktok-full-feed-coconut"
+      },
+      "source": {
+        "file": ".wda/tiktok-new/tiktok-comment-sheet-empty.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
+    },
+    {
+      "id": "tiktok-comment-sheet-typed",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "comment-sheet",
+      "image": "tiktok/comment-sheet-typed.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "send": {
+          "box": [
+            355.5,
+            555,
+            40,
+            32
+          ]
+        }
+      },
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light-nobar/lower"
+      },
+      "source": {
+        "file": ".wda/tiktok-new/tiktok-comment-sheet-typed.png"
       },
       "verified": {
         "by": "user",
@@ -2888,6 +2976,9 @@
         "shop": false,
         "noControls": false
       },
+      "next": {
+        "profile": "tiktok-full-profile-not-following"
+      },
       "source": {
         "file": ".wda/doomscroll-debug/008-video4-detect.png"
       },
@@ -2956,6 +3047,9 @@
         "shop": false,
         "noControls": false,
         "progress": 0.028
+      },
+      "next": {
+        "comment": "tiktok-comment-sheet-empty"
       },
       "source": {
         "file": ".wda/doomscroll-debug/025-video11-detect.png"
@@ -3387,6 +3481,133 @@
       }
     },
     {
+      "id": "tiktok-full-profile-following",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "creator-profile",
+      "image": "tiktok/full-profile-following.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "video1": {
+          "box": [
+            4,
+            462,
+            130,
+            170
+          ]
+        },
+        "video2": {
+          "box": [
+            142,
+            462,
+            130,
+            170
+          ]
+        },
+        "video3": {
+          "box": [
+            280,
+            462,
+            130,
+            170
+          ]
+        },
+        "back": {
+          "box": [
+            9,
+            50,
+            40,
+            40
+          ]
+        }
+      },
+      "expect": {
+        "handle": "@nadimf16",
+        "following": true
+      },
+      "next": {
+        "back": "tiktok-full-feed-cockroach"
+      },
+      "source": {
+        "file": ".wda/tiktok-new/tiktok-full-profile-following.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
+    },
+    {
+      "id": "tiktok-full-profile-not-following",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "creator-profile",
+      "image": "tiktok/full-profile-not-following.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "follow": {
+          "box": [
+            47,
+            220,
+            100,
+            36
+          ]
+        },
+        "video1": {
+          "box": [
+            4,
+            543,
+            130,
+            170
+          ]
+        },
+        "video2": {
+          "box": [
+            142,
+            543,
+            130,
+            170
+          ]
+        },
+        "video3": {
+          "box": [
+            280,
+            543,
+            130,
+            170
+          ]
+        },
+        "back": {
+          "box": [
+            9,
+            50,
+            40,
+            40
+          ]
+        }
+      },
+      "expect": {
+        "handle": "@vtc2nuit63",
+        "following": false
+      },
+      "next": {
+        "follow": "tiktok-full-profile-following",
+        "back": "tiktok-full-feed-cockroach"
+      },
+      "source": {
+        "file": ".wda/tiktok-new/tiktok-full-profile-not-following.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
+    },
+    {
       "id": "tiktok-full-shop-promo",
       "app": "tiktok",
       "device": "iphone-xr",
@@ -3406,6 +3627,28 @@
         "file": ".wda/detect-check-1795595277726-raw.png"
       },
       "note": "Uncut original. Full version of: tiktok-ads-shop-promo, tiktok-feed-shop-promo.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
+    },
+    {
+      "id": "tiktok-keyboard-comment",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "keyboard",
+      "image": "tiktok/keyboard-comment.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "keyboard": "iphone828-fr-azerty-light-nobar/upper"
+      },
+      "source": {
+        "file": ".wda/tiktok-new/tiktok-keyboard-comment.png"
+      },
       "verified": {
         "by": "user",
         "at": "2026-11-30"

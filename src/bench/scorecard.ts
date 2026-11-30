@@ -11,6 +11,7 @@
 import type { ReplayGesture, ReplayResults, ReplaySample } from './replay-results.js';
 import { curvature, peakSpeed, radiusSet, radiusVariation, speed, type FingerReference, type FingerSource } from './finger-reference.js';
 import { matchFarmTouches, type TouchMatch, type TouchRequest } from './touch-match.js';
+import { actionOutcomes, type ActionOutcome, type FarmActions, type ScriptedRunPlan } from './action-plan.js';
 
 export const BACKENDS = ['wda', 'ble', 'coredevice'] as const;
 export type Backend = (typeof BACKENDS)[number];
@@ -298,6 +299,8 @@ export interface FarmRow {
     comment?: string;
     /** The frame's capture time, ms. */
     grabMs?: number;
+    /** What the farm did on it (liked, saved, followed, commented). */
+    done?: FarmActions;
 }
 
 /** The farm's decision on a row, in the bench's words. */
@@ -642,6 +645,7 @@ export function actionLatencies(results: ReplayResults, touches: readonly TouchT
     const byIndex = new Map(results.gestures.map((gesture) => [gesture.index, gesture]));
     const out: ActionLatency[] = [];
     touches.forEach((touch, touchIndex) => {
+        if (touch.typing) return;
         const gesture = match.pairs
             .filter((pair) => pair.touch === touchIndex)
             .map((pair) => byIndex.get(pair.gesture)!)
@@ -710,6 +714,8 @@ export interface ScorecardInput {
     /** Checks from outside (the offline suite). */
     extraChecks?: readonly Check[];
     thresholds?: BenchThresholds;
+    /** The scripted run's plan: each planned action is checked against what the farm did. */
+    plan?: ScriptedRunPlan;
 }
 
 export interface Scorecard {
@@ -725,6 +731,8 @@ export interface Scorecard {
         fingerSwipes?: Array<{ speed: number; curvature: number }>;
     };
     latencies: ActionLatency[];
+    /** Planned / done per action (scripted runs only). */
+    actions?: ActionOutcome[];
     /** Which gestures the farm made; the others (a person's finger) are listed, never scored. */
     touchMatch: TouchMatch;
     checks: Check[];
@@ -745,6 +753,9 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
     const swipes = scoreSwipes(farmResults);
     const typing = scoreTyping(results, input.rows);
     const decisions = scoreDecisions(input.rows, input.labels);
+    const actions = input.plan ? actionOutcomes(input.plan, input.rows, typingSessions(results).map((session) => session.text)) : undefined;
+    const planned = actions?.filter((entry) => entry.planned) ?? [];
+    const plannedDone = planned.filter((entry) => entry.done).length;
     const stats = touchStats(farmResults);
     const latencies = actionLatencies(results, input.touches ?? [], touchMatch);
     const foreignCount = touchMatch.notFromFarm.length;
@@ -788,6 +799,12 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
             value: typing.length ? `${exactTyped}/${typing.length}` : 'no comment this run', expected: 'every comment exactly as meant',
             pass: typing.length ? exactTyped === typing.length : undefined,
         },
+        ...(actions ? [{
+            id: 'planned-actions', section: 'actions' as const, label: 'Planned actions done',
+            value: `${plannedDone}/${planned.length}${planned.length - plannedDone ? ` (missing: ${planned.filter((entry) => !entry.done).map((entry) => entry.action).join(', ')})` : ''}; ${actions.length - planned.length} not possible with these screens`,
+            expected: 'every planned action (not possible: shown only)',
+            pass: planned.length ? plannedDone === planned.length : undefined,
+        }] : []),
         {
             id: 'decisions', section: 'decisions', label: 'Decisions match the labels',
             value: `${decided}/${judged.length} (${input.rows.length - judged.length} videos not matched to a screen)`,
@@ -819,6 +836,7 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
     put('swipePageRate', swipeRate);
     put('typedExactRate', typing.length ? exactTyped / typing.length : undefined);
     put('decisionMatchRate', judged.length ? decided / judged.length : undefined);
+    put('plannedActionsDoneRate', planned.length ? plannedDone / planned.length : undefined);
     put('captureP90Ms', quantile((input.captures ?? []).map((capture) => capture.endedAt - capture.startedAt), 0.9));
     put('actionOverheadP90Ms', quantile(latencies.map((latency) => latency.overheadMs), 0.9));
     put('realismPassed', checks.filter((check) => check.section === 'realism' && check.status === 'pass').length);
@@ -846,6 +864,7 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
             fingerSwipes: (reference.swipePoints ?? []).map((point) => ({ speed: round(point.speed, 3), curvature: round(point.curvature, 4) })),
         },
         latencies,
+        ...(actions ? { actions } : {}),
         touchMatch,
         checks,
         metrics,

@@ -23,6 +23,7 @@ import { readReelProgress } from '../facebook/reels-progress.js';
 import { INSTAGRAM_COMMENT_SHEET } from '../instagram/comment.js';
 import { readReelScreenshot } from '../instagram/reels-screen.js';
 import { readOwnProfile } from '../tiktok/account.js';
+import { TIKTOK_COMMENT_SHEET } from '../tiktok/comment.js';
 import { adFromWords, detectAd, readCaptionWords } from '../tiktok/ad-detection.js';
 import { findCreatorName, readProfileScreenshot } from '../tiktok/creator-profile.js';
 import { detectEngagementControls } from '../tiktok/engagement-controls.js';
@@ -110,7 +111,7 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
     let screen = input.screen;
 
     if (input.kind === 'comment-sheet' || input.kind === 'keyboard') {
-        const spec = input.app === 'facebook' ? FACEBOOK_COMMENT_SHEET : INSTAGRAM_COMMENT_SHEET;
+        const spec = input.app === 'facebook' ? FACEBOOK_COMMENT_SHEET : input.app === 'tiktok' ? TIKTOK_COMMENT_SHEET : INSTAGRAM_COMMENT_SHEET;
         const [words, keyboard, pixels] = await Promise.all([
             readSheetWords(input.image),
             readKeyboardScreenshot(input.image, await keyboardReferences(), scale),
@@ -118,7 +119,7 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
         ]);
         const placeholder = findPlaceholder(words, spec.placeholder, scale);
         if (placeholder) controls.textBox = { box: boxAround({ x: placeholder.x + placeholder.width / 2, y: placeholder.y + placeholder.height / 2 }, placeholder.width, placeholder.height, device) };
-        const send = findSendButton(pixels.data, pixels.info.width, pixels.info.height, pixels.info.channels, scale);
+        const send = findSendButton(pixels.data, pixels.info.width, pixels.info.height, pixels.info.channels, scale, spec.sendColour);
         // findSendButton answers in pixels.
         if (send) controls.send = { box: box({ x: send.x / scale, y: send.y / scale }, 'sendButton') };
         expect.keyboard = keyboard.state === 'matched' ? `${keyboard.match.reference.name}/${keyboard.match.layer.name}` : keyboard.state;

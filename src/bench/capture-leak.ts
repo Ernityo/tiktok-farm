@@ -17,6 +17,8 @@ import path from 'node:path';
 
 import sharp from 'sharp';
 
+import { findKeyRows } from '../devices/screen-keyboard.js';
+
 import { fingerprint, matchFingerprint, type ScreenPrint } from './fingerprint.js';
 import type { ReplayResults } from './replay-results.js';
 import type { Scenario } from './scenario.js';
@@ -37,6 +39,12 @@ export const PIXEL_THRESHOLD = 48;
 export const LEAK_SHARE = 0.3;
 /** Margin (ms) around a tap and the next screen change, for clock differences between the Mac and the phone. */
 const TIME_MARGIN_MS = 300;
+
+/** Regions this close above the keyboard's first key row (pixels) count as covered too (its top edge). */
+const KEYBOARD_MARGIN_PX = 40;
+/** The bottom strip (points, full width) holding the counter, and the share of it that changes when something covers it. */
+const BOTTOM_STRIP_PT = 66;
+const COVERED_STRIP_SHARE = 0.5;
 
 export interface RawImage { data: Buffer; width: number; height: number; channels: number }
 
@@ -144,8 +152,18 @@ export async function checkCaptureLeaks(input: {
         if (!candidates.length) continue;
         matchedCaptures += 1;
         const shot = await rawImage(capture.image, size);
+        // The iOS keyboard (a comment being typed) covers the bottom of the screen, where the counter
+        // and the comment box's tap dot are: those spots show the keyboard, not a drawing.
+        let coveredFromPx = findKeyRows(shot, scale)?.top;
+        // A keyboard still sliding in or out has no full key rows yet: it changes the whole bottom
+        // strip, where a leaked counter or dot changes only its own small box.
+        if (coveredFromPx === undefined) {
+            const strip: [number, number, number, number] = [0, size.height - BOTTOM_STRIP_PT * scale, size.width, BOTTOM_STRIP_PT * scale];
+            if (Math.min(...candidates.map((source) => changedShare(shot, source, strip))) > COVERED_STRIP_SHARE) coveredFromPx = strip[1];
+        }
         const measure = (kind: LeakRegion['kind'], box: [number, number, number, number], gesture?: number) => {
             const pixels: [number, number, number, number] = [box[0] * scale, box[1] * scale, box[2] * scale, box[3] * scale];
+            if (coveredFromPx !== undefined && pixels[1] + pixels[3] > coveredFromPx - KEYBOARD_MARGIN_PX) return;
             const share = Math.min(...candidates.map((source) => changedShare(shot, source, pixels)));
             regions.push({
                 kind, screenId: match.id, capture: index, box, changedShare: Math.round(share * 1000) / 1000, leaked: share > LEAK_SHARE,

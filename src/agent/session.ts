@@ -202,6 +202,8 @@ export interface AgentAppAdapter {
      * AppStuckError when the feed can't be brought back. Apps without it never comment.
      */
     comment?(context: AppContext, text: string): Promise<{ verified: boolean; durationMs?: number; steps?: Record<string, number> }>;
+    /** `comment` is used only when the session is started with `comments: true` (TikTok: its sheet is not confirmed yet). */
+    readonly commentsOptIn?: boolean;
     /**
      * Follows the creator of the video on screen and comes back to it in the
      * feed. 'plus': the small + under their avatar. 'profile': open their
@@ -267,6 +269,8 @@ export interface StartOptions {
     follows?: number;
     /** Never comment, even on apps that can. */
     noComments?: boolean;
+    /** Turns comments on for apps that only comment when asked (`commentsOptIn`: TikTok). `noComments` still wins. */
+    comments?: boolean;
     /** Search once, part-way through the session. */
     search?: SearchDetour;
     /** Extra fields written to session.json and summary.json (e.g. the warm-up day and phase). */
@@ -299,6 +303,19 @@ export interface BenchSessionOptions {
      * Unset = the phone's own profile, as before.
      */
     coordinateProfile?: string;
+    /**
+     * Carry out the plan's likes, saves, comments and follows as given (Farm Bench's
+     * scripted decider plans each action once): no random drops, no rate, warm-up or
+     * spacing limits, follows not paced over the session (up to `follows`), and the
+     * plan's `followHow`. The model's runs leave it off.
+     */
+    exactPlan?: boolean;
+    /**
+     * Opens the app context instead of connectApp. Only the bench's dry-run
+     * tests set it: a fake Farm Bench that shows the scenario's images and plays
+     * the touches back. Real bench runs leave it unset.
+     */
+    connect?(device: RegisteredDevice, bundleId: string): Promise<AppContext>;
 }
 
 /** The phone as the session drives it: its devices.json entry, with the bench's backend over its own when one is given. */
@@ -812,7 +829,7 @@ export class AgentSession {
         readonly niche: Niche,
         readonly personality: Personality,
         private readonly swipeStyle: SwipeProfile | undefined,
-        private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'search' | 'meta' | 'source'> & { lengthMs: number; bench?: boolean },
+        private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'comments' | 'search' | 'meta' | 'source'> & { lengthMs: number; bench?: boolean; exactPlan?: boolean },
     ) {
         if (account && adapter.ensureAccount) this.accountCheckAfter = 1 + Math.floor(Math.random() * 2);
         this.swipes = swipeStyle ? new SwipeGenerator(swipeStyle, Math.random, adapter.minSwipeTravel) : undefined;
@@ -826,11 +843,13 @@ export class AgentSession {
     /** Follows allowed by now, paced over the session; 0 when the session doesn't follow. */
     private followsAllowed(): number {
         if (!this.adapter.follow || !this.extras.follows) return 0;
+        if (this.extras.exactPlan) return this.extras.follows;
         return followAllowance(this.extras.follows, (Date.now() - this.startedAt) / this.extras.lengthMs);
     }
 
     private canComment(): boolean {
-        return Boolean(this.adapter.comment) && !this.extras.noComments;
+        if (!this.adapter.comment || this.extras.noComments) return false;
+        return !this.adapter.commentsOptIn || this.extras.comments === true;
     }
 
     get app(): AgentApp {
@@ -856,7 +875,9 @@ export class AgentSession {
 
         const swipeStyle = resolveSwipeStyle(options.swipeStyle, coordinateProfile(device));
         console.log(`[agent] opening ${adapter.label}`);
-        const connected = await connectApp(device, adapter.bundleId, { launch: steps.relaunch });
+        const connected = options.bench?.connect
+            ? await options.bench.connect(device, adapter.bundleId)
+            : await connectApp(device, adapter.bundleId, { launch: steps.relaunch });
         const context = options.bench?.wrapContext?.(connected) ?? connected;
         try {
             if (steps.openFeed) await adapter.openFeed?.(context);
@@ -883,8 +904,8 @@ export class AgentSession {
             const session = new AgentSession(
                 adapter, context, Date.now() + lengthMs, logDirectory, account, niche, options.personality, swipeStyle,
                 {
-                    lengthMs, goal: options.goal, follows: options.follows, noComments: options.noComments, search: options.search,
-                    meta: options.meta, source: options.source, bench: options.bench !== undefined,
+                    lengthMs, goal: options.goal, follows: options.follows, noComments: options.noComments, comments: options.comments, search: options.search,
+                    meta: options.meta, source: options.source, bench: options.bench !== undefined, exactPlan: options.bench?.exactPlan === true,
                 },
             );
             return { session, observation: await session.observe(Date.now()) };
@@ -1103,8 +1124,9 @@ export class AgentSession {
             this.advancedOnItsOwn = false;
             const decidedAt = Date.now();
             const canSave = this.adapter.canSave;
+            const exact = this.extras.exactPlan === true;
             const supported = {
-                ...plan, ...(canSave ? {} : { save: false }), ...(this.canComment() && this.commentsWarm() ? {} : { comment: null }),
+                ...plan, ...(canSave ? {} : { save: false }), ...(this.canComment() && (exact || this.commentsWarm()) ? {} : { comment: null }),
                 ...(plan.follow && plan.watch === 'full' && this.follows < this.followsAllowed() ? {} : { follow: false }),
                 // Possibly the wrong account until it has been checked.
                 ...(this.accountCheckAfter !== undefined ? { likeAtMs: null, save: false, comment: null, follow: false } : {}),
@@ -1112,7 +1134,7 @@ export class AgentSession {
             const timed = timePlan(supported, this.personality, {
                 judged: this.decisionMs.length, likes: this.likes, saves: this.saves, comments: this.comments,
                 ...(this.lastCommentAt !== undefined ? { lastCommentAt: this.lastCommentAt } : {}),
-            });
+            }, Math.random, { keepPlanned: exact });
             this.decisionMs.push(decidedAt - video.observedAt);
             if (logExtra.auto === undefined) this.timeToDecisionMs.push(decidedAt - video.arrivedAt);
             const actionSpans: NonNullable<VideoSpans['actions']> = [];
@@ -1211,7 +1233,7 @@ export class AgentSession {
             }
             // After the watch, like someone who decides at the end: follow the creator.
             const followStart = Date.now();
-            const followed = supported.follow && !isAd ? await this.followCreator() : undefined;
+            const followed = supported.follow && !isAd ? await this.followCreator(supported.followHow) : undefined;
             const followEnd = Date.now();
             if (followed) this.advancedOnItsOwn = false;
             if (plan.watch === 'skip') {
@@ -1361,9 +1383,10 @@ export class AgentSession {
     }
 
     /** Follows the video's creator; a failure is logged and the session goes on, AppStuckError stops it. */
-    private async followCreator(): Promise<{ how: FollowHow; verified?: boolean; profileVideos?: number; ms?: number; error?: string }> {
+    private async followCreator(asked?: FollowHow): Promise<{ how: FollowHow; verified?: boolean; profileVideos?: number; ms?: number; error?: string }> {
         const modes = this.adapter.followModes ?? ['plus', 'profile'];
-        const preferred: FollowHow = Math.random() < PROFILE_FOLLOW_CHANCE ? 'profile' : 'plus';
+        // The plan names the way only on Farm Bench (the scripted decider); otherwise it's a draw.
+        const preferred: FollowHow = asked ?? (Math.random() < PROFILE_FOLLOW_CHANCE ? 'profile' : 'plus');
         const how: FollowHow = modes.includes(preferred) ? preferred : modes[0]!;
         try {
             const { verified, profileVideos, durationMs } = await this.adapter.follow!(this.context, how);

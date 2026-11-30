@@ -5,6 +5,8 @@
 // left to put between them. Profiles, comment sheets and keyboards are never
 // swiped to: they are only in the scenario when a screen in the order links to
 // them (a `next` link), and so are other link targets (a liked version).
+// Two screens of the same Instagram Reel (expect.reelId) are never next to
+// each other.
 //
 // Seeded: the same screens and seed give the same order every run.
 
@@ -18,6 +20,8 @@ export interface FeedScreen {
     /** expect.isAd */
     isAd?: boolean;
     next?: Record<string, string>;
+    /** expect.reelId: Instagram's "Reel de <account>" (several screens can be the same Reel at other moments). */
+    reelId?: string;
 }
 
 export type FeedRole = 'video' | 'ad' | 'break' | 'linked-only';
@@ -74,8 +78,10 @@ export function feedOrder(screens: readonly FeedScreen[], seed = DEFAULT_FEED_SE
     const random = seededRandom(seed);
     const ids = new Set(screens.map((screen) => screen.id));
     // A screen another screen links to by a button (a liked version, a comment sheet) is a state of that screen, not a feed item.
+    // Links out of a profile, comment sheet or keyboard lead back to the video they were opened from: that stays a feed item.
     const linkTargets = new Set<string>();
     for (const screen of screens) {
+        if (feedRole(screen) === 'linked-only') continue;
         for (const [action, target] of Object.entries(screen.next ?? {})) {
             if (!FEED_LINKS.has(action) && ids.has(target) && target !== screen.id) linkTargets.add(target);
         }
@@ -109,6 +115,8 @@ export function feedOrder(screens: readonly FeedScreen[], seed = DEFAULT_FEED_SE
         });
     }
 
+    separateSameReel(order, new Map(screens.map((screen) => [screen.id, screen])));
+
     // Screens reached by a link from the order (and from those, and so on).
     const byId = new Map(screens.map((screen) => [screen.id, screen]));
     const reached = new Set(order);
@@ -130,4 +138,40 @@ export function feedOrder(screens: readonly FeedScreen[], seed = DEFAULT_FEED_SE
             : 'only reached through a link, and no screen in the feed links to it',
     }));
     return { order, linked, dropped };
+}
+
+/**
+ * Two screens of the same Reel one after the other look, to the session, like
+ * a swipe that didn't move the feed on (same caption, same "Reel de …"): it
+ * would swipe again and skip the next screen unseen. Swaps the second one (or
+ * else the first) with the nearest screen of the same role, later ones first,
+ * where neither of the two then sits next to its own Reel. Only Instagram labels `reelId`; other
+ * orders are unchanged.
+ */
+export function separateSameReel(order: string[], byId: ReadonlyMap<string, FeedScreen>): void {
+    const reelAt = (index: number) => (index >= 0 && index < order.length ? byId.get(order[index]!)?.reelId : undefined);
+    const clash = (index: number) => {
+        const own = reelAt(index);
+        return own !== undefined && (reelAt(index - 1) === own || reelAt(index + 1) === own);
+    };
+    /** Swaps the screen at `at` with the nearest one of the same role (later ones first) that leaves neither next to its own Reel. */
+    const moveAway = (at: number): boolean => {
+        const role = feedRole(byId.get(order[at]!)!);
+        const candidates = [
+            ...Array.from({ length: order.length - at - 1 }, (_, k) => at + 1 + k),
+            ...Array.from({ length: at }, (_, k) => at - 1 - k),
+        ];
+        for (const j of candidates) {
+            const other = byId.get(order[j]!)!;
+            if (feedRole(other) !== role || other.reelId === reelAt(at)) continue;
+            [order[at], order[j]] = [order[j]!, order[at]!];
+            if (!clash(at) && !clash(j)) return true;
+            [order[at], order[j]] = [order[j]!, order[at]!];
+        }
+        return false;
+    };
+    for (let i = 1; i < order.length; i++) {
+        if (reelAt(i) === undefined || reelAt(i) !== reelAt(i - 1)) continue;
+        if (!moveAway(i)) moveAway(i - 1);
+    }
 }
