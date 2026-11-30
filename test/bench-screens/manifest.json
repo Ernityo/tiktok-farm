@@ -24,11 +24,15 @@
       "expect": {
         "keyboard": "closed"
       },
+      "next": {
+        "swipeDown": "facebook-reels-reel-count-two-lines"
+      },
       "source": {
         "fixture": "test/fixtures/comment-sheet/facebook-empty.jpg"
       },
-      "next": {
-        "swipeDown": "facebook-reels-reel-count-two-lines"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -354,11 +358,15 @@
         "noControls": false,
         "translated": false
       },
+      "next": {
+        "comment": "facebook-comment-sheet-empty"
+      },
       "source": {
         "fixture": "test/fixtures/facebook-reels/reel-count-two-lines.png"
       },
-      "next": {
-        "comment": "facebook-comment-sheet-empty"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -692,11 +700,15 @@
       "expect": {
         "keyboard": "closed"
       },
+      "next": {
+        "swipeDown": "instagram-reels-reel-busy"
+      },
       "source": {
         "fixture": "test/fixtures/comment-sheet/instagram-empty.jpg"
       },
-      "next": {
-        "swipeDown": "instagram-reels-reel-busy"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1128,11 +1140,15 @@
         "progress": 0.169,
         "reelId": "Reel de laurence.trochu"
       },
+      "next": {
+        "comment": "instagram-comment-sheet-empty"
+      },
       "source": {
         "fixture": "test/fixtures/instagram-reels/reel-busy.jpg"
       },
-      "next": {
-        "comment": "instagram-comment-sheet-empty"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1229,11 +1245,15 @@
         "progress": 0.175,
         "reelId": "Reel de gino_corleone_"
       },
+      "next": {
+        "like": "instagram-reels-reel-liked-synthetic"
+      },
       "source": {
         "fixture": "test/fixtures/instagram-reels/reel-progress-17.jpg"
       },
-      "next": {
-        "like": "instagram-reels-reel-liked-synthetic"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
