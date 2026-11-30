@@ -81,6 +81,16 @@ export interface BleCalibration {
     gainPerUnit?: number;
     /** How the offset applies to diagonal reports (see the header). Default 'vector'. */
     gainModel?: BleGainModel;
+    /**
+     * Multiplier on the model for planned multi-report moves (curved, varied report sizes, ease-in/out). Constant
+     * same-size reports follow the model exactly, but whole planner moves landed 5.4 % short on the 11 Pro Max
+     * (gain probe 2026-11-30: ratio 0.937-0.954), so plans aim with this. Default 1; written by
+     * npm run ble:gain-probe -- --write.
+     */
+    planGain?: number;
+    /** Extra movement of the first report after the pointer has been still >= ~1 s, points, along that report
+     * (gain probe: +4.3 pt for one 12-unit report after 1.5 s). Default 0; written by ble:gain-probe --write. */
+    restBonusPt?: number;
 }
 
 export type ResolvedBleCalibration = Required<BleCalibration>;
@@ -95,6 +105,8 @@ export const DEFAULT_BLE_CALIBRATION: ResolvedBleCalibration = {
     homeY: -0.35,
     minStep: 8,
     gainModel: 'vector',
+    planGain: 1,
+    restBonusPt: 0,
 };
 
 /** Points one linear report of length (or component) `s` units moves. */
@@ -152,7 +164,16 @@ export interface PointerMoveOptions {
     tolerancePt?: number;
     /** Chance of overshooting the target by 1-4 pt on longer moves before settling back. Default 0.25. */
     overshootChance?: number;
+    /** The pointer has been still >= BLE_REST_MS: the first report moves restBonusPt further. */
+    fromRest?: boolean;
+    /** Longest gap between two reports inside a move, ms (never below the floor). Default 28: from ~35 ms gaps
+     * iOS moves the pointer more per report (gain probe: x1.19-1.21 at 50 ms), outside the calibrated regime. */
+    maxGapMs?: number;
 }
+
+/** Still for at least this long counts as "from rest" (gain probe: bonus measured after 1.5 s). */
+export const BLE_REST_MS = 1000;
+export const DEFAULT_MAX_GAP_MS = 28;
 
 export const DEFAULT_REPORT_INTERVAL_MS = 17;
 const DEFAULT_TOLERANCE_PT = 0.5;
@@ -168,6 +189,8 @@ export function resolveCalibration(calibration: BleCalibration): ResolvedBleCali
         minStep: 8,
         gainModel: 'vector',
         gainPerUnit: 1,
+        planGain: 1,
+        restBonusPt: 0,
         ...calibration,
     };
     const ok =
@@ -176,6 +199,8 @@ export function resolveCalibration(calibration: BleCalibration): ResolvedBleCali
         Number.isInteger(cal.minStep) && Number.isInteger(cal.maxStep) &&
         cal.gainPerUnit * cal.minStep > cal.offsetPt && cal.minStep < cal.maxStep && cal.maxStep <= 127 &&
         Number.isFinite(cal.homeX) && Number.isFinite(cal.homeY) &&
+        Number.isFinite(cal.planGain) && cal.planGain >= 0.5 && cal.planGain <= 1.5 &&
+        Number.isFinite(cal.restBonusPt) && cal.restBonusPt >= 0 && cal.restBonusPt <= 20 &&
         (cal.gainModel === 'vector' || cal.gainModel === 'axis');
     if (!ok) throw new RangeError(`invalid BLE calibration ${JSON.stringify(calibration)}`);
     return cal;
@@ -228,13 +253,35 @@ function legal(cal: ResolvedBleCalibration, dx: number, dy: number): boolean {
     return component(dx) && component(dy) && (dx !== 0 || dy !== 0) && Math.hypot(dx, dy) <= cal.maxStep;
 }
 
-/** Predicted positions after each report, starting from `from`. */
-export function predictPositions(calibration: BleCalibration, from: Point, reports: readonly HidReport[]): Point[] {
+/**
+ * The calibration a planned move is predicted with: the model scaled by planGain (planGain x (gain x L -
+ * offset) = (planGain x gain) x L - planGain x offset, in both diagonal models).
+ */
+export function planCalibration(calibration: BleCalibration): ResolvedBleCalibration {
     const cal = resolveCalibration(calibration);
+    if (cal.planGain === 1) return cal;
+    return { ...cal, gainPerUnit: cal.gainPerUnit * cal.planGain, offsetPt: cal.offsetPt * cal.planGain, planGain: 1 };
+}
+
+/** One planned report's movement: the (plan-scaled) model, plus `bonus` points along it (rest bonus). */
+function stepOf(cal: ResolvedBleCalibration, dx: number, dy: number, bonus: number): Point {
+    const step = displacement(cal, dx, dy);
+    if (bonus <= 0) return step;
+    const length = Math.hypot(step.x, step.y);
+    return length > 0 ? { x: step.x + (step.x / length) * bonus, y: step.y + (step.y / length) * bonus } : step;
+}
+
+/**
+ * Predicted positions after each report of a plan, starting from `from`, as the planner predicts them:
+ * planGain applied, and restBonusPt on the first report when `fromRest`.
+ */
+export function predictPositions(calibration: BleCalibration, from: Point, reports: readonly HidReport[], options: { fromRest?: boolean } = {}): Point[] {
+    const base = resolveCalibration(calibration);
+    const cal = planCalibration(base);
     let x = from.x;
     let y = from.y;
-    return reports.map((report) => {
-        const step = displacement(cal, report.dx, report.dy);
+    return reports.map((report, i) => {
+        const step = stepOf(cal, report.dx, report.dy, i === 0 && options.fromRest ? base.restBonusPt : 0);
         x += step.x;
         y += step.y;
         return { x, y };
@@ -297,6 +344,22 @@ interface Track {
     pos: Point;
     reports: HidReport[];
     positions: Point[];
+    /** Rest bonus of the plan's first report (0 when not starting from rest). */
+    bonus: number;
+}
+
+/** The rest bonus the next report gets (only the plan's first). */
+function nextBonus(track: Track): number {
+    return track.reports.length === 0 ? track.bonus : 0;
+}
+
+/** The (fractional) report that moves `delta` given the next report's rest bonus. */
+function idealNext(cal: ResolvedBleCalibration, track: Track, delta: Point): Point {
+    const bonus = nextBonus(track);
+    const length = Math.hypot(delta.x, delta.y);
+    if (bonus <= 0 || length <= bonus) return idealReport(cal, bonus > 0 ? { x: 0, y: 0 } : delta);
+    const scale = (length - bonus) / length;
+    return idealReport(cal, { x: delta.x * scale, y: delta.y * scale });
 }
 
 function axisOnly(r: HidReport): boolean {
@@ -373,7 +436,7 @@ function smallReports(cal: ResolvedBleCalibration, span = 3): HidReport[] {
 }
 
 function push(track: Track, cal: ResolvedBleCalibration, report: HidReport): void {
-    const step = displacement(cal, report.dx, report.dy);
+    const step = stepOf(cal, report.dx, report.dy, nextBonus(track));
     track.pos = { x: track.pos.x + step.x, y: track.pos.y + step.y };
     track.reports.push(report);
     track.positions.push(track.pos);
@@ -381,12 +444,12 @@ function push(track: Track, cal: ResolvedBleCalibration, report: HidReport): voi
 
 /** Path following: the report that best lands on `target` (or null to skip this tick), errors carried forward. */
 function chooseStep(cal: ResolvedBleCalibration, track: Track, target: Point, bounds: ScreenBounds, random: Random): HidReport | null {
-    const ideal = idealReport(cal, { x: target.x - track.pos.x, y: target.y - track.pos.y });
+    const ideal = idealNext(cal, track, { x: target.x - track.pos.x, y: target.y - track.pos.y });
     let best: HidReport | null = null;
     let bestCost = distance(track.pos, target) + 0.4 + random() * 0.25; // skipping a tick
     for (const candidate of candidatesNear(cal, ideal)) {
         if (breaksRun(track.reports, candidate)) continue;
-        const step = displacement(cal, candidate.dx, candidate.dy);
+        const step = stepOf(cal, candidate.dx, candidate.dy, nextBonus(track));
         const pos = { x: track.pos.x + step.x, y: track.pos.y + step.y };
         let cost = distance(pos, target) + historyPenalty(track.reports, candidate) + random() * 0.25;
         if (!isReachable(pos, bounds)) cost += 1000;
@@ -412,15 +475,16 @@ function finish(cal: ResolvedBleCalibration, track: Track, to: Point, bounds: Sc
             if (error <= tolerance && (!bestAccepted || combo.score < bestAccepted.score)) bestAccepted = combo;
             if (!bestAny || error < bestAny.error) bestAny = combo;
         };
-        const stepFrom = (pos: Point, report: HidReport): Point => {
-            const step = displacement(cal, report.dx, report.dy);
+        /** `first`: the combination's first report, which is the plan's first when nothing was sent yet. */
+        const stepFrom = (pos: Point, report: HidReport, first = false): Point => {
+            const step = stepOf(cal, report.dx, report.dy, first ? nextBonus(track) : 0);
             return { x: pos.x + step.x, y: pos.y + step.y };
         };
 
-        const singles = [...candidatesNear(cal, idealReport(cal, residual)), ...small];
+        const singles = [...candidatesNear(cal, idealNext(cal, track, residual)), ...small];
         for (const report of singles) {
             if (breaksRun(track.reports, report)) continue;
-            const pos = stepFrom(track.pos, report);
+            const pos = stepFrom(track.pos, report, true);
             if (!isReachable(pos, bounds)) continue;
             consider([report], distance(pos, to), historyPenalty(track.reports, report));
         }
@@ -432,7 +496,7 @@ function finish(cal: ResolvedBleCalibration, track: Track, to: Point, bounds: Sc
             }
             for (const first of firsts) {
                 if (breaksRun(track.reports, first)) continue;
-                const mid = stepFrom(track.pos, first);
+                const mid = stepFrom(track.pos, first, true);
                 if (!isReachable(mid, bounds)) continue;
                 // Against the residual first (a detour) only when the residual is too small for one report.
                 const detour = first.dx * residual.x + first.dy * residual.y < 0 && Math.hypot(residual.x, residual.y) > cal.minStep ? 0.3 : 0;
@@ -471,7 +535,7 @@ function finish(cal: ResolvedBleCalibration, track: Track, to: Point, bounds: Sc
             };
             for (const first of small) {
                 if (breaksRun(track.reports, first)) continue;
-                const mid = stepFrom(track.pos, first);
+                const mid = stepFrom(track.pos, first, true);
                 if (!isReachable(mid, bounds)) continue;
                 const history1 = [...track.reports, first];
                 for (const second of wide) {
@@ -565,11 +629,12 @@ function speedProfile(cal: ResolvedBleCalibration, arc: number, random: Random):
     }
 }
 
-function reportDelays(count: number, floorMs: number, random: Random): number[] {
+function reportDelays(count: number, floorMs: number, random: Random, maxGapMs = Number.POSITIVE_INFINITY): number[] {
+    const cap = Math.max(floorMs, maxGapMs);
     return Array.from({ length: count }, (_, i) => {
         if (i === 0) return 0;
         const hitch = random() < 0.05 ? uniform(3, 12, random) : 0;
-        return floorMs * (1 + 0.25 * random() ** 1.5) + hitch;
+        return Math.min(cap, floorMs * (1 + 0.25 * random() ** 1.5) + hitch);
     });
 }
 
@@ -582,8 +647,9 @@ function finalizePlan(
     end: Point,
     floorMs: number,
     random: Random,
+    maxGapMs?: number,
 ): PointerPlan {
-    const delays = reportDelays(reports.length, floorMs, random);
+    const delays = reportDelays(reports.length, floorMs, random, maxGapMs);
     const planned = reports.map((report, i) => ({
         dx: report.dx,
         dy: report.dy,
@@ -608,7 +674,7 @@ function finalizePlan(
  * the reachable area (clamp a target with nearestReachable() first).
  */
 export function planPointerMove(from: Point, to: Point, calibration: BleCalibration = DEFAULT_BLE_CALIBRATION, options: PointerMoveOptions = {}): PointerPlan {
-    const cal = resolveCalibration(calibration);
+    let cal = resolveCalibration(calibration);
     const random = options.random ?? Math.random;
     const bounds = options.bounds ?? IPHONE_11_PRO_MAX_BOUNDS;
     const tolerance = options.tolerancePt ?? DEFAULT_TOLERANCE_PT;
@@ -616,12 +682,16 @@ export function planPointerMove(from: Point, to: Point, calibration: BleCalibrat
     if (!isReachable(from, bounds) || !isReachable(to, bounds)) {
         throw new RangeError(`pointer move outside the screen: (${from.x}, ${from.y}) -> (${to.x}, ${to.y})`);
     }
-    const track: Track = { pos: { ...from }, reports: [], positions: [] };
+    // Plans aim with the plan-scaled model (planGain) and the rest bonus on the first report when the pointer
+    // has been still (options.fromRest).
+    const base = cal;
+    cal = planCalibration(base);
+    const track: Track = { pos: { ...from }, reports: [], positions: [], bonus: options.fromRest ? base.restBonusPt : 0 };
     const total = distance(from, to);
     // Moves shorter than ~1.2 reports go straight to the finisher (1-2 reports, or an overshoot-and-return).
     if (total > tolerance && total > 1.2 * linearPt(cal, cal.maxStep)) followPath(cal, track, from, to, bounds, options, random);
     if (total > tolerance) finish(cal, track, to, bounds, tolerance, random);
-    return finalizePlan('move', { ...from }, { ...to }, track.reports, track.positions, track.pos, floorMs, random);
+    return finalizePlan('move', { ...from }, { ...to }, track.reports, track.positions, track.pos, floorMs, random, options.maxGapMs ?? DEFAULT_MAX_GAP_MS);
 }
 
 function followPath(cal: ResolvedBleCalibration, track: Track, from: Point, to: Point, bounds: ScreenBounds, options: PointerMoveOptions, random: Random): void {

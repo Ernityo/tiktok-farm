@@ -54,7 +54,7 @@ Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600
 | --- | --- |
 | `controlBackend` | `"wda"` (default when missing) or `"ble"`. |
 | `bleSerialPort` | The ESP32's serial port on the Mac. Missing: env `BLE_SERIAL_PORT`. |
-| `bleCalibration` | Written by `npm run ble:calibrate`. One report of s units moves `gainPerUnit * s - offsetPt` points for `minStep <= s <= maxStep` (each non-zero component >= `minStep`). Missing: the iPhone 11 Pro Max numbers above. A calibration without `gainPerUnit` uses slope 1; without `minStep`, 8. |
+| `bleCalibration` | Written by `npm run ble:calibrate` (`planGain` / `restBonusPt` by `ble:gain-probe --write`). One report of s units moves `gainPerUnit * s - offsetPt` points for `minStep <= s <= maxStep` (each non-zero component >= `minStep`). Missing: the iPhone 11 Pro Max numbers above. A calibration without `gainPerUnit` uses slope 1; without `minStep`, 8. |
 | `blePointer` | The pointer look from step 1 (`radiusPt` = outer radius; `border.color`, `border.widthPt`, optional `border.tolerance`). Missing: the stock pointer. |
 
 The fields are checked when devices.json is loaded or saved. WDA ports are ignored for BLE phones.
@@ -103,6 +103,13 @@ only; pass `--no-home` to keep the current values). `ble:tap-check` passes with 
 - `ble:calibrate` fits slope + offset over the stable range, reports erratic small sizes instead of failing, and
   fails only if 8-20 units are not linear. With minStep 8 the planner lands within ~0.55 pt (was 0.5) and a
   1-6 pt move can take up to 6 reports.
+
+Gain probe (2026-11-30): constant same-size reports 17-25 ms apart follow the model exactly; at 35-50 ms
+apart iOS moves them up to ~20 % further, so the planner keeps report gaps <= 28 ms inside a move. Whole planner
+moves (varied sizes, curved) landed 5.4 % short, and the first report after >= ~1 s still moves ~4 pt further.
+Two optional calibration fields absorb that, written by `npm run ble:gain-probe -- --skip pacing,angles --write`:
+`planGain` (multiplier on the model for planned moves, default 1) and `restBonusPt` (extra points on a move's
+first report when the pointer was still >= 1 s, default 0). `ble:calibrate` keeps them when it rewrites the rest.
 
 ## How BleRemoteControl works
 

@@ -259,3 +259,39 @@ test('executePointerPlan: homing needs onSpringBoard, moves need a known positio
     const expected = move.reports.slice(1).map((r) => r.delayMs - 17).filter((ms) => ms > 0);
     assert.deepEqual(slept, expected);
 });
+
+test('planGain and restBonusPt: plans aim with them, predictions include them, the first report gets the bonus', () => {
+    const random = seededRandom(5);
+    const cal: BleCalibration = { ...CAL, planGain: 0.946, restBonusPt: 4.3 };
+    const from = { x: 207, y: 200 };
+    const to = { x: 207, y: 650 };
+    const plain = planPointerMove(from, to, CAL, { random: seededRandom(5) });
+    const scaled = planPointerMove(from, to, cal, { random, fromRest: true });
+    assert.ok(scaled.errorPt <= 0.6);
+    // Same predicted landing with the scaled model means more raw movement in the reports.
+    const rawTravel = (plan: PointerPlan) => {
+        const end = predictPositions(CAL, plan.from, plan.reports).at(-1)!;
+        return Math.hypot(end.x - plan.from.x, end.y - plan.from.y);
+    };
+    assert.ok(rawTravel(scaled) > rawTravel(plain) + 15, `${rawTravel(scaled)} vs ${rawTravel(plain)}`);
+    // predictPositions follows the planner's prediction only with the same fromRest.
+    const withRest = predictPositions(cal, scaled.from, scaled.reports, { fromRest: true }).at(-1)!;
+    assert.ok(Math.hypot(withRest.x - scaled.end.x, withRest.y - scaled.end.y) < 1e-9);
+    const noRest = predictPositions(cal, scaled.from, scaled.reports).at(-1)!;
+    assert.ok(Math.abs(Math.hypot(noRest.x - scaled.end.x, noRest.y - scaled.end.y) - 4.3) < 1e-9, 'the bonus is 4.3 pt on the first report');
+    // planGain 1 / restBonusPt 0 (the defaults) change nothing.
+    assert.deepEqual(planPointerMove(from, to, { ...CAL, planGain: 1, restBonusPt: 0 }, { random: seededRandom(5), fromRest: true }), plain);
+    assert.throws(() => resolveCalibration({ ...CAL, planGain: 2 }), RangeError);
+    assert.throws(() => resolveCalibration({ ...CAL, restBonusPt: -1 }), RangeError);
+});
+
+test('report gaps inside a move stay in the calibrated 17-28 ms regime', () => {
+    const random = seededRandom(11);
+    for (let i = 0; i < 200; i += 1) {
+        const plan = planPointerMove(randomPoint(random), randomPoint(random), CAL, { random });
+        for (const r of plan.reports.slice(1)) assert.ok(r.delayMs >= 17 && r.delayMs <= 28, `gap ${r.delayMs}`);
+    }
+    // A slower link floor wins over the cap.
+    const slow = planPointerMove({ x: 100, y: 100 }, { x: 300, y: 700 }, CAL, { random, reportIntervalMs: 32 });
+    assert.ok(slow.reports.slice(1).every((r) => r.delayMs === 32));
+});

@@ -185,7 +185,13 @@ async function main(): Promise<void> {
             console.log(`dry run: ${devicesPath} not changed`);
             return;
         }
-        entry.bleCalibration = calibration;
+        // Keep the gain-probe corrections (planGain, restBonusPt) a previous ble:gain-probe --write measured.
+        const previous = entry.bleCalibration;
+        entry.bleCalibration = {
+            ...calibration,
+            ...(previous?.planGain !== undefined ? { planGain: previous.planGain } : {}),
+            ...(previous?.restBonusPt !== undefined ? { restBonusPt: previous.restBonusPt } : {}),
+        };
         if (style) entry.blePointer = style;
         await saveRegisteredDevices(devices, devicesPath);
         console.log(`written to ${devicesPath} (${entry.name || udid})`);

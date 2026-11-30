@@ -199,7 +199,8 @@ export function diagonalSizes(range: { minStep: number; maxStep: number }): numb
 }
 
 /** Rounded calibration from the fits and the measured home corner. */
-export function buildCalibration(axis: AxisFit, gain: GainModelFit, home: { x: number; y: number }): Required<BleCalibration> {
+/** planGain / restBonusPt are not part of it: they come from npm run ble:gain-probe -- --write. */
+export function buildCalibration(axis: AxisFit, gain: GainModelFit, home: { x: number; y: number }): Required<Omit<BleCalibration, 'planGain' | 'restBonusPt'>> {
     const round = (v: number, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
     return {
         offsetPt: round(axis.offsetPt),

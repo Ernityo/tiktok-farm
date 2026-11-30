@@ -65,12 +65,14 @@ import {
 } from '../wda-remote.js';
 import { CursorTracker, type CursorObservation, type PressCorrection, type VerifyOptions } from './cursor-tracker.js';
 import {
+    BLE_REST_MS,
     DEFAULT_BLE_CALIBRATION,
     executePointerPlan,
     idealReportFor,
     nearestReachable,
     planPointerMove,
     planSpringBoardHoming,
+    predictPositions,
     reportDisplacement,
     resolveCalibration,
     type BleCalibration,
@@ -699,8 +701,12 @@ export class BleRemoteControl implements RemoteControl {
         return nearestReachable(p, this.bounds(), 1);
     }
 
+    /** Planner options for a move starting now: the rest bonus applies when the pointer has been still. */
     private moveOptions(link: BleLink) {
-        return { random: this.random, reportIntervalMs: link.reportIntervalMs, bounds: this.bounds() };
+        return {
+            random: this.random, reportIntervalMs: link.reportIntervalMs, bounds: this.bounds(),
+            fromRest: this.now() - this.lastReportAt >= BLE_REST_MS,
+        };
     }
 
     private exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -903,14 +909,14 @@ export class BleRemoteControl implements RemoteControl {
         const m = this.calibration.minStep;
         const out = { dx: (m + 2) * sx, dy: (m + 2) * sy };
         const back = { dx: -m * sx, dy: -m * sy };
+        const fromRest = this.now() - this.lastReportAt >= BLE_REST_MS;
         await link.move(out.dx, out.dy);
         await link.move(back.dx, back.dy);
         this.lastReportAt = this.now();
         this.stats.nudges += 1;
         if (pos) {
-            const a = reportDisplacement(this.calibration, out.dx, out.dy);
-            const b = reportDisplacement(this.calibration, back.dx, back.dy);
-            this.tracker.predict({ x: pos.x + a.x + b.x, y: pos.y + a.y + b.y });
+            const [, end] = predictPositions(this.calibration, pos, [out, back], { fromRest });
+            this.tracker.predict(end!);
         }
     }
 
