@@ -293,11 +293,30 @@ export interface BenchSessionOptions {
      * Unset = the phone's own controlBackend, as before.
      */
     controlBackend?: ControlBackend;
+    /**
+     * Use this coordinate profile whatever devices.json says: the one the scenario's screens were
+     * made on (bench:e2e, from the bench device), so the farm's taps match the images.
+     * Unset = the phone's own profile, as before.
+     */
+    coordinateProfile?: string;
 }
 
 /** The phone as the session drives it: its devices.json entry, with the bench's backend over its own when one is given. */
 export function withControlBackend(device: RegisteredDevice, controlBackend: ControlBackend | undefined): RegisteredDevice {
     return controlBackend === undefined ? device : { ...device, controlBackend };
+}
+
+/**
+ * The phone with the bench's backend and coordinate profile over its own. A forced profile
+ * that differs from the phone's drops the phone's single-tap overrides (they were made for
+ * its own layout).
+ */
+export function withBenchOverrides(device: RegisteredDevice, bench: Pick<BenchSessionOptions, 'controlBackend' | 'coordinateProfile'> | undefined): RegisteredDevice {
+    const withBackend = withControlBackend(device, bench?.controlBackend);
+    const profile = bench?.coordinateProfile;
+    if (profile === undefined || profile === coordinateProfile(device)) return withBackend;
+    const { coordinates: _dropped, ...rest } = withBackend;
+    return { ...rest, coordinateProfile: profile } as RegisteredDevice;
 }
 
 /**
@@ -821,7 +840,7 @@ export class AgentSession {
     /** Unlocks the phone, opens the app's feed, and observes the first video (the account is checked a video or two later). */
     static async start(options: StartOptions): Promise<{ session: AgentSession; observation: Observation }> {
         const { adapter } = options;
-        const device = withControlBackend(resolveDevice(await loadRegisteredDevices(), options.udid), options.bench?.controlBackend);
+        const device = withBenchOverrides(resolveDevice(await loadRegisteredDevices(), options.udid), options.bench);
         const account = options.account ? normalizeHandle(options.account) : undefined;
         if (account) adapter.checkAccount?.(device, account);
         const steps = sessionStartSteps(options.bench !== undefined);

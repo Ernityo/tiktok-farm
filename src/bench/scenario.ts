@@ -10,17 +10,21 @@
 // the `xcrun devicectl` commands that push it and pull the results back. The
 // commands only run through `runDevicectl`, which step 5 (bench:e2e) calls.
 //
-// npm run bench:scenario -- [--app tiktok] [--ids a,b,c] [--allow-unverified]
-//     [--name <name>] [--start <id>] [--out <folder>] [--udid <udid>]
+// npm run bench:scenario -- [--app tiktok] [--device iphone-xr|iphone-se3] [--ids a,b,c]
+//     [--allow-unverified] [--name <name>] [--start <id>] [--out <folder>] [--udid <udid>]
+//
+// A scenario holds one phone's screens (`--device`, default iphone-xr). With --udid and no
+// --device, the phone's product type (devicectl) picks it: an SE 2nd/3rd gen gets iphone-se3.
 
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DEFAULT_FEED_SEED, feedOrder, type FeedOrder } from './feed-order.js';
+import { profileForProductType } from '../devices/coordinates.js';
 import {
-    BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, canReplay, fitsPhone, imagePath, loadManifest,
-    type BenchApp, type BenchBox, type BenchManifest, type BenchScreen,
+    BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, benchDeviceForProfile, canReplay, DEFAULT_BENCH_DEVICE, fitsPhone, imagePath,
+    isBenchDevice, loadManifest, type BenchApp, type BenchBox, type BenchDevice, type BenchManifest, type BenchScreen,
 } from './screens.js';
 
 export const SCENARIO_VERSION = 1;
@@ -51,7 +55,7 @@ export interface ScenarioScreen {
     app: BenchApp;
     /** The kind of screen (feed, ad, comment-sheet, ...). */
     screen: string;
-    /** Image inside the scenario folder ("images/<id>.png"), 828 × 1792 pixels. */
+    /** Image inside the scenario folder ("images/<id>.png"), the phone's size in pixels (828 × 1792 on the XR). */
     image: string;
     /** Buttons: box [x, y, width, height] in points, and on/off state when it has one. */
     controls: Record<string, { box: BenchBox; on?: boolean }>;
@@ -71,7 +75,8 @@ export interface Scenario {
     name: string;
     /** ISO time; the app picks the newest scenario by this. */
     createdAt: string;
-    device: { model: 'iphone-xr'; width: number; height: number; scale: number };
+    /** The phone the screens were made on; Farm Bench lays the images out at this size (points). */
+    device: { model: BenchDevice; width: number; height: number; scale: number };
     /** The screen shown when replay starts. */
     start: string;
     /** Screen ids in swipe order: swipe up goes to the next one, swipe down to the previous one (unless `next` says otherwise). */
@@ -83,6 +88,8 @@ export interface Scenario {
 
 export interface ScenarioOptions {
     name?: string;
+    /** Only screens made on this phone (default iphone-xr). */
+    device?: BenchDevice;
     /** Only screens of these apps. */
     apps?: BenchApp[];
     /** Only these screens, in this order. */
@@ -121,6 +128,7 @@ function stamp(now: Date): string {
 /** Picks the screens and writes the scenario description. Pure: nothing is read or written. Throws when nothing is left. */
 export function planScenario(manifest: BenchManifest, options: ScenarioOptions = {}): ScenarioPlan {
     const now = options.now ?? new Date();
+    const device = options.device ?? DEFAULT_BENCH_DEVICE;
     const skipped: string[] = [];
     const byId = new Map(manifest.screens.map((entry) => [entry.id, entry]));
     const usable = (entry: BenchScreen): string | undefined => {
@@ -130,7 +138,7 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
                 : 'not the phone\'s own size (offlineOnly)';
         }
         if (!options.allowUnverified && !canReplay(entry)) return 'not confirmed yet (use --allow-unverified for a dry run)';
-        if (entry.device !== 'iphone-xr') return `made on ${entry.device}`;
+        if (entry.device !== device) return `made on ${entry.device}, not ${device}`;
         return undefined;
     };
 
@@ -219,14 +227,14 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
     const apps = [...new Set(chosen.map((entry) => entry.app))];
     const name = options.name ?? `${apps.length === 1 ? apps[0] : 'mixed'}-${stamp(now)}`;
     if (!NAME.test(name)) throw new Error(`Scenario name ${name}: use letters, digits, dots, dashes and underscores`);
-    const xr = BENCH_DEVICES['iphone-xr'];
+    const spec = BENCH_DEVICES[device];
 
     return {
         scenario: {
             version: SCENARIO_VERSION,
             name,
             createdAt: now.toISOString(),
-            device: { model: 'iphone-xr', width: xr.width, height: xr.height, scale: xr.scale },
+            device: { model: device, width: spec.width, height: spec.height, scale: spec.scale },
             start,
             order: feed ? feed.order : screens.map((screen) => screen.id),
             screens,
@@ -402,18 +410,59 @@ function option(name: string): string | undefined {
     return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
+/**
+ * The bench device for a phone, from its product type in `devicectl device info details`
+ * (e.g. iPhone14,6 → iphone-se3); undefined when it can't be read or has no bench screens.
+ */
+export async function benchDeviceForPhone(udid: string, run: CommandRunner = runDevicectl): Promise<BenchDevice | undefined> {
+    try {
+        const { stdout } = await run({ command: 'xcrun', args: ['devicectl', 'device', 'info', 'details', '--device', udid, '--json-output', '-'] });
+        return benchDeviceForProfile(profileForProductType(productTypeFromListing(JSON.parse(stdout))));
+    } catch {
+        return undefined;
+    }
+}
+
+/** The first `productType` string anywhere in a devicectl JSON listing. */
+export function productTypeFromListing(listing: unknown): string | undefined {
+    if (Array.isArray(listing)) {
+        for (const entry of listing) {
+            const found = productTypeFromListing(entry);
+            if (found) return found;
+        }
+    } else if (listing && typeof listing === 'object') {
+        for (const [key, value] of Object.entries(listing)) {
+            if (key === 'productType' && typeof value === 'string') return value;
+            const found = productTypeFromListing(value);
+            if (found) return found;
+        }
+    }
+    return undefined;
+}
+
+/** `--device` checked, or the phone's own (with --udid), or the default. */
+export async function resolveScenarioDevice(flag: string | undefined, udid: string | undefined, run: CommandRunner = runDevicectl): Promise<BenchDevice> {
+    if (flag !== undefined) {
+        if (!isBenchDevice(flag)) throw new Error(`--device must be one of ${Object.keys(BENCH_DEVICES).join(', ')}`);
+        return flag;
+    }
+    return (udid ? await benchDeviceForPhone(udid, run) : undefined) ?? DEFAULT_BENCH_DEVICE;
+}
+
 async function main(): Promise<void> {
     const app = option('--app');
     if (app && !(BENCH_APPS as readonly string[]).includes(app)) throw new Error(`--app must be one of ${BENCH_APPS.join(', ')}`);
     const ids = option('--ids')?.split(',').map((id) => id.trim()).filter(Boolean);
+    const device = await resolveScenarioDevice(option('--device'), option('--udid'));
     const result = await buildScenario({
+        device,
         apps: app ? [app as BenchApp] : undefined,
         ids,
         allowUnverified: process.argv.includes('--allow-unverified'),
         name: option('--name'),
         start: option('--start'),
     }, option('--out') ? path.resolve(option('--out')!) : DEFAULT_SCENARIOS_OUT);
-    console.log(`Scenario ${result.scenario.name}: ${result.scenario.screens.length} screens, starts on ${result.scenario.start}`);
+    console.log(`Scenario ${result.scenario.name} for the ${BENCH_DEVICES[device].label}: ${result.scenario.screens.length} screens, starts on ${result.scenario.start}`);
     console.log(`Written to ${result.folder}`);
     if (!result.scenario.verifiedOnly) console.log('Includes unconfirmed screens: a dry run only.');
     if (result.skipped.length) console.log(`Left out:\n- ${result.skipped.join('\n- ')}`);

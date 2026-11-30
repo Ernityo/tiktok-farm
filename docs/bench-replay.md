@@ -26,9 +26,12 @@ npm run bench:scenario -- --ids tiktok-feed-normal-1,tiktok-feed-normal-2
 npm run bench:scenario -- --allow-unverified    # also unconfirmed screens: a dry run only
 npm run bench:scenario -- --name my-test --start tiktok-feed-normal-2 --out some/folder
 npm run bench:scenario -- --udid <phone-udid>   # also prints the push command (doesn't run it)
+npm run bench:scenario -- --device iphone-se3   # the SE (2nd/3rd gen) screens instead of the XR's
 ```
 
-It writes `.bench-runs/scenarios/<name>/` (the default name is the app and the time). Screens left
+It writes `.bench-runs/scenarios/<name>/` (the default name is the app and the time). A scenario
+holds one phone's screens: `--device` (default `iphone-xr`), or with `--udid` the phone's own (from
+its product type). Screens left
 out are listed with the reason: not confirmed, not the phone's own size (`offlineOnly`), or "computer
 test only" (`offlineOnly` ticked by hand on the Screens page for a phone-size image). `next`
 links to screens that are not in the scenario are dropped and listed too.
@@ -43,7 +46,8 @@ order bench:e2e uses, below; the default keeps the manifest order).
 ```
 <name>/
   scenario.json
-  images/<screen id>.png     828 × 1792 pixels, shown 1:1 (2 pixels a point)
+  images/<screen id>.png     the phone's size in pixels, shown 1:1 (2 pixels a point):
+                             828 × 1792 on the XR, 750 × 1334 on the SE 2nd/3rd gen
 ```
 
 ```jsonc
@@ -179,7 +183,7 @@ iOS's change notifications), as `{ atMs, name, value }`:
 | `accessibilityRead` | Something read the screen's accessibility tree (at most one entry a second; the value is the total so far). WDA and XCTest read it; a finger doesn't. |
 | `background` | The app went to the background (`true`) or came back (`false`). |
 | `keyboardOpened`, `textReturn` | The comment box got the keyboard; Return was pressed. |
-| `screenSizeMismatch` | The phone isn't 414 × 896 points, so the images don't fill it 1:1. |
+| `screenSizeMismatch` | The phone isn't the scenario's `device` size (414 × 896 points for the XR, 375 × 667 for the SE), so the images don't fill it 1:1. |
 | `secureLayerUnavailable` | The hide-from-screenshots layer couldn't be set up; drawings are visible. |
 | `missingScreen`, `missingImage` | A scenario problem. |
 
@@ -317,6 +321,7 @@ npm run bench:e2e -- --udid <phone-udid>
 | Option | What it does |
 |---|---|
 | `--app tiktok\|instagram\|facebook` | Which app's screens to play (default `tiktok`). |
+| `--device iphone-xr\|iphone-se3` | Whose screens to play. Default: the phone's own, from its product type (an SE 2nd/3rd gen plays `iphone-se3`, anything else the XR's). The farm session then uses that device's coordinate profile (`iphonexr` / `iphonese3`) whatever devices.json says, so its taps match the images. |
 | `--ids a,b,c` | Only these screens, in this order. |
 | `--allow-unverified` | Also unconfirmed screens: a dry run (never saved as the baseline). |
 | `--videos N` | How many videos the farm carries out (default 6). Keep it small. |

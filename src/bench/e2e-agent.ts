@@ -36,6 +36,7 @@ export const runFarmSession: AgentRunner = async (params) => {
         bench: {
             logDirectory: params.logDirectory, wrapContext: params.wrapContext,
             ...(params.controlBackend ? { controlBackend: params.controlBackend } : {}),
+            ...(params.coordinateProfile ? { coordinateProfile: params.coordinateProfile } : {}),
         },
     });
     let decider: Decider;

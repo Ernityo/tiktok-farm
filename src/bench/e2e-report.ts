@@ -24,6 +24,9 @@ export interface RunTags {
     app: string;
     decisions: 'scripted' | 'model';
     videos: number;
+    /** The bench device the scenario's screens were made on, and the coordinate profile the farm used. */
+    screens?: string;
+    coordinateProfile?: string;
 }
 
 export interface AgentBenchSummary { file: string; text: string; lines: string[] }
@@ -312,7 +315,7 @@ ${pass ? '' : `<ul>${input.failures.map((line) => `<li class="badtext">${escapeH
 <span>run <b>${escapeHtml(tags.run)}</b></span><span>app <b>${escapeHtml(tags.app)}</b></span><span>backend <b>${escapeHtml(tags.backend)}</b></span>
 <span>decisions <b>${escapeHtml(tags.decisions)}</b></span><span>videos <b>${tags.videos}</b></span>
 <span>git <b>${escapeHtml(tags.sha.slice(0, 12))}</b></span><span>WDA patches <b>${escapeHtml(tags.wdaPatchHash.slice(0, 12))}</b></span>
-<span>phone <b>${escapeHtml(tags.phoneModel ?? 'unknown')}</b></span><span>iOS <b>${escapeHtml(tags.iosVersion ?? 'unknown')}</b></span>
+<span>phone <b>${escapeHtml(tags.phoneModel ?? 'unknown')}</b></span>${tags.screens ? `<span>screens <b>${escapeHtml(tags.screens)}</b></span>` : ''}${tags.coordinateProfile ? `<span>profile <b>${escapeHtml(tags.coordinateProfile)}</b></span>` : ''}<span>iOS <b>${escapeHtml(tags.iosVersion ?? 'unknown')}</b></span>
 <span>scenario <b>${escapeHtml(input.scenario.name)}</b>${input.scenario.verifiedOnly ? '' : ' <b class="badtext">(includes unconfirmed screens: dry run)</b>'}</span>
 <span>drawings hidden from captures: <b>${escapeHtml(hiddenLine)}</b></span>
 </div>

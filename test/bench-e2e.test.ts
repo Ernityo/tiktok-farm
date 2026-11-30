@@ -14,7 +14,7 @@ import type { AppContext } from '../src/agent/session.js';
 import type { PointerAction } from '../src/devices/humanize.js';
 import type { OfflineReport } from '../src/bench/compare.js';
 import {
-    agentBenchLines, BenchRecorder, deviceDetailsFromListing, firstPoint, parseE2eArgs, patchHash, runE2e, sessionControlBackend,
+    agentBenchLines, BenchRecorder, deviceDetailsFromListing, firstPoint, parseE2eArgs, patchHash, pickBenchDevice, runE2e, sessionControlBackend,
     type AgentRunParams, type AgentRunner, type E2eDeps,
 } from '../src/bench/e2e.js';
 import type { DevicectlCommand } from '../src/bench/scenario.js';
@@ -358,4 +358,49 @@ test('phone details, patch hash and agent:bench summary lines', async () => {
     assert.match(await patchHash(), /^[0-9a-f]{64}$/);
     assert.deepEqual(agentBenchLines('[bench] 12 tiktok videos\n[bench] model-a: same as recorded 9/12 · model calls 10\nnoise'),
         ['[bench] model-a: same as recorded 9/12 · model calls 10']);
+});
+
+test('the SE3 plays its own screens with the iphonese3 profile (picked from its product type or --device)', async () => {
+    assert.equal(pickBenchDevice(undefined, 'iPhone14,6'), 'iphone-se3');
+    assert.equal(pickBenchDevice(undefined, 'iPhone12,8'), 'iphone-se3');
+    assert.equal(pickBenchDevice(undefined, 'iPhone11,8'), 'iphone-xr');
+    assert.equal(pickBenchDevice(undefined, undefined), 'iphone-xr');
+    assert.equal(pickBenchDevice('iphone-se3', 'iPhone11,8'), 'iphone-se3');
+    assert.equal(parseE2eArgs(['--udid', 'u', '--device', 'iphone-se3']).device, 'iphone-se3');
+    assert.equal(parseE2eArgs(['--udid', 'u']).device, undefined);
+    assert.throws(() => parseE2eArgs(['--udid', 'u', '--device', 'pixel']), /--device must be one of iphone-xr, iphone-se3/);
+
+    // A manifest with one XR and one SE3 screen; the phone says it is an SE3.
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'pf-e2e-se3-'));
+    await mkdir(path.join(dir, 'tiktok'), { recursive: true });
+    await writeFile(path.join(dir, 'tiktok', 'xr.png'), await solid(10, 10, 10));
+    await writeFile(path.join(dir, 'tiktok', 'se.png'), await sharp({ create: { width: 750, height: 1334, channels: 3, background: { r: 9, g: 9, b: 9 } } }).png().toBuffer());
+    await saveManifest({ version: 1, screens: [
+        screen('tiktok-xr', { image: 'tiktok/xr.png' }),
+        screen('tiktok-se', { device: 'iphone-se3', image: 'tiktok/se.png', size: { width: 750, height: 1334 }, controls: { like: { box: [324, 295, 40, 40], on: false } } }),
+    ] }, dir);
+    let params: AgentRunParams | undefined;
+    let pushedFolder = '';
+    const deps: E2eDeps = {
+        devicectl: async (command) => {
+            const args = command.args.join(' ');
+            if (args.includes('info details')) return { stdout: JSON.stringify({ result: { hardwareProperties: { marketingName: 'iPhone SE (3rd generation)', productType: 'iPhone14,6' } } }) };
+            if (args.includes('copy to')) pushedFolder = command.args[command.args.indexOf('--source') + 1]!;
+            if (args.includes('info files')) return { stdout: JSON.stringify({ result: { files: [] } }) };
+            return { stdout: '' };
+        },
+        runAgent: async (run) => {
+            params = run;
+            return { logDirectory: run.logDirectory };
+        },
+        sleep: async () => undefined, now: () => new Date('2026-11-30T14:00:00Z'), gitSha: async () => 'x', wdaPatchHash: async () => 'x',
+        runOffline: async () => { throw new Error('not reached'); }, log: () => undefined, env: {},
+    };
+    const outRoot = await mkdtemp(path.join(os.tmpdir(), 'pf-e2e-se3-out-'));
+    await assert.rejects(runE2e({ udid: 'se3', app: 'tiktok', backend: 'coredevice', screensDir: dir, outRoot }, deps), /no results file/);
+    assert.equal(params?.coordinateProfile, 'iphonese3');
+    assert.equal(params?.controlBackend, 'coredevice');
+    const scenario = JSON.parse(await readFile(path.join(pushedFolder, 'scenario.json'), 'utf8'));
+    assert.deepEqual(scenario.device, { model: 'iphone-se3', width: 375, height: 667, scale: 2 });
+    assert.deepEqual(scenario.order, ['tiktok-se']);
 });

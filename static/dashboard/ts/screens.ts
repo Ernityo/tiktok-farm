@@ -557,7 +557,7 @@ function renderForm(form: HTMLElement, screen: Screen, layer: HTMLElement): void
             field('', 'feed = a normal video. Pick from the list or type a new name (lowercase, dashes).', kindInput), kindList),
         element('section', { className: 'screen-section' },
             element('h3', { textContent: 'Buttons on the screen' }),
-            element('p', { className: 'section-help', textContent: 'Each box must cover its button. Sizes are in points (the screen is 414 × 896).' }),
+            element('p', { className: 'section-help', textContent: `Each box must cover its button. Sizes are in points (this phone's screen is ${screenSize().width} × ${screenSize().height}).` }),
             ...(rows.length ? rows : [element('p', { className: 'section-help', textContent: 'No buttons on this screen yet.' })]),
             element('div', { className: 'add-row' }, newName, add), controlNames),
         element('section', { className: 'screen-section' },
