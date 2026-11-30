@@ -2425,7 +2425,11 @@
       "source": {
         "file": ".wda/detect-check-1795595309822-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-ad-booking, tiktok-feed-ad-shifted-down."
+      "note": "Uncut original. Full version of: tiktok-ads-ad-booking, tiktok-feed-ad-shifted-down.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-ad-carrefour",
@@ -2490,7 +2494,11 @@
       "source": {
         "file": ".wda/fixtures/feed-2.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-ad-carrefour, tiktok-feed-normal-2. Same frame as .wda/detect-check-1795594954653.png (that copy has debug circles drawn on the button column)."
+      "note": "Uncut original. Full version of: tiktok-ads-ad-carrefour, tiktok-feed-normal-2. Same frame as .wda/detect-check-1795594954653.png (that copy has debug circles drawn on the button column).",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-ad-paypal-form-card",
@@ -2547,7 +2555,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/006-video3-before-swipe.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-ad-paypal-with-form-card."
+      "note": "Uncut original. Full version of: tiktok-ads-ad-paypal-with-form-card.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-ad-silver-chain",
@@ -2612,7 +2624,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/019-video8-after-swipe.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-ad-label-over-silver-chain."
+      "note": "Uncut original. Full version of: tiktok-ads-ad-label-over-silver-chain.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-ad-tiktok-form-card",
@@ -2669,7 +2685,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/014-video6-before-swipe.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-ad-tiktok-with-form-card."
+      "note": "Uncut original. Full version of: tiktok-ads-ad-tiktok-with-form-card.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-ad-tiktok-sticker",
@@ -2718,7 +2738,7 @@
         },
         "profile": {
           "box": [
-            0,
+            7.5,
             705,
             60,
             22
@@ -2734,7 +2754,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/013-video5-after-swipe.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-ad-tiktok-sticker."
+      "note": "Uncut original. Full version of: tiktok-ads-ad-tiktok-sticker.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-capcut-caption",
@@ -2799,7 +2823,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/015-video6-after-swipe.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-post-capcut-caption."
+      "note": "Uncut original. Full version of: tiktok-ads-post-capcut-caption.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-cockroach",
@@ -2863,7 +2891,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/008-video4-detect.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-post-normal-2."
+      "note": "Uncut original. Full version of: tiktok-ads-post-normal-2.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-coconut",
@@ -2928,7 +2960,11 @@
       "source": {
         "file": ".wda/doomscroll-debug/025-video11-detect.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-post-normal-3."
+      "note": "Uncut original. Full version of: tiktok-ads-post-normal-3.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-lego-striped",
@@ -2993,7 +3029,11 @@
       "source": {
         "file": ".wda/detect-check-1795595165645-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-post-striped-background, tiktok-feed-shifted-down-striped-background."
+      "note": "Uncut original. Full version of: tiktok-ads-post-striped-background, tiktok-feed-shifted-down-striped-background.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-liked-and-saved",
@@ -3058,7 +3098,11 @@
       "source": {
         "file": ".wda/detect-check-1795595334230-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-feed-liked-and-saved."
+      "note": "Uncut original. Full version of: tiktok-feed-liked-and-saved.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-pineapple-cashier",
@@ -3108,7 +3152,7 @@
         "profile": {
           "box": [
             10,
-            651,
+            647,
             60,
             22
           ]
@@ -3123,7 +3167,11 @@
       "source": {
         "file": ".wda/fixtures/feed-1.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-post-normal-1, tiktok-feed-normal-1. Same frame as .wda/detect-check-1795594911740.png (that copy has debug circles drawn on the button column)."
+      "note": "Uncut original. Full version of: tiktok-ads-post-normal-1, tiktok-feed-normal-1. Same frame as .wda/detect-check-1795594911740.png (that copy has debug circles drawn on the button column).",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-psg-orange",
@@ -3188,7 +3236,11 @@
       "source": {
         "file": ".wda/detect-check-1795595110561-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-feed-normal-3."
+      "note": "Uncut original. Full version of: tiktok-feed-normal-3.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-feed-shifted-down",
@@ -3237,7 +3289,7 @@
         },
         "profile": {
           "box": [
-            0,
+            6,
             712,
             60,
             22
@@ -3253,7 +3305,11 @@
       "source": {
         "file": ".wda/detect-check-1795595141626-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-feed-shifted-down."
+      "note": "Uncut original. Full version of: tiktok-feed-shifted-down.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-follow-back-card",
@@ -3274,7 +3330,11 @@
       "source": {
         "file": ".wda/detect-check-1795595204541-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-follow-back-card, tiktok-feed-follow-back-card."
+      "note": "Uncut original. Full version of: tiktok-ads-follow-back-card, tiktok-feed-follow-back-card.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-live-preview-1",
@@ -3295,7 +3355,11 @@
       "source": {
         "file": ".wda/detect-check-1795595179514-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-live-preview, tiktok-feed-live-preview-1."
+      "note": "Uncut original. Full version of: tiktok-ads-live-preview, tiktok-feed-live-preview-1.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-live-preview-2",
@@ -3307,16 +3371,7 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {
-        "profile": {
-          "box": [
-            18,
-            747,
-            60,
-            22
-          ]
-        }
-      },
+      "controls": {},
       "expect": {
         "isAd": false,
         "shop": false,
@@ -3325,7 +3380,11 @@
       "source": {
         "file": ".wda/detect-check-1795595260610-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-feed-live-preview-2."
+      "note": "Uncut original. Full version of: tiktok-feed-live-preview-2.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-full-shop-promo",
@@ -3346,7 +3405,11 @@
       "source": {
         "file": ".wda/detect-check-1795595277726-raw.png"
       },
-      "note": "Uncut original. Full version of: tiktok-ads-shop-promo, tiktok-feed-shop-promo."
+      "note": "Uncut original. Full version of: tiktok-ads-shop-promo, tiktok-feed-shop-promo.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-profile-follow-back",
