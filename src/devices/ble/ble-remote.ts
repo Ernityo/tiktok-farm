@@ -124,6 +124,8 @@ export interface BleVerifyPolicy {
     swipeTolerancePt: number;
     /** After a frame, correct when the pointer is farther than this from the target, points. */
     correctionThresholdPt: number;
+    /** ... for the press that starts a drag (a swipe start a few points off changes nothing). */
+    swipeCorrectionPt: number;
     /** Corrective moves before a press, each re-observed in a fresh frame. */
     maxCorrections: number;
     /** Grab a frame after this many dead-reckoned moves even if the uncertainty looks fine. */
@@ -147,6 +149,13 @@ export interface BleVerifyPolicy {
     wakeIdleMs: number;
     /** Grab a frame before every press (slow; ble:tap-check). */
     verifyEveryPress: boolean;
+    /**
+     * After a tap or swipe released right of this share of the screen width, glide the pointer back toward the middle
+     * (x 42-62 %): iOS draws the pointer into every frame for ~15 s, and resting on TikTok's / Reels' right rail it
+     * hides the buttons the flows look for (seen: the rail detector picked a wrong column). Not while typing.
+     * 0 or >= 1 turns it off.
+     */
+    restOffRightShare: number;
     /** Largest drag report (vector length, units). Default: the calibration's maxStep (linear range, ~1240 pt/s
      * at 17 ms per report with the default 1.09 x 22 - 2.8 pt). Clamped to BLE_ACCELERATION_ONSET_UNITS (26):
      * iOS accelerates from ~28 units, where the model no longer predicts the drag. */
@@ -158,6 +167,7 @@ export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
     keyTolerancePt: 8,
     swipeTolerancePt: 15,
     correctionThresholdPt: 2,
+    swipeCorrectionPt: 8,
     maxMovesWithoutSync: 6,
     driftBasePt: 2,
     driftPerPt: 0.01,
@@ -170,6 +180,7 @@ export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
     maxCorrections: 3,
     wakeIdleMs: 1500,
     verifyEveryPress: false,
+    restOffRightShare: 0.72,
 };
 
 export type BleRemoteErrorKind = 'press-uncertain' | 'link-down' | 'link-unstable' | 'cursor-lost' | 'unsupported';
@@ -196,6 +207,8 @@ export interface BleRemoteStats {
     homings: number;
     /** Strokes re-run after a recovered link hiccup. */
     retries: number;
+    /** Glides off the right rail after a press (policy.restOffRightShare). */
+    rests: number;
 }
 
 export interface BleVerifyRecord {
@@ -391,7 +404,7 @@ export class BleRemoteControl implements RemoteControl {
     readonly calibration: ResolvedBleCalibration;
     readonly policy: BleVerifyPolicy;
     readonly stats: BleRemoteStats = {
-        strokes: 0, presses: 0, grabs: 0, syncs: 0, corrections: 0, nudges: 0, blindPresses: 0, relocations: 0, homings: 0, retries: 0,
+        strokes: 0, presses: 0, grabs: 0, syncs: 0, corrections: 0, nudges: 0, blindPresses: 0, relocations: 0, homings: 0, retries: 0, rests: 0,
     };
     /** The last verify frame before a press (what dead reckoning said, what the frame showed, the miss). */
     lastVerify: BleVerifyRecord | undefined;
@@ -520,7 +533,7 @@ export class BleRemoteControl implements RemoteControl {
             if (!valid) throw new RemoteDeviceError('Touch coordinates are outside the device screen');
             const gesture = planTouchGesture(action, screen.screenSize, this.random);
             const tolerancePt = action.type === 'tap' ? this.policy.pressTolerancePt : this.policy.swipeTolerancePt;
-            await this.exclusive(() => this.play(gesture.actions, { tolerancePt }));
+            await this.exclusive(() => this.play(gesture.actions, { tolerancePt, rest: true }));
             return;
         }
         throw new BleRemoteError('unsupported', `${UNSUPPORTED[action.type] ?? action.type} needs a hardware button press; a BLE mouse can't press it (no WDA on this phone)`);
@@ -529,7 +542,7 @@ export class BleRemoteControl implements RemoteControl {
     /** This device's touch screen for flows that plan their own gestures (src/tiktok/actions.ts). */
     touch(udid: string): PhoneTouch {
         this.assertTarget(udid);
-        return { udid, perform: (actions) => this.exclusive(() => this.play(actions, { tolerancePt: this.policy.pressTolerancePt })) };
+        return { udid, perform: (actions) => this.exclusive(() => this.play(actions, { tolerancePt: this.policy.pressTolerancePt, rest: true })) };
     }
 
     /** One tap at (x, y), points. `humanize` varies the press length (same as WDA). */
@@ -730,19 +743,24 @@ export class BleRemoteControl implements RemoteControl {
     private async performGesture(udid: string, actions: PointerAction[], tolerancePt: number): Promise<void> {
         this.assertTarget(udid);
         await this.screenSize(udid);
-        await this.exclusive(() => this.play(actions, { tolerancePt }));
+        await this.exclusive(() => this.play(actions, { tolerancePt, rest: true }));
     }
 
     /** Play pointer actions stroke by stroke; each stroke is retried on a recovered link hiccup. */
-    private async play(actions: readonly PointerAction[], options: { tolerancePt: number }): Promise<void> {
+    private async play(actions: readonly PointerAction[], options: { tolerancePt: number; rest?: boolean }): Promise<void> {
         if (!this.screen) await this.getScreenInfo(this.deviceUdid);
         await this.withLink(async (link) => {
-            for (const stroke of splitStrokes(actions)) {
+            const strokes = splitStrokes(actions);
+            for (const stroke of strokes) {
                 let attempt = 0;
                 await link.runGesture(async () => {
                     if (attempt++ > 0) this.stats.retries += 1;
                     await this.playStroke(link, stroke, options.tolerancePt);
                 });
+            }
+            // The press has landed: a hiccup while resting must not replay the gesture, so it is best effort.
+            if (options.rest && strokes.at(-1)?.down) {
+                await this.restOffRail(link).catch((error: unknown) => this.log(`resting the pointer failed: ${errorMessage(error)}`));
             }
         });
         this.scheduleIdleClose();
@@ -764,13 +782,17 @@ export class BleRemoteControl implements RemoteControl {
             await this.ensureKnown(link);
             target = this.tracker.position!;
         }
-        await this.preparePress(link, target, tolerancePt);
+        // A stroke whose button-down phase moves is a drag (a swipe, also when it comes through touch()): its start
+        // only needs the swipe tolerance, not a tap's.
+        const drag = pathLength(downPhaseKeyframes(stroke.down, target)) > 10;
+        await this.preparePress(link, target, drag ? Math.max(tolerancePt, this.policy.swipeTolerancePt) : tolerancePt,
+            drag ? this.policy.swipeCorrectionPt : this.policy.correctionThresholdPt);
         await this.dragAndRelease(link, stroke.down);
     }
 
     /** Verify (per the policy), settle 80-140 ms, health check, press. */
-    private async preparePress(link: BleLink, target: Point, tolerancePt: number): Promise<void> {
-        if (this.verifyDue(link, tolerancePt)) await this.verify(link, target);
+    private async preparePress(link: BleLink, target: Point, tolerancePt: number, correctAbovePt = this.policy.correctionThresholdPt): Promise<void> {
+        if (this.verifyDue(link, tolerancePt)) await this.verify(link, target, correctAbovePt);
         await this.sleep(uniform(80, 140, this.random));
         if (!(await link.preClickCheck())) {
             throw new BleLinkError('link health check failed before the press (pointer position unknown)');
@@ -797,7 +819,7 @@ export class BleRemoteControl implements RemoteControl {
     }
 
     /** Grab a pointer frame, re-sync, correct toward `target` when > correctionThresholdPt off. */
-    private async verify(link: BleLink, target: Point): Promise<void> {
+    private async verify(link: BleLink, target: Point, correctAbovePt = this.policy.correctionThresholdPt): Promise<void> {
         const predicted = this.tracker.position;
         this.lastVerify = undefined;
         if (this.now() - this.lastReportAt > this.policy.wakeIdleMs) {
@@ -814,7 +836,7 @@ export class BleRemoteControl implements RemoteControl {
             observation = await this.observeFrame(link);
         }
         if (observation.resynced && !link.positionLost) {
-            this.lastVerify = await this.correctLoop(link, target, predicted, observation);
+            this.lastVerify = await this.correctLoop(link, target, predicted, observation, correctAbovePt);
             return;
         }
         if (link.positionLost || this.tracker.lost) {
@@ -833,8 +855,7 @@ export class BleRemoteControl implements RemoteControl {
      * maxCorrections times. Every correction is re-observed (never trusted blind), and a correction that could
      * not be planned, or that did not visibly move the pointer, is recorded instead of being reported as done.
      */
-    private async correctLoop(link: BleLink, target: Point, predicted: Point | null, first: CursorObservation): Promise<BleVerifyRecord> {
-        const tolerance = this.policy.correctionThresholdPt;
+    private async correctLoop(link: BleLink, target: Point, predicted: Point | null, first: CursorObservation, tolerance = this.policy.correctionThresholdPt): Promise<BleVerifyRecord> {
         const detected = first.detection ? { x: first.detection.x, y: first.detection.y } : null;
         let at = this.tracker.position!;
         const missPt = Math.hypot(target.x - at.x, target.y - at.y);
@@ -957,6 +978,22 @@ export class BleRemoteControl implements RemoteControl {
             return;
         }
         throw new BleRemoteError('cursor-lost', 'Could not find the AssistiveTouch pointer on screen (woken twice). Check Pointer Control settings (devices.json blePointer), that the Developer Disk Image is mounted (CoreDevice frames), and that AssistiveTouch is on');
+    }
+
+    /** After a press released on the right rail, glide back toward the middle (policy.restOffRightShare). */
+    private async restOffRail(link: BleLink): Promise<void> {
+        const share = this.policy.restOffRightShare;
+        const at = this.tracker.position;
+        if (!at || share <= 0 || share >= 1 || link.positionLost) return;
+        const { width, height } = this.bounds();
+        if (at.x <= width * share) return;
+        await this.sleep(uniform(120, 320, this.random));
+        const rest = this.reachable({
+            x: width * uniform(0.42, 0.62, this.random),
+            y: Math.min(height * 0.8, Math.max(height * 0.2, at.y + uniform(-40, 40, this.random))),
+        });
+        await this.glideTo(link, rest);
+        this.stats.rests += 1;
     }
 
     private async glideTo(link: BleLink, target: Point): Promise<void> {

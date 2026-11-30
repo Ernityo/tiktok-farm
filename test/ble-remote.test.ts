@@ -132,6 +132,8 @@ function rig(overrides: Partial<BleRemoteControlOptions> = {}) {
         now: () => clock,
         log: () => undefined,
         ...overrides,
+        // Most tests check exact report sequences: no rest glide unless a test asks for it.
+        policy: { restOffRightShare: 0, ...overrides.policy },
     });
     return { remote, log, tracker, link: () => link, opened: () => opened };
 }
@@ -410,4 +412,34 @@ test('corrections loop until a fresh frame shows the pointer within tolerance, a
     assert.ok(stuck.attempts.every((attempt) => attempt.movedPt === 0));
     assert.match(stuck.problem ?? '', /still .* pt off after 3 corrections/);
     assert.deepEqual(stuck.final, { x: 200, y: 400 });
+});
+
+test('a tap or swipe released on the right rail glides back toward the middle; typing keys and mid-screen taps do not', async () => {
+    const { remote, log, tracker } = rig({ policy: { restOffRightShare: 0.72 } });
+    await remote.tap(UDID, { x: 383, y: 451 }); // TikTok's heart
+    const up = log.lastIndexOf('up');
+    assert.ok(moves(log.slice(up)).length > 0, 'moves after the release');
+    assert.ok(tracker.position!.x >= 414 * 0.42 - 1 && tracker.position!.x <= 414 * 0.62 + 1, `rests mid-screen (x ${tracker.position!.x.toFixed(1)})`);
+    assert.ok(Math.abs(tracker.position!.y - 451) <= 41, 'about the same height');
+    assert.equal(remote.stats.rests, 1);
+
+    log.length = 0;
+    await remote.tap(UDID, { x: 200, y: 600 });
+    assert.equal(moves(log.slice(log.lastIndexOf('up'))).length, 0, 'mid-screen tap: no rest glide');
+
+    log.length = 0;
+    await remote.touch(UDID).perform([
+        { type: 'pointerMove', duration: 0, x: 230, y: 640 },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerMove', duration: 150, x: 270, y: 500 },
+        { type: 'pointerUp', button: 0 },
+    ]);
+    assert.equal(remote.stats.rests, 1, 'a swipe ending at x 270 (left of 72 %) does not rest');
+    await remote.touch(UDID).perform([
+        { type: 'pointerMove', duration: 0, x: 300, y: 640 },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerMove', duration: 150, x: 360, y: 500 },
+        { type: 'pointerUp', button: 0 },
+    ]);
+    assert.equal(remote.stats.rests, 2, 'a swipe ending on the rail rests');
 });
