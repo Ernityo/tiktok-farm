@@ -67,29 +67,34 @@ class FakeLink implements BleLink {
     async close(): Promise<void> { this.log.push('close'); }
 }
 
-/** Sees the pointer at the estimate + `drift` (or at `start` when nothing is known), unless `visible` is false. */
+/**
+ * Behaves like the real CursorTracker built by BleRemoteControl: not bound to the link (never touches
+ * link.positionLost), lost only while it has no estimate. Simulates the real pointer: it starts at `start`,
+ * and every predicted move moves it by `scale` x the predicted delta (scale < 1 = iOS moves less than the model).
+ * observe() shows the real pointer (unless `visible` is false) and re-syncs the estimate to it.
+ */
 class FakeTracker implements PointerTracker {
     estimate: Point | null = null;
-    drift = { x: 0, y: 0 };
-    start = { x: 200, y: 400 };
+    truth = { x: 200, y: 400 };
+    scale = 1;
     visible = true;
-    constructor(private readonly link: () => FakeLink) {}
     get position(): Point | null { return this.estimate ? { ...this.estimate } : null; }
-    get lost(): boolean { return this.estimate === null || this.link().positionLost; }
-    predict(p: Point): void { this.estimate = { ...p }; }
+    get lost(): boolean { return this.estimate === null; }
+    predict(p: Point): void {
+        if (this.estimate) this.truth = { x: this.truth.x + (p.x - this.estimate.x) * this.scale, y: this.truth.y + (p.y - this.estimate.y) * this.scale };
+        this.estimate = { ...p };
+    }
     reset(): void { this.estimate = null; }
     async observe(): Promise<CursorObservation> {
         const predicted = this.position;
         if (!this.visible) return { predicted, detection: null, errorPt: null, resynced: false, recovered: false, position: predicted };
-        const seen = predicted && !this.link().positionLost ? { x: predicted.x + this.drift.x, y: predicted.y + this.drift.y } : { ...this.start };
-        const recovered = this.link().positionLost;
+        const seen = { ...this.truth };
         this.estimate = seen;
-        this.link().markPositionKnown();
         return {
             predicted,
             detection: { ...seen, confidence: 1, radiusPt: 36.7, relStep: 0, agreement: 1 } as CursorObservation['detection'],
             errorPt: predicted ? Math.hypot(seen.x - predicted.x, seen.y - predicted.y) : null,
-            resynced: true, recovered, position: seen,
+            resynced: true, recovered: false, position: seen,
         };
     }
     correctionTo(target: Point, options: VerifyOptions = {}): PressCorrection {
@@ -107,7 +112,7 @@ function rig(overrides: Partial<BleRemoteControlOptions> = {}) {
     const log: string[] = [];
     let opened = 0;
     let link = new FakeLink(log);
-    const tracker = new FakeTracker(() => link);
+    const tracker = new FakeTracker();
     let clock = 0;
     const capture = (name: string): FrameGrabber => ({ grab: async () => { log.push(name); return Buffer.from('frame'); }, close: () => undefined });
     const remote = new BleRemoteControl({
@@ -136,18 +141,18 @@ const sleeps = (log: readonly string[]) => log.filter((e) => e.startsWith('z')).
 
 test('first tap: wake nudge + frame to relocate, glide, frame (due), correction, settle, health check, press, release', async () => {
     const { remote, log, tracker } = rig();
-    tracker.drift = { x: 3, y: -2.5 }; // dead reckoning is 3.9 pt off when the frame comes
+    tracker.scale = 0.98; // iOS moves 2 % less than the model: ~6 pt short on this glide
     await remote.performAction(UDID, { type: 'tap', x: 300, y: 700 });
 
     const grabs = log.flatMap((e, i) => (e === 'grab' ? [i] : []));
-    assert.equal(grabs.length, 2, 'one frame to relocate after the link opened, one before the press');
+    assert.equal(grabs.length, 3, 'one frame to relocate after the link opened, one before the press, one after the correction');
     assert.deepEqual(log.slice(0, 2).map((e) => e.split(' ').slice(1).map((n) => Math.abs(Number(n)))), [[10, 10], [8, 8]], 'wake nudge first, legs >= minStep 8');
     const down = log.indexOf('down');
     const check = log.indexOf('check');
     const firstGlide = log.findIndex((e, i) => i > grabs[0]! && e.startsWith('m '));
     const correction = log.findIndex((e, i) => i > grabs[1]! && e.startsWith('m '));
     assert.ok(firstGlide > grabs[0]! && firstGlide < grabs[1]!, 'glide between the two frames');
-    assert.ok(correction > grabs[1]! && correction < check, 'corrective move after the verify frame, before the press');
+    assert.ok(correction > grabs[1]! && correction < grabs[2]! && grabs[2]! < check, 'corrective move after the verify frame, re-observed, before the press');
     assert.ok(check < down && down < log.indexOf('up'));
     const settle = Number(log[down - 2]!.slice(1));
     assert.ok(log[down - 1] === 'check' && settle >= 80 && settle <= 140, `settle 80-140 ms before the press (got ${log[down - 2]})`);
@@ -360,11 +365,49 @@ test('RegistryRemoteControl: WDA phones go to WdaRemoteControl unchanged, BLE ph
 
 test('aimAt (ble:tap-check dry run) glides, verifies and corrects but never presses', async () => {
     const { remote, log, tracker } = rig({ policy: { verifyEveryPress: true, correctionThresholdPt: 1.5 } });
-    tracker.drift = { x: -4, y: 2 };
+    tracker.scale = 0.97;
     const result = await remote.aimAt(UDID, { x: 100, y: 800 });
     assert.ok(!log.includes('down') && !log.includes('up') && !log.includes('check'), 'no button report, no pre-click check');
     assert.equal(remote.lastVerify?.corrected, true);
-    assert.ok(Math.abs(remote.lastVerify!.missPt - Math.hypot(4, 2)) < 0.6);
+    assert.ok(remote.lastVerify!.missPt > 1.5, `miss ${remote.lastVerify!.missPt}`);
+    assert.equal(remote.lastVerify!.withinTolerance, true);
+    assert.equal(remote.lastVerify!.problem, undefined);
     assert.deepEqual(result.verify, remote.lastVerify);
     assert.ok(Math.hypot(tracker.position!.x - 100, tracker.position!.y - 800) <= 0.6);
+});
+
+test('regression: a tracker that never touches the link still clears positionLost through BleRemoteControl', async () => {
+    const { remote, link } = rig();
+    assert.equal(link().positionLost, true, 'a freshly opened link does not know where the pointer is');
+    await remote.relocate(UDID);
+    assert.equal(link().positionLost, false, 'the visual re-sync told the link');
+    await remote.tap(UDID, { x: 150, y: 300 });
+    link().positionLost = true; // e.g. a report dropped
+    await remote.captureWithPointer(UDID);
+    assert.equal(link().positionLost, false, 'a frame taken between gestures re-syncs the link too');
+});
+
+test('corrections loop until a fresh frame shows the pointer within tolerance, at most maxCorrections', async () => {
+    // iOS moves 15 % short: each correction closes most of the gap, two are needed.
+    const a = rig({ policy: { verifyEveryPress: true } });
+    a.tracker.scale = 0.85;
+    await a.remote.aimAt(UDID, { x: 300, y: 700 });
+    const record = a.remote.lastVerify!;
+    assert.ok(record.corrections >= 2 && record.corrections <= 3, `${record.corrections} corrections`);
+    assert.equal(record.withinTolerance, true);
+    assert.ok(record.finalMissPt! <= 2);
+    assert.equal(record.attempts.length, record.corrections);
+    assert.ok(record.attempts.every((attempt) => attempt.observed !== null && attempt.movedPt! > 0));
+
+    // A pointer that does not move at all: three corrections, each seen not to move, then an honest problem.
+    const b = rig({ policy: { verifyEveryPress: true } });
+    await b.remote.relocate(UDID);
+    b.tracker.scale = 0;
+    await b.remote.aimAt(UDID, { x: 260, y: 520 });
+    const stuck = b.remote.lastVerify!;
+    assert.equal(stuck.corrections, 3);
+    assert.equal(stuck.withinTolerance, false);
+    assert.ok(stuck.attempts.every((attempt) => attempt.movedPt === 0));
+    assert.match(stuck.problem ?? '', /still .* pt off after 3 corrections/);
+    assert.deepEqual(stuck.final, { x: 200, y: 400 });
 });

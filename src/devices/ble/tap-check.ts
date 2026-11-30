@@ -62,6 +62,7 @@ async function main(): Promise<void> {
         await remote.relocate(udid, { onSpringBoard: args.includes('--home') });
         const homingsAtStart = remote.stats.homings;
         const rows: Array<{ target: Point; predicted: Point | null; detected: Point | null; driftPt: number | null; final: Point | null; errorPt: number | null; corrected: boolean }> = [];
+        const verifyProblems: Array<string | undefined> = [];
         for (const [i, target] of targets.entries()) {
             let predicted: Point | null;
             if (press) {
@@ -71,16 +72,28 @@ async function main(): Promise<void> {
                 predicted = (await remote.aimAt(udid, target)).predicted;
             }
             const verify = remote.lastVerify;
-            // The pointer does not move during a click: the check frame shows where the press landed.
+            // The pointer does not move during a click: the check frame shows where the press landed. Let it settle
+            // first so the frame is not taken before iOS redraws it.
+            await delay(400);
             const { observation } = await remote.captureWithPointer(udid);
             const final = observation?.detection ? { x: observation.detection.x, y: observation.detection.y } : null;
             const errorPt = final ? Math.hypot(final.x - target.x, final.y - target.y) : null;
             const detected = verify?.detected ?? null;
             const driftPt = detected && verify?.predicted ? Math.hypot(detected.x - verify.predicted.x, detected.y - verify.predicted.y) : null;
             rows.push({ target, predicted, detected, driftPt, final, errorPt, corrected: verify?.corrected ?? false });
+            verifyProblems.push(verify?.problem);
             console.log(`#${String(i + 1).padStart(2)} target ${fmt(target)} predicted ${fmt(predicted)} detected ${fmt(detected)}`
                 + ` drift ${driftPt === null ? '—' : driftPt.toFixed(1)} pt${verify?.corrected ? ' corrected' : ''}`
                 + ` -> ${press ? 'pressed at' : 'rests at'} ${fmt(final)} error ${errorPt === null ? 'NOT FOUND' : `${errorPt.toFixed(2)} pt`}${errorPt !== null && errorPt <= 2 ? '' : '  <-- MISS'}`);
+            for (const [n, attempt] of (verify?.attempts ?? []).entries()) {
+                const planned = attempt.planned ? `planned (${attempt.planned.dx.toFixed(1)}, ${attempt.planned.dy.toFixed(1)}) pt in ${attempt.reports} reports` : 'not planned';
+                const seen = attempt.observed ? `seen at ${fmt(attempt.observed)}, moved ${attempt.movedPt!.toFixed(1)} pt` : 'not seen after it';
+                console.log(`      correction ${n + 1}: miss ${attempt.fromPt.toFixed(1)} pt, ${planned}, ${seen}${attempt.error ? ` [${attempt.error}]` : ''}`);
+            }
+            if (verify?.problem) console.log(`      PROBLEM: ${verify.problem}`);
+            if (verify?.final && final && Math.hypot(verify.final.x - final.x, verify.final.y - final.y) > 1) {
+                console.log(`      NOTE: the check frame differs from the last correction frame by ${Math.hypot(verify.final.x - final.x, verify.final.y - final.y).toFixed(1)} pt (stale frame or late pointer redraw?)`);
+            }
         }
         const errors = rows.map((r) => r.errorPt);
         let streak = 0;
@@ -93,6 +106,8 @@ async function main(): Promise<void> {
         const s = remote.stats;
         console.log('');
         console.log(`within 2 pt: ${found.filter((e) => e <= 2).length}/${rows.length}, longest streak ${best}, max error ${found.length ? Math.max(...found).toFixed(2) : '—'} pt, mean ${found.length ? (found.reduce((a, b) => a + b, 0) / found.length).toFixed(2) : '—'} pt`);
+        const problems = rows.filter((_, i) => verifyProblems[i]).length;
+        if (problems) console.log(`${problems} target(s) where the corrections stopped short (see PROBLEM lines)`);
         console.log(`max dead-reckoning drift ${Math.max(0, ...rows.map((r) => r.driftPt ?? 0)).toFixed(1)} pt, corrections ${s.corrections}, frames ${s.grabs}, wake nudges ${s.nudges}, stroke retries ${s.retries}, homings ${s.homings}`);
         const pass = best >= 20 && s.homings === homingsAtStart;
         console.log(pass ? 'PASS: 20+ consecutive targets within 2 pt, no edge-homing during the run' : 'FAIL: fewer than 20 consecutive targets within 2 pt (or an unexpected homing)');

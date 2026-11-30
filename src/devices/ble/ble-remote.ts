@@ -27,8 +27,9 @@
 //   swipeTolerancePt for a swipe's start);
 // - movesSinceSync >= maxMovesWithoutSync;
 // - verifyEveryPress (ble:tap-check).
-// After the frame: re-sync, and if the pointer is > correctionThresholdPt (2 pt) off the target, make a small
-// corrective move (measured: <= 0.8 pt after one). A pointer that is not found is woken (iOS hides an idle one)
+// After the frame: re-sync, and while the pointer is > correctionThresholdPt (2 pt) off the target, make a
+// corrective move and look again (at most maxCorrections, 3); a correction that cannot be planned or does not
+// show up in the next frame is recorded in lastVerify.problem, never reported as done. A pointer that is not found is woken (iOS hides an idle one)
 // with a tiny out-and-back nudge and looked for again. Still not found: if the position is lost, fail
 // (cursor-lost); otherwise press on dead reckoning only while uncertainty <= blindPressLimitPt.
 // Never homes inside apps: homing (planSpringBoardHoming) only runs from relocate({ onSpringBoard: true }), when
@@ -121,6 +122,8 @@ export interface BleVerifyPolicy {
     swipeTolerancePt: number;
     /** After a frame, correct when the pointer is farther than this from the target, points. */
     correctionThresholdPt: number;
+    /** Corrective moves before a press, each re-observed in a fresh frame. */
+    maxCorrections: number;
     /** Grab a frame after this many dead-reckoned moves even if the uncertainty looks fine. */
     maxMovesWithoutSync: number;
     /** Uncertainty added per glide, points, plus driftPerPt per point travelled. */
@@ -162,6 +165,7 @@ export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
     grabSettleMs: 250,
     wakeSettleMs: 800,
     wakeAttempts: 3,
+    maxCorrections: 3,
     wakeIdleMs: 1500,
     verifyEveryPress: false,
 };
@@ -200,8 +204,20 @@ export interface BleVerifyRecord {
     detected: Point | null;
     /** Distance detected -> target before any correction, points. */
     missPt: number;
-    /** A corrective move was made. */
+    /** At least one corrective move was made. */
     corrected: boolean;
+    /** Corrective moves made (each one re-observed in a fresh frame). */
+    corrections: number;
+    /** Each correction: the miss before it, the move planned, and what the next frame showed. */
+    attempts: Array<{ fromPt: number; planned: { dx: number; dy: number } | null; reports: number; observed: Point | null; movedPt: number | null; error?: string }>;
+    /** Last frame's position after the corrections (null when the pointer was not found in it). */
+    final: Point | null;
+    /** Distance final -> target, points (null when not found). */
+    finalMissPt: number | null;
+    /** Ended within correctionThresholdPt of the target. */
+    withinTolerance: boolean;
+    /** Why the corrections stopped short, when they did. */
+    problem?: string;
 }
 
 export interface BleRemoteControlOptions {
@@ -467,7 +483,10 @@ export class BleRemoteControl implements RemoteControl {
             const frame = await this.pointerCapture.grab();
             this.stats.grabs += 1;
             const observation = await this.tracker.observe(frame);
-            if (observation.resynced) this.markSynced();
+            if (observation.resynced) {
+                this.markSynced();
+                if (this.link?.positionLost) this.link.markPositionKnown();
+            }
             return { frame, observation };
         });
     }
@@ -777,19 +796,7 @@ export class BleRemoteControl implements RemoteControl {
             observation = await this.observeFrame(link);
         }
         if (observation.resynced && !link.positionLost) {
-            const correction = this.tracker.correctionTo(target, {
-                tolerancePt: this.policy.correctionThresholdPt,
-                calibration: this.calibration,
-                moveOptions: this.moveOptions(link),
-            });
-            const corrected = Boolean(correction.needed && correction.plan);
-            if (correction.needed && correction.plan) {
-                this.tracker.predict(await executePointerPlan(link, correction.plan, { sleep: this.sleep }));
-                this.lastReportAt = this.now();
-                this.uncertaintyPt = this.policy.syncedUncertaintyPt + 0.5;
-                this.stats.corrections += 1;
-            }
-            this.lastVerify = { target: { ...target }, predicted, detected: observation.detection ? { x: observation.detection.x, y: observation.detection.y } : null, missPt: correction.errorPt, corrected };
+            this.lastVerify = await this.correctLoop(link, target, predicted, observation);
             return;
         }
         if (link.positionLost || this.tracker.lost) {
@@ -801,6 +808,68 @@ export class BleRemoteControl implements RemoteControl {
             return;
         }
         throw new BleRemoteError('cursor-lost', `The pointer was not found on screen and dead reckoning is too uncertain (${this.uncertaintyPt.toFixed(1)} pt) to press`);
+    }
+
+    /**
+     * Correct toward `target` until a fresh frame shows the pointer within correctionThresholdPt, at most
+     * maxCorrections times. Every correction is re-observed (never trusted blind), and a correction that could
+     * not be planned, or that did not visibly move the pointer, is recorded instead of being reported as done.
+     */
+    private async correctLoop(link: BleLink, target: Point, predicted: Point | null, first: CursorObservation): Promise<BleVerifyRecord> {
+        const tolerance = this.policy.correctionThresholdPt;
+        const detected = first.detection ? { x: first.detection.x, y: first.detection.y } : null;
+        let at = this.tracker.position!;
+        const missPt = Math.hypot(target.x - at.x, target.y - at.y);
+        const attempts: BleVerifyRecord['attempts'] = [];
+        let seen: Point | null = at;
+        let problem: string | undefined;
+        while (Math.hypot(target.x - at.x, target.y - at.y) > tolerance) {
+            if (attempts.length >= this.policy.maxCorrections) {
+                problem = `still ${Math.hypot(target.x - at.x, target.y - at.y).toFixed(1)} pt off after ${attempts.length} corrections`;
+                break;
+            }
+            const fromPt = Math.hypot(target.x - at.x, target.y - at.y);
+            let plan;
+            try {
+                plan = planPointerMove(this.reachable(at), target, this.calibration, this.moveOptions(link));
+            } catch (error) {
+                problem = `correction could not be planned: ${errorMessage(error)}`;
+                attempts.push({ fromPt, planned: null, reports: 0, observed: null, movedPt: null, error: problem });
+                break;
+            }
+            if (plan.reports.length === 0) {
+                problem = `no correction plan for a ${fromPt.toFixed(1)} pt miss`;
+                attempts.push({ fromPt, planned: { dx: 0, dy: 0 }, reports: 0, observed: null, movedPt: null, error: problem });
+                break;
+            }
+            this.tracker.predict(await executePointerPlan(link, plan, { sleep: this.sleep }));
+            this.lastReportAt = this.now();
+            this.stats.corrections += 1;
+            await this.sleep(this.policy.grabSettleMs);
+            const observation = await this.observeFrame(link);
+            const observed = observation.resynced ? this.tracker.position : null;
+            const movedPt = observed ? Math.hypot(observed.x - at.x, observed.y - at.y) : null;
+            attempts.push({ fromPt, planned: { dx: plan.end.x - plan.from.x, dy: plan.end.y - plan.from.y }, reports: plan.reports.length, observed, movedPt });
+            if (!observed) {
+                // Not seen after the move: keep the dead-reckoned estimate, but say so.
+                seen = null;
+                problem = 'pointer not found in the frame after a correction';
+                break;
+            }
+            seen = observed;
+            if (movedPt !== null && movedPt < 0.5) this.log(`correction of ${fromPt.toFixed(1)} pt did not visibly move the pointer`);
+            at = observed;
+        }
+        if (problem) this.log(`correction toward (${target.x.toFixed(1)}, ${target.y.toFixed(1)}): ${problem}`);
+        const final = seen;
+        const finalMissPt = final ? Math.hypot(target.x - final.x, target.y - final.y) : null;
+        this.uncertaintyPt = final ? this.policy.syncedUncertaintyPt : this.policy.syncedUncertaintyPt + 2;
+        return {
+            target: { ...target }, predicted, detected, missPt,
+            corrected: attempts.some((a) => a.reports > 0), corrections: attempts.filter((a) => a.reports > 0).length,
+            attempts, final, finalMissPt, withinTolerance: finalMissPt !== null && finalMissPt <= tolerance,
+            ...(problem ? { problem } : {}),
+        };
     }
 
     private async observeFrame(link: BleLink): Promise<CursorObservation> {
