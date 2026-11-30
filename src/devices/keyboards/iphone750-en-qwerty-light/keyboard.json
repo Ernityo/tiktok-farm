@@ -1,0 +1,618 @@
+{
+  "name": "iphone750-en-qwerty-light",
+  "width": 750,
+  "height": 1334,
+  "scale": 2,
+  "top": 919,
+  "bottom": 1325,
+  "layers": [
+    {
+      "name": "upper",
+      "keys": [
+        {
+          "label": "Q",
+          "rect": {
+            "x": 7,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "W",
+          "rect": {
+            "x": 44,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "E",
+          "rect": {
+            "x": 80.5,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "R",
+          "rect": {
+            "x": 117.5,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "T",
+          "rect": {
+            "x": 154,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "Y",
+          "rect": {
+            "x": 191,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "U",
+          "rect": {
+            "x": 228,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "I",
+          "rect": {
+            "x": 264.5,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "O",
+          "rect": {
+            "x": 301.5,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "P",
+          "rect": {
+            "x": 338,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "A",
+          "rect": {
+            "x": 25.5,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "S",
+          "rect": {
+            "x": 62,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "D",
+          "rect": {
+            "x": 99,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "F",
+          "rect": {
+            "x": 136,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "G",
+          "rect": {
+            "x": 172.5,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "H",
+          "rect": {
+            "x": 209.5,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "J",
+          "rect": {
+            "x": 246,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "K",
+          "rect": {
+            "x": 283,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "L",
+          "rect": {
+            "x": 320,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "shift",
+          "rect": {
+            "x": 7.5,
+            "y": 567.5,
+            "width": 40,
+            "height": 41
+          },
+          "volatile": true
+        },
+        {
+          "label": "Z",
+          "rect": {
+            "x": 62.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "X",
+          "rect": {
+            "x": 99.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "C",
+          "rect": {
+            "x": 136.5,
+            "y": 567.5,
+            "width": 28.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "V",
+          "rect": {
+            "x": 173,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "B",
+          "rect": {
+            "x": 210,
+            "y": 567.5,
+            "width": 28.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "N",
+          "rect": {
+            "x": 246.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "M",
+          "rect": {
+            "x": 283.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "delete",
+          "rect": {
+            "x": 327.5,
+            "y": 567.5,
+            "width": 40,
+            "height": 41
+          }
+        },
+        {
+          "label": "123",
+          "rect": {
+            "x": 7.5,
+            "y": 621,
+            "width": 38,
+            "height": 42
+          }
+        },
+        {
+          "label": "emoji",
+          "rect": {
+            "x": 53.5,
+            "y": 621,
+            "width": 38,
+            "height": 42
+          }
+        },
+        {
+          "label": "dictation",
+          "rect": {
+            "x": 99.5,
+            "y": 621,
+            "width": 29,
+            "height": 42
+          }
+        },
+        {
+          "label": "space",
+          "rect": {
+            "x": 136.5,
+            "y": 621,
+            "width": 139,
+            "height": 42
+          }
+        },
+        {
+          "label": "search",
+          "rect": {
+            "x": 283.5,
+            "y": 621,
+            "width": 84,
+            "height": 42
+          },
+          "volatile": true
+        }
+      ]
+    },
+    {
+      "name": "lower",
+      "keys": [
+        {
+          "label": "q",
+          "rect": {
+            "x": 7,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "w",
+          "rect": {
+            "x": 44,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "e",
+          "rect": {
+            "x": 80.5,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "r",
+          "rect": {
+            "x": 117.5,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "t",
+          "rect": {
+            "x": 154,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "y",
+          "rect": {
+            "x": 191,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "u",
+          "rect": {
+            "x": 228,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "i",
+          "rect": {
+            "x": 264.5,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "o",
+          "rect": {
+            "x": 301.5,
+            "y": 459.5,
+            "width": 29.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "p",
+          "rect": {
+            "x": 338,
+            "y": 459.5,
+            "width": 30,
+            "height": 41
+          }
+        },
+        {
+          "label": "a",
+          "rect": {
+            "x": 25.5,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "s",
+          "rect": {
+            "x": 62,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "d",
+          "rect": {
+            "x": 99,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "f",
+          "rect": {
+            "x": 136,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "g",
+          "rect": {
+            "x": 172.5,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "h",
+          "rect": {
+            "x": 209.5,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "j",
+          "rect": {
+            "x": 246,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "k",
+          "rect": {
+            "x": 283,
+            "y": 514,
+            "width": 30,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "l",
+          "rect": {
+            "x": 320,
+            "y": 514,
+            "width": 29.5,
+            "height": 39.5
+          }
+        },
+        {
+          "label": "shift",
+          "rect": {
+            "x": 7.5,
+            "y": 567.5,
+            "width": 40,
+            "height": 41
+          },
+          "volatile": true
+        },
+        {
+          "label": "z",
+          "rect": {
+            "x": 62.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "x",
+          "rect": {
+            "x": 99.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "c",
+          "rect": {
+            "x": 136.5,
+            "y": 567.5,
+            "width": 28.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "v",
+          "rect": {
+            "x": 173,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "b",
+          "rect": {
+            "x": 210,
+            "y": 567.5,
+            "width": 28.5,
+            "height": 41
+          }
+        },
+        {
+          "label": "n",
+          "rect": {
+            "x": 246.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "m",
+          "rect": {
+            "x": 283.5,
+            "y": 567.5,
+            "width": 29,
+            "height": 41
+          }
+        },
+        {
+          "label": "delete",
+          "rect": {
+            "x": 327.5,
+            "y": 567.5,
+            "width": 40,
+            "height": 41
+          }
+        },
+        {
+          "label": "123",
+          "rect": {
+            "x": 7.5,
+            "y": 621,
+            "width": 38,
+            "height": 42
+          }
+        },
+        {
+          "label": "emoji",
+          "rect": {
+            "x": 53.5,
+            "y": 621,
+            "width": 38,
+            "height": 42
+          }
+        },
+        {
+          "label": "dictation",
+          "rect": {
+            "x": 99.5,
+            "y": 621,
+            "width": 29,
+            "height": 42
+          }
+        },
+        {
+          "label": "space",
+          "rect": {
+            "x": 136.5,
+            "y": 621,
+            "width": 139,
+            "height": 42
+          }
+        },
+        {
+          "label": "search",
+          "rect": {
+            "x": 283.5,
+            "y": 621,
+            "width": 84,
+            "height": 42
+          },
+          "volatile": true
+        }
+      ]
+    }
+  ]
+}

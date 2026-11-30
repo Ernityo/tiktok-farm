@@ -216,6 +216,10 @@ export function deleteKey(layer: KeyboardLayer): KeyboardKey | undefined {
     return index > 0 ? layer.rows[index - 1].at(-1) : undefined;
 }
 
+/** Extra reads after a layer key (shift, 123…) while the keyboard still shows the old layer. */
+const LAYER_SWITCH_RETRIES = 4;
+const LAYER_SWITCH_RETRY_MS = 150;
+
 // Keyboards in many languages only have the typographic variant.
 const ALIASES: Record<string, string[]> = { "'": ['’'], '’': ["'"], '"': ['”', '“'] };
 
@@ -420,10 +424,18 @@ export async function typeOnKeyboard(device: KeyboardDevice, text: string, optio
             const toggle = navigationKey(layer, char);
             if (!toggle || seen.has(layer.signature)) break;
             seen.add(layer.signature);
+            const before = layer.signature;
             await send([{ key: toggle, gapMs: gapTo(toggle, lastPoint, pendingGap) }]);
             // Looking for the next key on the new layer.
             pendingGap = isLetter(char) ? Math.round(uniform(40, 140, random)) : Math.round(uniform(180, 450, random));
             layer = describeKeyboard(await device.readKeyboard());
+            // A screenshot taken right after the tap can still show the old
+            // layer (CoreDevice screenshots come back within ~100 ms, before
+            // iOS redraws the keyboard): look again a few times before giving up.
+            for (let retry = 0; retry < LAYER_SWITCH_RETRIES && layer.keys.length && layer.signature === before; retry += 1) {
+                await sleep(LAYER_SWITCH_RETRY_MS);
+                layer = describeKeyboard(await device.readKeyboard());
+            }
             if (!layer.keys.length) throw new Error('The keyboard closed while typing');
         }
         const shown = JSON.stringify(char);

@@ -226,3 +226,24 @@ test('a device without tap sequences falls back to one tap per request', async (
     await typeOnKeyboard(device, 'Salut toi', options(device, 3, { typoRate: 0 }));
     assert.equal(device.text, 'Salut toi');
 });
+
+test('looks again when the first read after a layer key still shows the old layer (slow redraw)', async () => {
+    // The first readKeyboard after each shift / 123 tap returns the layer from before it.
+    class LaggingKeyboard extends FakeKeyboard {
+        stale: Layer | undefined;
+        override async perform(actions: PointerAction[]): Promise<void> {
+            const before = this.layer;
+            await super.perform(actions);
+            if (this.layer !== before && ['shift', '123', 'more', '#+=', 'letters'].includes(this.taps.at(-1)!.label)) this.stale = before;
+        }
+        override async readKeyboard(): Promise<KeyboardKey[]> {
+            this.clock += 100;
+            const layer = this.stale ?? this.layer;
+            this.stale = undefined;
+            return layerKeys(layer);
+        }
+    }
+    const device = new LaggingKeyboard();
+    await typeOnKeyboard(device, 'wifi 42', options(device, 11, { typoRate: 0 }));
+    assert.equal(device.text, 'wifi 42');
+});
