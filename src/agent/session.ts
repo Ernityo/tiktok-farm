@@ -4,7 +4,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import {
-    activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
+    activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl,
+    type AppSession, type HumanSwipe, type PhoneControl, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
 import { imageExtension } from '../devices/screen-capture.js';
 import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
@@ -95,10 +96,10 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What the session hands an adapter to act on the phone. */
 export interface AppContext {
-    /** The WDA session on the app (closed by disconnectApp). */
-    app: WdaAppSession;
-    remoteControl: WdaRemoteControl;
-    /** Taps and swipes, straight through WDA. */
+    /** The app opened for automation (closed by disconnectApp). */
+    app: AppSession;
+    remoteControl: PhoneControl;
+    /** Taps and swipes on the phone. */
     touch: PhoneTouch;
     device: RegisteredDevice;
     coordinates: ReturnType<typeof resolveDeviceCoordinates>;
@@ -106,8 +107,8 @@ export interface AppContext {
     scale: number;
     window: { width: number; height: number };
     screenshot(): Promise<Buffer>;
-    /** WDA's MJPEG settings before connectApp changed them; disconnectApp puts them back. */
-    mjpegRestore?: Record<string, unknown>;
+    /** Undoes connectApp's capture tuning (WDA: puts its MJPEG settings back); disconnectApp calls it. */
+    restoreCapture?: () => Promise<void>;
 }
 
 /** What an adapter reads off a fresh video's screenshot. */
@@ -649,10 +650,11 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
     console.log(`[agent] unlocking ${device.udid}`);
     await remoteControl.unlock(device.udid);
     const app = await openAppSession(remoteControl, device.udid, bundleId, { launch });
-    let mjpegRestore: Record<string, unknown> | undefined;
+    let restoreCapture: (() => Promise<void>) | undefined;
     try {
         if (remoteControl.captureSource !== 'dvt') {
-            mjpegRestore = await currentMjpegSettings(app);
+            const mjpegRestore = await currentMjpegSettings(app);
+            if (mjpegRestore) restoreCapture = () => restoreMjpegSettings(app, mjpegRestore);
             // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
             // (captureScreen checks every frame's size anyway, and falls back to lossless screenshot.)
             await remoteControl.setSessionSettings(app.sessionId, {
@@ -667,10 +669,10 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
             app, remoteControl, touch: remoteControl.touch(device.udid), device, coordinates, scale,
             window: { width: screenSize.width, height: screenSize.height },
             screenshot: () => remoteControl.captureScreen(device.udid),
-            ...(mjpegRestore ? { mjpegRestore } : {}),
+            ...(restoreCapture ? { restoreCapture } : {}),
         };
     } catch (error) {
-        await disconnectApp({ app, mjpegRestore });
+        await disconnectApp({ app, remoteControl, restoreCapture });
         throw error;
     }
 }
@@ -691,20 +693,24 @@ async function currentMjpegSettings(app: WdaAppSession): Promise<Record<string, 
 }
 
 /**
- * Ends the WDA session (closing the app if connectApp launched it). The MJPEG
- * settings are process-wide in WDA, so the ones connectApp found are put back
- * first: otherwise the dashboard's live view would keep streaming full-res
+ * Puts back the MJPEG settings connectApp found. They are process-wide in
+ * WDA: otherwise the dashboard's live view would keep streaming full-res
  * frames at 30 fps after the run.
  */
-export async function disconnectApp(context: Pick<AppContext, 'app' | 'mjpegRestore'>): Promise<void> {
-    const { app } = context;
-    if (context.mjpegRestore) {
-        await app.remote.setSessionSettings(app.sessionId, context.mjpegRestore).catch((error: unknown) => {
-            console.warn(`[agent] could not restore WDA's MJPEG settings: ${error instanceof Error ? error.message : String(error)}`);
-        });
-    }
-    await app.close().catch(() => undefined);
-    app.remote.close();
+async function restoreMjpegSettings(app: WdaAppSession, settings: Record<string, unknown>): Promise<void> {
+    await app.remote.setSessionSettings(app.sessionId, settings).catch((error: unknown) => {
+        console.warn(`[agent] could not restore WDA's MJPEG settings: ${error instanceof Error ? error.message : String(error)}`);
+    });
+}
+
+/**
+ * Ends the app session (closing the app if connectApp launched it), after
+ * undoing connectApp's capture tuning, and releases the phone's controls.
+ */
+export async function disconnectApp(context: Pick<AppContext, 'app' | 'remoteControl' | 'restoreCapture'>): Promise<void> {
+    await context.restoreCapture?.();
+    await context.app.close().catch(() => undefined);
+    context.remoteControl.close();
 }
 
 export class AgentSession {

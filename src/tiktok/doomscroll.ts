@@ -2,10 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import {
+    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl,
+} from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
-import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
@@ -128,7 +129,7 @@ function interactionPauseMs(): number {
     return Math.round(200 + Math.random() * 400);
 }
 
-let app: WdaAppSession | undefined;
+let app: AppSession | undefined;
 let videosViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -138,7 +139,7 @@ const runStartedAt = Date.now();
 console.log(`Starting doomscroll: profile=${personality} swipeStyle=${swipeStyle ?? 'fixed'} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} saveEnabled=${saveEnabled}`);
 
 try {
-    const remoteControl = new WdaRemoteControl({
+    const remoteControl: PhoneControl = new WdaRemoteControl({
         deviceUdid: udid,
         wdaUrl,
         passcodeKeypadLayout: coordinates.passcodeKeypad,
@@ -147,7 +148,7 @@ try {
     await remoteControl.unlock(udid);
 
     console.log(`Opening TikTok on ${udid}`);
-    app = await openAppSession(remoteControl, udid, tiktokBundleId, { launch: true });
+    app = await remoteControl.openApp(udid, tiktokBundleId, { launch: true });
     const touch = remoteControl.touch(udid);
     await delay(appLaunchSettleMs()); // let a launch ad settle
 

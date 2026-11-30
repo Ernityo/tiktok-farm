@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { coordinatesForProfile, validateCoordinateOverrides, type DeviceCoordinateOverrides, type DeviceProfileName } from './coordinates.js';
+import type { ControlBackend } from './phone-control.js';
 import type { JsonObject } from '../types.js';
 
 export interface RegisteredDevice {
@@ -16,6 +17,8 @@ export interface RegisteredDevice {
     mjpegRemotePort?: number;
     /** Screen capture mode: 'auto' (MJPEG + lossless fallback) or 'dvt' (CoreDevice/DVT only, skipping MJPEG). */
     captureSource?: 'auto' | 'dvt';
+    /** What drives the phone (phone-control.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+) or 'ble'. */
+    controlBackend?: ControlBackend;
     /** Device unlock passcode. Lives here (devices.json is 0600 and git-ignored), never in an API response. */
     passcode?: string;
     /** Per-device single-tap coordinate overrides, hand-edited in devices.json; merged over the profile by resolveDeviceCoordinates. */
@@ -23,6 +26,19 @@ export interface RegisteredDevice {
     /** When true the farm keeps the entry but stops supervising it — no WDA, no worker, no discovery polling. */
     disabled?: boolean;
     pluginData: Record<string, JsonObject>;
+}
+
+export const CONTROL_BACKENDS: readonly ControlBackend[] = ['wda', 'coredevice', 'ble'];
+
+/** The phone's control backend; 'wda' when devices.json doesn't say. */
+export function controlBackendOf(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
+    return device.controlBackend ?? 'wda';
+}
+
+function validateControlBackend(device: RegisteredDevice): void {
+    if (device.controlBackend !== undefined && !CONTROL_BACKENDS.includes(device.controlBackend)) {
+        throw new Error(`Device ${device.udid} controlBackend must be one of ${CONTROL_BACKENDS.join(', ')} (got ${JSON.stringify(device.controlBackend)})`);
+    }
 }
 
 /** Devices the farm should actively supervise (everything except the disabled ones). */
@@ -116,6 +132,7 @@ export async function loadRegisteredDevices(registryPath = defaultRegistryPath):
     }
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
+        validateControlBackend(device);
         device.pluginData ??= {};
     }
     return devices;
@@ -125,6 +142,7 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     const unique = new Set<string>();
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
+        validateControlBackend(device);
         if (device.passcode !== undefined && !PASSCODE_PATTERN.test(device.passcode)) {
             throw new Error(`Device ${device.udid} passcode must contain at least four digits`);
         }

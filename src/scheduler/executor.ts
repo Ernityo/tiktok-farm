@@ -6,6 +6,7 @@ import type { DeviceAutomation, PluginProcessSpecification, TaskExecutionContext
 import { discoverConnectedDevices, type Device } from '../devices/discovery.js';
 import { loadRegisteredDevices, type RegisteredDevice } from '../devices/registry.js';
 import { passcodeForDevice } from '../devices/secrets.js';
+import type { PhoneControl } from '../devices/phone-control.js';
 import { WdaRemoteControl } from '../devices/wda-remote.js';
 import { checkWdaTarget } from '../devices/verify-wda.js';
 import type { ExecutionRow } from '../database/schema.js';
@@ -35,14 +36,14 @@ function mjpegUrlFor(registered: RegisteredDevice): string {
 
 export function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation {
     const udid = registered.udid;
-    const remote = new WdaRemoteControl({
+    const remote: PhoneControl = new WdaRemoteControl({
         deviceUdid: udid,
         wdaUrl: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
         mjpegUrl: mjpegUrlFor(registered),
         passcode,
     });
     return {
-        // WDA's app routes need a session: these use the open one or a short-lived one without an app.
+        // On WDA these use the open session or a short-lived one without an app.
         activateApp: (bundleId) => remote.activateApp(udid, bundleId),
         terminateApp: async (bundleId) => { await remote.terminateApp(udid, bundleId); },
         pause: (milliseconds, signal) => new Promise((resolve, reject) => {

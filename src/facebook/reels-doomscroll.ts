@@ -2,10 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import {
+    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl,
+} from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
-import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
@@ -109,7 +110,7 @@ const interactionPauseMs = () => Math.round(200 + Math.random() * 400);
 // for the caption to render and to look like a person reading it.
 const glanceMs = () => Math.round(700 + Math.random() * 800);
 
-let app: WdaAppSession | undefined;
+let app: AppSession | undefined;
 let reelsViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -126,12 +127,12 @@ const runStartedAt = Date.now();
 console.log(`Starting Facebook Reels doomscroll: profile=${personality} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} fullWatchPercent=${fullWatchPercent}`);
 
 try {
-    const remoteControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
+    const remoteControl: PhoneControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
     console.log('Checking device lock state');
     await remoteControl.unlock(udid);
 
     console.log(`Opening Facebook on ${udid}`);
-    app = await openAppSession(remoteControl, udid, facebookBundleId, { launch: true });
+    app = await remoteControl.openApp(udid, facebookBundleId, { launch: true });
     const touch = remoteControl.touch(udid);
     await delay(4000);
     const { scale } = await remoteControl.getScreenInfo(udid);

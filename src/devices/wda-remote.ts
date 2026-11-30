@@ -3,9 +3,11 @@ import { existsSync } from 'node:fs';
 import { coordinatesForProfile } from './coordinates.js';
 import { defaultPymobiledevice3Python } from './dvt-capture.js';
 import { humanSwipe, humanTap, pathFromActions, type PointerAction, type Random } from './humanize.js';
+import type { AppSession, AppSessionOptions, PhoneControl } from './phone-control.js';
 import { ScreenCapture, type DvtOption, type ScreenCaptureSource } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
+import { openAppSession } from './wda-app-session.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 // IOHID consumer page / Power usage: the side (lock) button.
@@ -134,8 +136,8 @@ export type AppState = typeof AppState[keyof typeof AppState];
 
 /**
  * A phone's touch screen as automation sees it: `perform` plays one
- * finger's pointer actions on the device straight through WDA.
- * Get one from WdaRemoteControl.touch(udid).
+ * finger's pointer actions on the device (WDA: straight through its
+ * coordinate route). Get one from PhoneControl.touch(udid).
  */
 export interface PhoneTouch {
     readonly udid: string;
@@ -190,7 +192,7 @@ function resolveDvtOption(
     return usingDefaultFetch && existsSync(defaultPymobiledevice3Python()) ? {} : undefined;
 }
 
-export class WdaRemoteControl {
+export class WdaRemoteControl implements PhoneControl {
     readonly wdaUrl: string;
     readonly mjpegUrl: string;
     readonly deviceUdid: string | undefined;
@@ -533,6 +535,11 @@ export class WdaRemoteControl {
         } finally {
             if (!running) await this.deleteSession(sessionId).catch(() => {});
         }
+    }
+
+    /** Opens a WDA session on `bundleId` (see wda-app-session.ts). */
+    openApp(udid: string, bundleId: string, options: AppSessionOptions): Promise<AppSession> {
+        return openAppSession(this, udid, bundleId, options);
     }
 
     /**

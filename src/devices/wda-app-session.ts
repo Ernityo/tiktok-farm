@@ -1,23 +1,7 @@
+import type { AppSession, AppSessionOptions } from './phone-control.js';
 import type { WdaRemoteControl } from './wda-remote.js';
 
-/**
- * A WDA session on one app: what an Appium XCUITest session used to be for
- * this project, opened on WDA directly.
- *
- * WDA keeps a single session. Opening one ends the session open before it,
- * and WDA never expires a session on its own (there is no newCommandTimeout
- * without Appium): it lasts until close() or until another session replaces it.
- */
-export interface AppSessionOptions {
-    /**
-     * true: relaunch the app from cold (terminating it first if it runs).
-     * false: attach to it as it is: launched if not running, brought to the
-     * front if in the background, left alone if already in front.
-     */
-    launch: boolean;
-    /** Close the app when the session closes. Defaults to `launch`. */
-    terminateOnClose?: boolean;
-}
+export type { AppSessionOptions } from './phone-control.js';
 
 /**
  * The capabilities the Appium XCUITest driver (7.26.3, startWdaSession in
@@ -44,7 +28,15 @@ export function appSessionCapabilities(bundleId: string, { launch, terminateOnCl
     };
 }
 
-export class WdaAppSession {
+/**
+ * A WDA session on one app: what an Appium XCUITest session used to be for
+ * this project, opened on WDA directly.
+ *
+ * WDA keeps a single session. Opening one ends the session open before it,
+ * and WDA never expires a session on its own (there is no newCommandTimeout
+ * without Appium): it lasts until close() or until another session replaces it.
+ */
+export class WdaAppSession implements AppSession {
     private closed = false;
 
     constructor(

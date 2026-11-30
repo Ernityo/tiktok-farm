@@ -1,4 +1,5 @@
 import { coordinatesForProfile } from './coordinates.js';
+import type { PhoneControl } from './phone-control.js';
 import { loadRegisteredDevices } from './registry.js';
 import { WdaRemoteControl, type RemoteAction, type RemoteControl, type ScreenInfo } from './wda-remote.js';
 import { passcodeForDevice } from './secrets.js';
@@ -8,7 +9,7 @@ import { verifyWdaTarget } from './verify-wda.js';
 const REVERIFY_AFTER_MS = 60_000;
 
 export class RegistryWdaRemoteControl implements RemoteControl {
-    private readonly controls = new Map<string, WdaRemoteControl>();
+    private readonly controls = new Map<string, PhoneControl>();
     private readonly verifiedAt = new Map<string, number>();
     private readonly verify: (udid: string, wdaUrl: string) => Promise<void>;
     private readonly now: () => number;
@@ -26,12 +27,13 @@ export class RegistryWdaRemoteControl implements RemoteControl {
     }
 
     /**
-     * The client for `udid`, once its WDA is confirmed to be the one
-     * wda-service launched on that phone (verify-wda.ts). The check is
-     * repeated at most once a minute, not per call.
+     * The controls for `udid`. A WDA phone's are handed out once its WDA is
+     * confirmed to be the one wda-service launched on that phone
+     * (verify-wda.ts); the check is repeated at most once a minute, not per call.
      */
-    async control(udid: string): Promise<WdaRemoteControl> {
+    async control(udid: string): Promise<PhoneControl> {
         const control = await this.client(udid);
+        if (!(control instanceof WdaRemoteControl)) return control;
         if (control.deviceUdid !== udid) return control; // unregistered: every call fails assertTarget
         const verifiedAt = this.verifiedAt.get(udid);
         if (verifiedAt === undefined || this.now() - verifiedAt >= REVERIFY_AFTER_MS) {
@@ -41,7 +43,12 @@ export class RegistryWdaRemoteControl implements RemoteControl {
         return control;
     }
 
-    private async client(udid: string): Promise<WdaRemoteControl> {
+    /**
+     * Builds (and caches) the controls for a registered phone. Every phone is
+     * on WDA for now; this is where RegisteredDevice.controlBackend will pick
+     * another PhoneControl.
+     */
+    private async client(udid: string): Promise<PhoneControl> {
         const cached = this.controls.get(udid);
         if (cached) return cached;
         const device = (await loadRegisteredDevices()).find((candidate) => candidate.udid === udid);

@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import {
     humanSwipe, humanTap, imageExtension,
-    type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type WdaRemoteControl,
+    type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type PhoneControl,
 } from '@git-agni/phone-farm-core';
 import { findHandleMatch, pointFromWord, recognizeWords, type OcrWord } from './ocr.js';
 
@@ -15,8 +15,8 @@ export function appLaunchSettleMs(random: () => number = Math.random): number {
     return Math.round(5000 + random() * 2000);
 }
 
-// Taps and swipes go to the phone straight through WDA (PhoneTouch, from
-// WdaRemoteControl.touch(udid)).
+// Taps and swipes go to the phone through its PhoneTouch (from
+// PhoneControl.touch(udid)).
 
 // Every automated tap lands a few points off-target with a variable press
 // length (see humanize.ts). `radius` caps the offset — keep it under half the
@@ -63,7 +63,7 @@ function switcherIsOpen(words: OcrWord[]): boolean {
 // live-tap-calibrated coordinate plus retries is what held up under
 // repeated real-device runs).
 export async function switchTikTokAccount(
-    remote: WdaRemoteControl,
+    remote: PhoneControl,
     udid: string,
     targetHandle: string,
     coords: AccountSwitchCoords,
