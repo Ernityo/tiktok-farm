@@ -10,5 +10,7 @@ static/assets/
 *.log
 .appium2/
 .agent-runs/
+.bench-runs/scenarios/
+.bench-runs/results/
 logs/
 paused-accounts.json

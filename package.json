@@ -51,6 +51,7 @@
     "bench:seed": "node --import tsx src/bench/seed.ts",
     "bench:promote": "node --import tsx src/bench/promote.ts",
     "bench:offline": "node --import tsx src/bench/offline.ts",
+    "bench:scenario": "node --import tsx src/bench/scenario.ts",
     "detect:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/tiktok/detect-controls-check.ts"
   },
   "engines": {
