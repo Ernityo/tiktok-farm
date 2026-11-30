@@ -1,0 +1,40 @@
+{
+ "from": ".bench-runs/2026-11-30T09-56-03-438/scorecard.json",
+ "latencies": [
+  {
+   "gesture": 2,
+   "overheadMs": 299,
+   "startLagMs": -1438
+  },
+  {
+   "gesture": 3,
+   "overheadMs": 344,
+   "startLagMs": -1452
+  },
+  {
+   "gesture": 4,
+   "overheadMs": 320,
+   "startLagMs": -1446
+  },
+  {
+   "gesture": 5,
+   "overheadMs": 304,
+   "startLagMs": -1448
+  },
+  {
+   "gesture": 6,
+   "overheadMs": 335,
+   "startLagMs": -1452
+  },
+  {
+   "gesture": 7,
+   "overheadMs": 281,
+   "startLagMs": -1447
+  },
+  {
+   "gesture": 8,
+   "overheadMs": 276,
+   "startLagMs": -1450
+  }
+ ]
+}

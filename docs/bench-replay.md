@@ -35,7 +35,8 @@ links to screens that are not in the scenario are dropped and listed too.
 
 From code, `planScenario(manifest, options)` picks the screens without touching any file, and
 `buildScenario(options)` writes the folder. Options: `apps`, `ids` (kept in that order),
-`allowUnverified`, `start`, `name`, and `frames` (below).
+`allowUnverified`, `start`, `name`, `frames` (below), and `order: 'feed'` with `seed` (the feed-like
+order bench:e2e uses, below; the default keeps the manifest order).
 
 ## The scenario folder
 
@@ -254,13 +255,50 @@ npm run bench:e2e -- --udid <phone-udid>
 | `--boxes` | Also draw the button outlines on the phone. |
 | `--agent-bench <file>` | Fold a saved `npm run agent:bench` output (`... > file.txt`) into the report. |
 | `--update-baseline` | After a passing run, save it as the last good run to compare the next ones with. |
+| `--seed N` | Another feed order (default 1; the same seed gives the same order). |
+| `--rescore <run folder>` | No phone: score an existing `.bench-runs/<time>/` again with today's scoring (below). |
+
+### The swipe order
+
+Without `--ids`, the screens are played **like a feed** (`src/bench/feed-order.ts`), and the order is
+printed at the start: first a normal video (screen `feed`, not an ad), then ads, LIVE previews,
+follow cards, shop promos and the ads-choice prompt one at a time between normal videos (ads and the
+others take turns), never two in a row while there are videos left; the extras go at the end. The
+mix is seeded, so every run with the same screens and `--seed` plays the same order. Profiles,
+comment sheets and keyboards are never swiped to: they stay in the scenario only when a screen in
+the order links to them (`next`), like a liked version of a video. With `--ids` the order is yours.
+
+### Touches not from the farm
+
+Farm Bench records every touch, also a finger on the phone during the run. Each recorded gesture is
+matched to one of the farm's touch requests timed on the Mac (`src/bench/touch-match.ts`): same
+moment, within 40 pt of where the request put a finger down, and the same kind (tap or move).
+The clocks are lined up like the screenshot-hiding check (Mac time minus the results' `startedAt`);
+the rest of the offset (the phone writes `startedAt` to the whole second, and its clock isn't the
+Mac's) is the offset most (request, gesture) pairs agree on. Gestures no request explains are **not
+from the farm**: left out of the tap, swipe and touch-value checks, listed in their own small table
+in the report (time, kind, place, contact size) and in `scorecard.json` (`scorecard.touchMatch`),
+and never fail the run on their own. Contact size is never used to decide (a BLE finger looks like a
+finger). Without touch timings every gesture counts as the farm's.
+
+### Re-scoring a run: `--rescore`
+
+```sh
+npm run bench:e2e -- --rescore .bench-runs/2026-11-30T09-56-03-438
+```
+
+Reads the run folder back (results, scenario, the farm's `agent/` folder, `timings.json`) and writes
+`report-rescored.html` and `scorecard-rescored.json` next to the originals. Runs from before
+`timings.json` existed get their touch timings back from the old scorecard's latencies. What can't
+be measured again (screenshot hiding, the offline suite, capture latency without `timings.json`) is
+carried over. The baseline is compared with, never updated. No phone, WDA or devicectl.
 
 ### How the farm decides on the bench
 
 By default a **scripted decider** (`src/bench/scripted-decider.ts`) stands in for the model, so runs
 are free and every run decides the same way. It recognises which screen it is shown and follows its
 label: a screen labelled `skip-…` is skipped. Other screens follow a fixed pattern by their place in
-the scenario: like and watch briefly, watch briefly, skip, and again. When a screen's comment
+the swipe order: like and watch briefly, watch briefly, skip, and again. When a screen's comment
 button leads to a comment sheet with a text box, it comments once (`trop bien cette video`). The
 farm's own humanising still applies (timings vary, and now and then a like or comment is dropped, as
 in a real session), so the number of likes can change between runs; the decisions don't.
@@ -276,8 +314,8 @@ account check either.
 - **PASS / FAIL** with every reason, and the tags: git commit, a hash of the WDA patches
   (`Patches/*.patch`), phone model, iOS version, backend.
 - **Every screen shown**, with the farm's taps (green inside the button, red outside with the
-  distance in points), swipe paths (red dashed when the swipe didn't move to the next screen) and
-  the button boxes.
+  distance in points), swipe paths (red dashed when the swipe didn't move to the next screen), grey
+  dots for touches not from the farm, and the button boxes.
 - **Scorecard**: taps in their button, swipes that paged, typed text exactly as meant, decisions vs
   the labels; touch values next to your finger recordings in `bench-app/recordings/` (contact size,
   size tolerance, 8.333 ms sample spacing, repeated coalesced timestamps, predicted touches,
@@ -304,6 +342,8 @@ in one place: `BENCH_THRESHOLDS` in `src/bench/scorecard.ts`.
   <time>/
     report.html            the report
     scorecard.json         everything the report shows, as data
+    timings.json           the capture and touch timings the bench took on the Mac (for --rescore)
+    report-rescored.html, scorecard-rescored.json   written by --rescore
     scenario/<name>/       the scenario that was pushed
     results/results-….json the replay results pulled from the phone
     agent/                 the farm session's run folder (frames, decisions.jsonl, its own report)

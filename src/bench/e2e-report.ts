@@ -99,7 +99,15 @@ function screenPanel(input: ReportInput, index: number): string {
         parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" class="box"/><text x="${x}" y="${Math.max(10, y - 3)}" class="boxlabel">${escapeHtml(name)}</text>`);
     }
     const notes: string[] = [];
+    const foreign = new Set(input.scorecard.touchMatch?.notFromFarm.map((entry) => entry.gesture) ?? []);
     for (const gesture of gestures) {
+        if (foreign.has(gesture.index)) {
+            if (gesture.kind === 'double_tap') continue;
+            const { x, y } = gesture.start;
+            parts.push(`<circle cx="${x}" cy="${y}" r="7" class="foreign"/>`);
+            notes.push(`#${gesture.index} ${gesture.kind}: not from the farm (not scored)`);
+            continue;
+        }
         if (gesture.kind === 'tap' || gesture.kind === 'double_tap' || gesture.kind === 'long_press') {
             if (gesture.kind === 'double_tap') continue; // drawn through its two taps
             const hit = gesture.match ? gesture.match.hit : gesture.action !== undefined;
@@ -124,6 +132,20 @@ function screenPanel(input: ReportInput, index: number): string {
 <figcaption><strong>${index + 1}. ${escapeHtml(visit.screenId)}</strong><span class="dim"> · ${escapeHtml(screen?.screen ?? '?')} · at ${(visit.atMs / 1000).toFixed(1)} s · ${escapeHtml(visit.reason)}${screen?.decision ? ` · label ${escapeHtml(screen.decision)}` : ''}</span>
 ${notes.length ? `<ul>${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>` : '<div class="dim">no touches</div>'}</figcaption>
 </figure>`;
+}
+
+/** The gestures no farm touch explains (a person's finger): listed, never scored. */
+function notFromFarmSection(scorecard: Scorecard): string {
+    const match = scorecard.touchMatch;
+    if (!match) return '';
+    if (match.method === 'none') return '<h3>Touches not from the farm</h3><p class="dim">Not checked: no touch timings, so every gesture was counted as the farm\'s.</p>';
+    const offset = match.offsetMs !== undefined ? ` Clock offset found: ${match.offsetMs} ms.` : '';
+    if (!match.notFromFarm.length) return `<h3>Touches not from the farm</h3><p class="dim">None: every gesture matched a farm touch.${offset}</p>`;
+    return `<h3>Touches not from the farm</h3>
+<p class="dim">Gestures no farm touch explains (same moment, place and kind), e.g. a finger on the phone. Not scored; they don't fail the run.${offset}</p>
+<table><thead><tr><th>#</th><th>At (s)</th><th>Kind</th><th>Screen</th><th>Where (pt)</th><th>Contact size</th></tr></thead><tbody>
+${match.notFromFarm.map((entry) => `<tr><td>${entry.gesture}</td><td>${(entry.atMs / 1000).toFixed(1)}</td><td>${escapeHtml(entry.kind)}${entry.fingers > 1 ? ` (${entry.fingers} fingers)` : ''}</td><td>${escapeHtml(entry.screenId)}</td><td>${num(entry.start.x, 1)}, ${num(entry.start.y, 1)}${Math.hypot(entry.end.x - entry.start.x, entry.end.y - entry.start.y) >= 1 ? ` → ${num(entry.end.x, 1)}, ${num(entry.end.y, 1)}` : ''}</td><td>${entry.radius === undefined ? '–' : `${num(entry.radius)} pt ± ${num(entry.radiusTolerance)}`}</td></tr>`).join('\n')}
+</tbody></table>`;
 }
 
 function offlineSection(offline: OfflineReport | undefined): string {
@@ -181,6 +203,7 @@ svg .hit { fill:#2da44e; fill-opacity:.85; stroke:#fff; stroke-width:1.5; } svg 
 svg .misslabel { fill:#fff; font-size:13px; font-weight:600; paint-order:stroke; stroke:#e5534b; stroke-width:3px; }
 svg .trail { fill:none; stroke:var(--trail); stroke-width:4; stroke-linecap:round; stroke-linejoin:round; stroke-opacity:.9; }
 svg .trail.stuck { stroke:#e5534b; stroke-dasharray:6 4; } svg .trailend { fill:var(--trail); stroke:#fff; stroke-width:1; }
+svg .foreign { fill:#8c959f; fill-opacity:.8; stroke:#fff; stroke-width:1.5; stroke-dasharray:3 2; }
 svg .noimage { fill:#333; } svg .label { fill:#ccc; font-size:16px; }
 pre { background:var(--surface-1); border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; font-size:12px; white-space:pre-wrap; }
 code { font-size:12px; }
@@ -225,7 +248,7 @@ ${pass ? '' : `<ul>${input.failures.map((line) => `<li class="badtext">${escapeH
 ${input.agent?.error ? `<p class="badtext">The farm session stopped with an error: ${escapeHtml(input.agent.error)}</p>` : ''}
 
 <h2>Screens visited</h2>
-<p class="dim">Green dot: tap inside the button · red dot: miss (distance to the button's edge) · orange line: swipe path (red dashed: it didn't page) · blue boxes: the buttons.</p>
+<p class="dim">Green dot: tap inside the button · red dot: miss (distance to the button's edge) · orange line: swipe path (red dashed: it didn't page) · grey dot: a touch not from the farm · blue boxes: the buttons.</p>
 <div class="screens">
 ${results.visits.map((_, index) => screenPanel(input, index)).join('\n')}
 </div>
@@ -242,6 +265,8 @@ ${scorecard.taps.map((tap) => `<tr class="${tap.hit ? '' : 'bad'}"><td>${tap.ges
 <div class="scroll"><table><thead><tr><th>#</th><th>Screen</th><th>Kind</th><th>From → to (pt)</th><th>ms</th><th>Paged</th><th>Next screen</th></tr></thead><tbody>
 ${scorecard.swipes.map((swipe) => `<tr class="${swipe.paged ? '' : 'bad'}"><td>${swipe.gesture}</td><td>${escapeHtml(swipe.screenId)}</td><td>${escapeHtml(swipe.kind)}</td><td>${num(swipe.from.x, 0)},${num(swipe.from.y, 0)} → ${num(swipe.to.x, 0)},${num(swipe.to.y, 0)}</td><td>${Math.round(swipe.durationMs)}</td><td>${swipe.paged ? 'yes' : 'no'}</td><td>${escapeHtml(swipe.target ?? swipe.action ?? '–')}</td></tr>`).join('\n') || '<tr><td colspan="7" class="dim">no swipes</td></tr>'}
 </tbody></table></div>
+
+${notFromFarmSection(scorecard)}
 
 <h3>Typing</h3>
 <table><thead><tr><th>Video</th><th>Meant to type</th><th>In the text box</th><th>Exact</th></tr></thead><tbody>

@@ -10,6 +10,7 @@
 
 import type { ReplayGesture, ReplayResults, ReplaySample } from './replay-results.js';
 import { curvature, speed, type FingerReference } from './finger-reference.js';
+import { matchFarmTouches, type TouchMatch, type TouchRequest } from './touch-match.js';
 
 export const BACKENDS = ['wda', 'ble'] as const;
 export type Backend = (typeof BACKENDS)[number];
@@ -528,8 +529,12 @@ export function environmentChecks(results: ReplayResults): Draft[] {
 
 /** One capture through the farm's capture path (Date.now() before and after). */
 export interface CaptureTiming { startedAt: number; endedAt: number }
-/** One touch request (Date.now() before and after), and where the finger went down first. */
-export interface TouchTiming { startedAt: number; endedAt: number; first?: { x: number; y: number } }
+/**
+ * One touch request (Date.now() before and after), where the finger went down
+ * first, every finger-down point and how far the finger moved while down
+ * (older timings have only `first`).
+ */
+export type TouchTiming = TouchRequest;
 
 export interface ActionLatency {
     gesture: number;
@@ -540,28 +545,26 @@ export interface ActionLatency {
 }
 
 /**
- * Pairs each touch request with the gesture the phone recorded for it: the
- * next gesture, in order, that started within 6 points of where the request
- * put the finger down.
+ * Pairs each touch request with the first gesture the phone recorded for it
+ * (src/bench/touch-match.ts: same moment, roughly the same place and kind).
  */
-export function actionLatencies(results: ReplayResults, touches: readonly TouchTiming[]): ActionLatency[] {
-    const gestures = results.gestures.filter((gesture) => gesture.kind !== 'double_tap').sort((a, b) => a.startedAtMs - b.startedAtMs);
+export function actionLatencies(results: ReplayResults, touches: readonly TouchTiming[], match: TouchMatch = matchFarmTouches(results, touches)): ActionLatency[] {
     const started = Date.parse(results.startedAt);
+    const byIndex = new Map(results.gestures.map((gesture) => [gesture.index, gesture]));
     const out: ActionLatency[] = [];
-    let from = 0;
-    for (const touch of touches) {
-        if (!touch.first) continue;
-        const index = gestures.findIndex((gesture, position) => position >= from
-            && Math.hypot(gesture.start.x - touch.first!.x, gesture.start.y - touch.first!.y) <= 6);
-        if (index < 0) continue;
-        const gesture = gestures[index]!;
-        from = index + 1;
+    touches.forEach((touch, touchIndex) => {
+        const gesture = match.pairs
+            .filter((pair) => pair.touch === touchIndex)
+            .map((pair) => byIndex.get(pair.gesture)!)
+            .filter((entry) => entry.kind !== 'double_tap')
+            .sort((a, b) => a.startedAtMs - b.startedAtMs)[0];
+        if (!gesture) return;
         out.push({
             gesture: gesture.index,
             overheadMs: Math.round(touch.endedAt - touch.startedAt - gesture.durationMs),
             ...(Number.isFinite(started) ? { startLagMs: Math.round(started + gesture.startedAtMs - touch.startedAt) } : {}),
         });
-    }
+    });
     return out;
 }
 
@@ -629,6 +632,8 @@ export interface Scorecard {
     decisions: DecisionScore[];
     touch: { farm: Record<string, Distribution>; finger: Record<string, Distribution>; fingerFiles: string[] };
     latencies: ActionLatency[];
+    /** Which gestures the farm made; the others (a person's finger) are listed, never scored. */
+    touchMatch: TouchMatch;
     checks: Check[];
     /** Numbers compared with the baseline (src/bench/baseline.ts). */
     metrics: Record<string, number>;
@@ -639,12 +644,17 @@ export interface Scorecard {
 export function buildScorecard(input: ScorecardInput): Scorecard {
     const thresholds = input.thresholds ?? BENCH_THRESHOLDS[input.backend];
     const { results } = input;
-    const taps = scoreTaps(results);
-    const swipes = scoreSwipes(results);
+    const touchMatch = matchFarmTouches(results, input.touches ?? []);
+    // Only the farm's own gestures are scored.
+    const farmSet = new Set(touchMatch.farmGestures);
+    const farmResults: ReplayResults = { ...results, gestures: results.gestures.filter((gesture) => farmSet.has(gesture.index)) };
+    const taps = scoreTaps(farmResults);
+    const swipes = scoreSwipes(farmResults);
     const typing = scoreTyping(results, input.rows);
     const decisions = scoreDecisions(input.rows, input.labels);
-    const stats = touchStats(results);
-    const latencies = actionLatencies(results, input.touches ?? []);
+    const stats = touchStats(farmResults);
+    const latencies = actionLatencies(results, input.touches ?? [], touchMatch);
+    const foreignCount = touchMatch.notFromFarm.length;
 
     const hits = taps.filter((tap) => tap.hit).length;
     const tapRate = taps.length ? hits / taps.length : undefined;
@@ -658,8 +668,16 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
     const drafts: Draft[] = [
         {
             id: 'farm-acted', section: 'actions', label: 'The farm touched the replay screen',
-            value: `${results.gestures.length} gestures on ${results.visits.length} screens shown`, expected: 'at least one gesture',
-            pass: results.gestures.length > 0,
+            value: `${farmResults.gestures.length} gestures on ${results.visits.length} screens shown`, expected: 'at least one gesture',
+            pass: farmResults.gestures.length > 0,
+        },
+        {
+            id: 'not-from-farm', section: 'actions', label: 'Touches not from the farm (not scored)',
+            value: touchMatch.method === 'none'
+                ? 'not checked (no touch timings): every gesture counted as the farm\'s'
+                : `${foreignCount} gesture${foreignCount === 1 ? '' : 's'}${foreignCount ? ` (#${touchMatch.notFromFarm.map((entry) => entry.gesture).join(', #')})` : ''}`,
+            expected: 'shown only: a person touching the phone during the run',
+            pass: undefined, info: true,
         },
         {
             id: 'tap-hits', section: 'actions', label: 'Taps in their button',
@@ -730,6 +748,7 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
             fingerFiles: reference.files,
         },
         latencies,
+        touchMatch,
         checks,
         metrics,
         pass: !checks.some((check) => check.status === 'fail'),

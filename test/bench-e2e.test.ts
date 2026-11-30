@@ -66,6 +66,7 @@ async function recordingsFolder(): Promise<string> {
 }
 
 interface Fakes {
+    logs: string[];
     commands: DevicectlCommand[];
     taps: Array<{ x: number; y: number }>;
     deps: E2eDeps;
@@ -80,6 +81,7 @@ interface Fakes {
 function fakes(images: Record<string, Buffer>, { comment = 'So', clockStart = Date.parse('2026-11-30T13:05:00Z') } = {}): Fakes {
     const commands: DevicectlCommand[] = [];
     const taps: Array<{ x: number; y: number }> = [];
+    const logs: string[] = [];
     let pushed = '';
     const devicectl = async (command: DevicectlCommand) => {
         commands.push(command);
@@ -102,6 +104,10 @@ function fakes(images: Record<string, Buffer>, { comment = 'So', clockStart = Da
         return { stdout: '' };
     };
     let clock = clockStart;
+    // The Mac clock the bench times touches with, lined up with the fixture's phone times
+    // (startedAt 13:05:00Z, a tap at 4.2 s and a swipe at 5.8 s into the run).
+    const fixtureStart = Date.parse('2026-11-30T13:05:00Z');
+    let touchClock = fixtureStart + 1000;
     const runAgent: AgentRunner = async (params) => {
         // A fake remote control behind the farm's AppContext.
         const context = params.wrapContext({
@@ -117,7 +123,9 @@ function fakes(images: Record<string, Buffer>, { comment = 'So', clockStart = Da
         assert.equal(params.bundleId, 'com.example.farmbench');
         assert.equal(params.decisions.kind, 'scripted');
         await context.screenshot();
+        touchClock = fixtureStart + 4150;
         await context.touch.perform([{ type: 'pointerMove', duration: 0, x: 384, y: 471.5 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]);
+        touchClock = fixtureStart + 5750;
         await context.touch.perform([{ type: 'pointerMove', duration: 0, x: 200, y: 650 }, { type: 'pointerDown', button: 0 }, { type: 'pointerMove', duration: 200, x: 210, y: 300 }, { type: 'pointerUp', button: 0 }]);
         await mkdir(params.logDirectory, { recursive: true });
         await writeFile(path.join(params.logDirectory, '0001.png'), images['tiktok-feed-1']!);
@@ -141,17 +149,18 @@ function fakes(images: Record<string, Buffer>, { comment = 'So', clockStart = Da
         gitSha: async () => 'abc123def4567890',
         wdaPatchHash: async () => 'feedfacecafe',
         runOffline: async () => offline,
-        log: () => undefined,
+        log: (line) => logs.push(line),
         env: {},
+        clock: () => (touchClock += 50),
     };
-    return { commands, taps, deps };
+    return { commands, taps, deps, logs };
 }
 
 test('bench:e2e pushes, launches, runs the farm session, pulls, scores and writes the report', async () => {
     const { dir, images } = await screensFolder();
     const outRoot = await mkdtemp(path.join(os.tmpdir(), 'pf-e2e-out-'));
     const baselineFile = path.join(outRoot, 'baseline.json');
-    const { commands, taps, deps } = fakes(images);
+    const { commands, taps, deps, logs } = fakes(images);
     const result = await runE2e({
         udid: UDID, app: 'tiktok', videos: 6, screensDir: dir, outRoot, baselineFile, recordingsDir: await recordingsFolder(), updateBaseline: true,
     }, deps);
@@ -178,6 +187,13 @@ test('bench:e2e pushes, launches, runs the farm session, pulls, scores and write
     assert.equal(result.leak.verdict, 'hidden');
     assert.equal(scorecard.checks.find((check) => check.id === 'drawings-hidden')!.status, 'pass');
     assert.equal(scorecard.latencies.length, 2);
+    // Both gestures were the farm's; the feed order starts on the video, the liked version and the sheet are only linked.
+    assert.deepEqual(scorecard.touchMatch.farmGestures, [0, 1]);
+    assert.deepEqual(scorecard.touchMatch.notFromFarm, []);
+    assert.ok(logs.some((line) => line.startsWith('swipe order (feed order, seed 1') && line.includes('1. tiktok-feed-1 (feed)')), logs.join('\n'));
+    const timings = JSON.parse(await readFile(path.join(result.runDir, 'timings.json'), 'utf8'));
+    assert.equal(timings.touches.length, 2);
+    assert.equal(timings.touches[1].travelPt, 350.1);
 
     const html = await readFile(result.reportFile, 'utf8');
     assert.match(html, /Farm Bench end-to-end run/);
@@ -276,7 +292,7 @@ test('BenchRecorder times captures and touches and keeps where each touch went d
     assert.equal((await context.screenshot()).toString(), 'frame');
     await context.touch.perform([{ type: 'pointerMove', duration: 0, x: 10, y: 20 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]);
     assert.deepEqual(recorder.captureTimings, [{ startedAt: 1010, endedAt: 1020 }]);
-    assert.deepEqual(recorder.touches, [{ startedAt: 1030, endedAt: 1040, first: { x: 10, y: 20 } }]);
+    assert.deepEqual(recorder.touches, [{ startedAt: 1030, endedAt: 1040, first: { x: 10, y: 20 }, points: [{ x: 10, y: 20 }], travelPt: 0 }]);
     assert.equal(recorder.captures.length, 1);
 });
 

@@ -1,0 +1,817 @@
+{
+ "autostart": true,
+ "boxes": false,
+ "counts": {
+  "accessibilityReads": 0,
+  "hits": 1,
+  "hoverEvents": 0,
+  "keyPresses": 0,
+  "misses": 1,
+  "screensShown": 8,
+  "swipes": 6,
+  "taps": 2
+ },
+ "drawings": "hidden",
+ "environment": [
+  {
+   "atMs": 9.73387499107048,
+   "name": "screenCaptured",
+   "value": false
+  },
+  {
+   "atMs": 9.772791643626988,
+   "name": "assistiveTouch",
+   "value": false
+  },
+  {
+   "atMs": 9.775208309292793,
+   "name": "voiceOver",
+   "value": false
+  },
+  {
+   "atMs": 9.777291677892208,
+   "name": "switchControl",
+   "value": false
+  },
+  {
+   "atMs": 14.047708304133266,
+   "name": "mice",
+   "value": 0
+  },
+  {
+   "atMs": 14.057916647288948,
+   "name": "hardwareKeyboard",
+   "value": false
+  }
+ ],
+ "finished": false,
+ "gestures": [
+  {
+   "durationMs": 20.590291649568826,
+   "end": {
+    "x": 31.5,
+    "y": 874.5
+   },
+   "fingers": 1,
+   "index": 0,
+   "kind": "tap",
+   "match": {
+    "centreDistancePt": 775.0383861461315,
+    "control": "switcher",
+    "hit": false,
+    "missDistancePt": 763.1412058066318
+   },
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 25,
+     "preciseY": 876.5,
+     "predicted": [],
+     "radius": 40.11328125,
+     "radiusTolerance": 6.685546875,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374016.83345595835,
+     "type": "direct",
+     "x": 25,
+     "y": 876.5
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 33.5,
+     "preciseY": 875.5,
+     "predicted": [],
+     "radius": 40.11328125,
+     "radiusTolerance": 6.685546875,
+     "tMs": 11.815999983809888,
+     "tapCount": 1,
+     "timestamp": 374016.84527195833,
+     "type": "direct",
+     "x": 33.5,
+     "y": 875.5
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 31.5,
+     "preciseY": 874.5,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 6.685546875,
+     "tMs": 20.590291649568826,
+     "tapCount": 1,
+     "timestamp": 374016.85404625,
+     "type": "direct",
+     "x": 31.5,
+     "y": 874.5
+    }
+   ],
+   "screenId": "tiktok-account-own-profile",
+   "start": {
+    "x": 25,
+    "y": 876.5
+   },
+   "startedAtMs": 4555.245666648261
+  },
+  {
+   "durationMs": 350.0403333455324,
+   "end": {
+    "x": 0,
+    "y": 854.5
+   },
+   "fingers": 1,
+   "index": 1,
+   "kind": "other",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 0,
+     "preciseY": 854.5,
+     "predicted": [],
+     "radius": 40.11328125,
+     "radiusTolerance": 6.685546875,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374017.51274391665,
+     "type": "direct",
+     "x": 0,
+     "y": 854.5
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 0,
+     "preciseY": 854.5,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 6.685546875,
+     "tMs": 350.0403333455324,
+     "tapCount": 1,
+     "timestamp": 374017.86278425,
+     "type": "direct",
+     "x": 0,
+     "y": 854.5
+    }
+   ],
+   "screenId": "tiktok-account-own-profile",
+   "start": {
+    "x": 0,
+    "y": 854.5
+   },
+   "startedAtMs": 5234.533624956384
+  },
+  {
+   "action": {
+    "name": "swipeUp",
+    "target": "tiktok-consent-ads-choice-fr"
+   },
+   "durationMs": 341.66666661622,
+   "end": {
+    "x": 329,
+    "y": 309
+   },
+   "fingers": 1,
+   "index": 2,
+   "kind": "swipe_up",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 295,
+     "preciseY": 469,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374018.4143320417,
+     "type": "direct",
+     "x": 295,
+     "y": 469
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 297,
+     "preciseY": 428.5,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 183.33333329064772,
+     "tapCount": 1,
+     "timestamp": 374018.597665375,
+     "type": "direct",
+     "x": 297,
+     "y": 428.5
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 329,
+     "preciseY": 309,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 341.66666661622,
+     "tapCount": 0,
+     "timestamp": 374018.7559987083,
+     "type": "direct",
+     "x": 329,
+     "y": 309
+    }
+   ],
+   "screenId": "tiktok-account-own-profile",
+   "start": {
+    "x": 295,
+    "y": 469
+   },
+   "startedAtMs": 6136.121749994345
+  },
+  {
+   "action": {
+    "name": "tapPast",
+    "target": "tiktok-full-ad-booking"
+   },
+   "durationMs": 83.33333331393078,
+   "end": {
+    "x": 209,
+    "y": 807
+   },
+   "fingers": 1,
+   "index": 3,
+   "kind": "tap",
+   "match": {
+    "centreDistancePt": 2.5,
+    "control": "genericAds",
+    "hit": true,
+    "missDistancePt": 0
+   },
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 209,
+     "preciseY": 807,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374020.022342375,
+     "type": "direct",
+     "x": 209,
+     "y": 807
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 209,
+     "preciseY": 807,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 83.33333331393078,
+     "tapCount": 1,
+     "timestamp": 374020.1056757083,
+     "type": "direct",
+     "x": 209,
+     "y": 807
+    }
+   ],
+   "screenId": "tiktok-consent-ads-choice-fr",
+   "start": {
+    "x": 209,
+    "y": 807
+   },
+   "startedAtMs": 7744.132083316799
+  },
+  {
+   "action": {
+    "name": "swipeUp",
+    "target": "tiktok-full-ad-carrefour"
+   },
+   "durationMs": 424.99999998835847,
+   "end": {
+    "x": 207,
+    "y": 201
+   },
+   "fingers": 1,
+   "index": 4,
+   "kind": "swipe_up",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 207,
+     "preciseY": 564,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374024.456010875,
+     "type": "direct",
+     "x": 207,
+     "y": 564
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 217,
+     "preciseY": 457,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 224.99999997671694,
+     "tapCount": 1,
+     "timestamp": 374024.681010875,
+     "type": "direct",
+     "x": 217,
+     "y": 457
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 207,
+     "preciseY": 201,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 424.99999998835847,
+     "tapCount": 0,
+     "timestamp": 374024.881010875,
+     "type": "direct",
+     "x": 207,
+     "y": 201
+    }
+   ],
+   "screenId": "tiktok-full-ad-booking",
+   "start": {
+    "x": 207,
+    "y": 564
+   },
+   "startedAtMs": 12177.800583303906
+  },
+  {
+   "action": {
+    "name": "swipeUp",
+    "target": "tiktok-full-ad-paypal-form-card"
+   },
+   "durationMs": 333.3333333139308,
+   "end": {
+    "x": 210,
+    "y": 207
+   },
+   "fingers": 1,
+   "index": 5,
+   "kind": "swipe_up",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 210,
+     "preciseY": 563,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374026.224280375,
+     "type": "direct",
+     "x": 210,
+     "y": 563
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 208,
+     "preciseY": 471,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 174.99999998835847,
+     "tapCount": 1,
+     "timestamp": 374026.399280375,
+     "type": "direct",
+     "x": 208,
+     "y": 471
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 210,
+     "preciseY": 207,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 333.3333333139308,
+     "tapCount": 0,
+     "timestamp": 374026.5576137083,
+     "type": "direct",
+     "x": 210,
+     "y": 207
+    }
+   ],
+   "screenId": "tiktok-full-ad-carrefour",
+   "start": {
+    "x": 210,
+    "y": 563
+   },
+   "startedAtMs": 13946.070083300583
+  },
+  {
+   "action": {
+    "name": "swipeUp",
+    "target": "tiktok-full-ad-silver-chain"
+   },
+   "durationMs": 408.3333333255723,
+   "end": {
+    "x": 212,
+    "y": 196
+   },
+   "fingers": 1,
+   "index": 6,
+   "kind": "swipe_up",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 194,
+     "preciseY": 563,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374028.3692980417,
+     "type": "direct",
+     "x": 194,
+     "y": 563
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 205,
+     "preciseY": 466,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 216.6666666744277,
+     "tapCount": 1,
+     "timestamp": 374028.58596470836,
+     "type": "direct",
+     "x": 205,
+     "y": 466
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 212,
+     "preciseY": 196,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 408.3333333255723,
+     "tapCount": 0,
+     "timestamp": 374028.777631375,
+     "type": "direct",
+     "x": 212,
+     "y": 196
+    }
+   ],
+   "screenId": "tiktok-full-ad-paypal-form-card",
+   "start": {
+    "x": 194,
+    "y": 563
+   },
+   "startedAtMs": 16091.087749984581
+  },
+  {
+   "action": {
+    "name": "swipeUp",
+    "target": "tiktok-full-ad-tiktok-form-card"
+   },
+   "durationMs": 466.66666661622,
+   "end": {
+    "x": 208,
+    "y": 208
+   },
+   "fingers": 1,
+   "index": 7,
+   "kind": "swipe_up",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 208,
+     "preciseY": 560,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374030.6329411667,
+     "type": "direct",
+     "x": 208,
+     "y": 560
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 213,
+     "preciseY": 453,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 250,
+     "tapCount": 1,
+     "timestamp": 374030.8829411667,
+     "type": "direct",
+     "x": 213,
+     "y": 453
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 208,
+     "preciseY": 208,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 466.66666661622,
+     "tapCount": 0,
+     "timestamp": 374031.0996078333,
+     "type": "direct",
+     "x": 208,
+     "y": 208
+    }
+   ],
+   "screenId": "tiktok-full-ad-silver-chain",
+   "start": {
+    "x": 208,
+    "y": 560
+   },
+   "startedAtMs": 18354.730874998495
+  },
+  {
+   "action": {
+    "name": "swipeUp",
+    "target": "tiktok-full-ad-tiktok-sticker"
+   },
+   "durationMs": 466.6666666744277,
+   "end": {
+    "x": 215,
+    "y": 194
+   },
+   "fingers": 1,
+   "index": 8,
+   "kind": "swipe_up",
+   "samples": [
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "began",
+     "preciseX": 207,
+     "preciseY": 565,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 0,
+     "tapCount": 1,
+     "timestamp": 374032.6501285,
+     "type": "direct",
+     "x": 207,
+     "y": 565
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "moved",
+     "preciseX": 206,
+     "preciseY": 434,
+     "predicted": [],
+     "radius": 24.185546875,
+     "radiusTolerance": 0,
+     "tMs": 250,
+     "tapCount": 1,
+     "timestamp": 374032.9001285,
+     "type": "direct",
+     "x": 206,
+     "y": 434
+    },
+    {
+     "altitudeAngle": 1.5707963267948966,
+     "azimuthAngle": 0,
+     "coalesced": [],
+     "finger": 0,
+     "maximumPossibleForce": 0,
+     "phase": "ended",
+     "preciseX": 215,
+     "preciseY": 194,
+     "predicted": [],
+     "radius": 0,
+     "radiusTolerance": 0,
+     "tMs": 466.6666666744277,
+     "tapCount": 0,
+     "timestamp": 374033.1167951667,
+     "type": "direct",
+     "x": 215,
+     "y": 194
+    }
+   ],
+   "screenId": "tiktok-full-ad-tiktok-form-card",
+   "start": {
+    "x": 207,
+    "y": 565
+   },
+   "startedAtMs": 20371.918208315037
+  }
+ ],
+ "phoneUDID": "00008020-00012DD93CD9002E",
+ "scenario": {
+  "createdAt": "2026-11-30T09:56:03.438Z",
+  "name": "e2e-2026-11-30T09-56-03-438",
+  "verifiedOnly": true
+ },
+ "screen": {
+  "height": 896,
+  "nativeScale": 2,
+  "scale": 2,
+  "width": 414
+ },
+ "secureLayer": true,
+ "startedAt": "2026-11-30T09:56:05Z",
+ "startedUptime": 374012.2782102917,
+ "typing": [],
+ "updatedAt": "2026-11-30T09:56:26Z",
+ "version": 1,
+ "visits": [
+  {
+   "atMs": 24.170083343051374,
+   "frames": [],
+   "index": 0,
+   "reason": "start",
+   "screenId": "tiktok-account-own-profile"
+  },
+  {
+   "atMs": 6512.619916640688,
+   "frames": [],
+   "fromScreenId": "tiktok-account-own-profile",
+   "gestureIndex": 2,
+   "index": 1,
+   "reason": "swipeUp",
+   "screenId": "tiktok-consent-ads-choice-fr"
+  },
+  {
+   "atMs": 7894.133583351504,
+   "frames": [],
+   "fromScreenId": "tiktok-consent-ads-choice-fr",
+   "gestureIndex": 3,
+   "index": 2,
+   "reason": "tapPast",
+   "screenId": "tiktok-full-ad-booking"
+  },
+  {
+   "atMs": 12652.993958326988,
+   "frames": [],
+   "fromScreenId": "tiktok-full-ad-booking",
+   "gestureIndex": 4,
+   "index": 3,
+   "reason": "swipeUp",
+   "screenId": "tiktok-full-ad-carrefour"
+  },
+  {
+   "atMs": 14343.063708336558,
+   "frames": [],
+   "fromScreenId": "tiktok-full-ad-carrefour",
+   "gestureIndex": 5,
+   "index": 4,
+   "reason": "swipeUp",
+   "screenId": "tiktok-full-ad-paypal-form-card"
+  },
+  {
+   "atMs": 16555.115124967415,
+   "frames": [],
+   "fromScreenId": "tiktok-full-ad-paypal-form-card",
+   "gestureIndex": 6,
+   "index": 5,
+   "reason": "swipeUp",
+   "screenId": "tiktok-full-ad-silver-chain"
+  },
+  {
+   "atMs": 18871.53908330947,
+   "frames": [],
+   "fromScreenId": "tiktok-full-ad-silver-chain",
+   "gestureIndex": 7,
+   "index": 6,
+   "reason": "swipeUp",
+   "screenId": "tiktok-full-ad-tiktok-form-card"
+  },
+  {
+   "atMs": 20890.63420833554,
+   "frames": [],
+   "fromScreenId": "tiktok-full-ad-tiktok-form-card",
+   "gestureIndex": 8,
+   "index": 7,
+   "reason": "swipeUp",
+   "screenId": "tiktok-full-ad-tiktok-sticker"
+  }
+ ]
+}

@@ -1,6 +1,8 @@
 // npm run bench:e2e -- --udid <xr> [--app tiktok|instagram|facebook] [--ids a,b,c]
 //     [--allow-unverified] [--backend wda|ble] [--videos N] [--model-decisions]
 //     [--update-baseline] [--drawings off|hidden|visible] [--boxes] [--agent-bench <file>]
+//     [--seed N]
+// npm run bench:e2e -- --rescore .bench-runs/<time>     (offline: scores a run folder again)
 //
 // The Farm Bench end-to-end run (docs/farm-bench-plan.md step 5,
 // docs/bench-replay.md "Running the end-to-end bench"):
@@ -37,10 +39,12 @@ import { fingerprint, matchFingerprint, scenarioFingerprints, type ScreenPrint }
 import { loadFingerReference, RECORDINGS_DIR } from './finger-reference.js';
 import { parseReplayResults, type ReplayResults } from './replay-results.js';
 import {
-    buildScenario, FARM_BENCH_BUNDLE_ID, launchReplayCommand, pullNewestResults, pushScenario, runDevicectl,
+    buildScenario, FARM_BENCH_BUNDLE_ID, SCENARIO_FILE, launchReplayCommand, pullNewestResults, pushScenario, runDevicectl,
     type CommandRunner, type DevicectlCommand, type ReplayDrawings, type Scenario,
 } from './scenario.js';
 import { BENCH_APPS, BENCH_SCREENS_DIR, loadManifest, type BenchApp, type BenchScreen } from './screens.js';
+import { DEFAULT_FEED_SEED } from './feed-order.js';
+import { touchShape } from './touch-match.js';
 import { BACKENDS, buildScorecard, farmDecision, type Backend, type CaptureTiming, type Check, type FarmRow, type Scorecard, type TouchTiming } from './scorecard.js';
 import { canCommentOn, SCRIPTED_COMMENT, ScriptedDecider } from './scripted-decider.js';
 
@@ -68,6 +72,10 @@ export interface E2eOptions {
     boxes?: boolean;
     /** A saved `npm run agent:bench` output to fold into the report. */
     agentBench?: string;
+    /** The feed order's seed (default 1); not used with `ids`. */
+    seed?: number;
+    /** Re-score this existing run folder instead of running (offline). */
+    rescore?: string;
     /** Where run folders go (default .bench-runs). */
     outRoot?: string;
     screensDir?: string;
@@ -109,6 +117,8 @@ export interface E2eDeps {
     runOffline(screens: readonly BenchScreen[], screensDir: string): Promise<OfflineReport>;
     log(line: string): void;
     env: Record<string, string | undefined>;
+    /** The clock the captures and touches are timed with (default Date.now). */
+    clock?(): number;
 }
 
 export interface E2eResult {
@@ -154,8 +164,10 @@ export class BenchRecorder {
             perform: async (actions) => {
                 const startedAt = this.clock();
                 await context.touch.perform(actions);
+                const endedAt = this.clock();
                 const first = firstPoint(actions);
-                this.touches.push({ startedAt, endedAt: this.clock(), ...(first ? { first } : {}) });
+                const shape = touchShape(actions);
+                this.touches.push({ startedAt, endedAt, ...(first ? { first } : {}), ...(shape.points.length ? shape : {}) });
             },
         },
     });
@@ -256,6 +268,88 @@ const stamp = (now: Date) => now.toISOString().replace(/[:.]/g, '-').replace(/Z$
 // ---------------------------------------------------------------------------
 // The run
 
+/** What the bench timed on the Mac during a run, saved as timings.json so a run can be re-scored. */
+export interface RunTimings {
+    captures: CaptureTiming[];
+    touches: TouchTiming[];
+}
+
+export const TIMINGS_FILE = 'timings.json';
+
+/** The swipe order as one line per screen, with its kind and label. */
+export function describeOrder(scenario: Pick<Scenario, 'order' | 'screens'>): string[] {
+    return scenario.order.map((id, index) => {
+        const screen = scenario.screens.find((entry) => entry.id === id);
+        return `${index + 1}. ${id} (${screen?.screen ?? '?'}${screen?.decision ? `, ${screen.decision}` : ''})`;
+    });
+}
+
+interface FinishInput {
+    runDir: string;
+    /** File names to write (report and scorecard). */
+    files: { report: string; scorecard: string };
+    app: BenchApp;
+    backend: Backend;
+    scenario: Scenario;
+    folder: string;
+    results: ReplayResults;
+    rows: FarmRow[];
+    agent: AgentRunOutcome;
+    timings: RunTimings;
+    leak: LeakReport;
+    offline?: OfflineReport;
+    offlineCheck: Check;
+    offlinePassRate?: number;
+    tags: RunTags;
+    agentBench?: AgentBenchSummary;
+    baselineFile: string;
+    recordingsDir?: string;
+    /** Changes the scorecard before it is judged (the re-score carries over what it can't measure again). */
+    adjust?(scorecard: Scorecard): void;
+}
+
+/** Scores a run, compares it with the baseline and writes the report and scorecard.json. */
+async function finishRun(input: FinishInput): Promise<{ pass: boolean; failures: string[]; scorecard: Scorecard; comparison: BaselineComparison; reportFile: string }> {
+    const { results, scenario, agent } = input;
+    const scorecard = buildScorecard({
+        backend: input.backend, results, rows: input.rows,
+        labels: new Map(scenario.screens.map((screen) => [screen.id, screen.decision])),
+        reference: await loadFingerReference(input.recordingsDir ?? RECORDINGS_DIR),
+        captures: input.timings.captures, touches: input.timings.touches, leak: input.leak, extraChecks: [input.offlineCheck],
+    });
+    if (input.offlinePassRate !== undefined) scorecard.metrics.offlinePassRate = input.offlinePassRate;
+    input.adjust?.(scorecard);
+    scorecard.pass = !scorecard.checks.some((check) => check.status === 'fail');
+
+    const baseline = await readBaseline(input.baselineFile);
+    const checkStatuses = Object.fromEntries(scorecard.checks.map((check) => [check.id, check.status]));
+    const comparison = compareWithBaseline(baseline.entries[baselineKey(input.app, input.backend)], { metrics: scorecard.metrics, checks: checkStatuses });
+    const failures = [
+        ...(agent.error ? [`Farm session error: ${agent.error}`] : []),
+        ...scorecard.checks.filter((check) => check.status === 'fail').map((check) => `${check.label}: ${check.value} (passes when ${check.expected})`),
+        ...comparison.regressions.map((regression) => `Regression: ${regression.detail}`),
+    ];
+    const pass = failures.length === 0;
+    const agentSummary = agent.summary;
+    const html = renderE2eReport({
+        tags: input.tags, results, scenario, scorecard, leak: input.leak, comparison, failures,
+        ...(input.offline ? { offline: input.offline } : {}),
+        images: await reportImages(input.folder, scenario, results.visits.map((visit) => visit.screenId)),
+        ...(input.agentBench ? { agentBench: input.agentBench } : {}),
+        agent: { directory: agent.logDirectory, ...(agentSummary ? { summary: agentSummary } : {}), ...(agent.error ? { error: agent.error } : {}) },
+    });
+    const reportFile = path.join(input.runDir, input.files.report);
+    await writeFile(reportFile, html);
+    await writeFile(path.join(input.runDir, input.files.scorecard), `${JSON.stringify({
+        tags: input.tags, pass, failures, scorecard, comparison,
+        leak: { ...input.leak, regions: input.leak.regions },
+        offline: input.offline
+            ? { verifiedFailures: input.offline.verifiedFailures, summary: input.offline.summary }
+            : { carriedOver: input.offlineCheck },
+    }, null, 2)}\n`);
+    return { pass, failures, scorecard, comparison, reportFile };
+}
+
 export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eResult> {
     const backend = options.backend ?? 'wda';
     const videos = options.videos ?? DEFAULT_VIDEOS;
@@ -268,15 +362,17 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     await mkdir(runDir, { recursive: true });
     const log = deps.log;
 
-    // 1. The scenario.
+    // 1. The scenario: a feed-like order unless the screens were named (--ids keeps their order).
     const built = await buildScenario({
         apps: [options.app], ids: options.ids, allowUnverified: options.allowUnverified, name: `e2e-${runName}`, now: started,
+        ...(options.ids?.length ? {} : { order: 'feed' as const, seed: options.seed ?? DEFAULT_FEED_SEED }),
     }, path.join(runDir, 'scenario'), screensDir);
     const { scenario, folder } = built;
     log(`scenario ${scenario.name}: ${scenario.screens.length} screens${scenario.verifiedOnly ? '' : ' (includes unconfirmed screens: a dry run)'}`);
     if (built.skipped.length) log(`left out:\n  - ${built.skipped.join('\n  - ')}`);
     const runVideos = Math.max(1, Math.min(videos, scenario.order.length));
     if (runVideos < videos) log(`only ${scenario.order.length} screens: running ${runVideos} videos`);
+    log(`swipe order (${options.ids?.length ? 'as given by --ids' : `feed order, seed ${options.seed ?? DEFAULT_FEED_SEED}`}; the farm carries out the first ${runVideos}):\n  ${describeOrder(scenario).join('\n  ')}`);
     const prints = await scenarioFingerprints(folder, scenario);
 
     // 2. Push and launch.
@@ -293,7 +389,7 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     await deps.sleep(LAUNCH_WAIT_MS);
 
     // 3. The farm's own session.
-    const recorder = new BenchRecorder();
+    const recorder = new BenchRecorder(deps.clock ?? Date.now);
     const comments = scenario.screens.some((screen) => canCommentOn(screen, scenario));
     let decisions: AgentRunParams['decisions'];
     if (options.modelDecisions) {
@@ -315,6 +411,8 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         agent = { logDirectory: agentDir, error: error instanceof Error ? error.message : String(error) };
     }
     if (agent.error) log(`the farm session stopped with an error: ${agent.error}`);
+    const timings: RunTimings = { captures: recorder.captureTimings, touches: recorder.touches };
+    await writeFile(path.join(runDir, TIMINGS_FILE), `${JSON.stringify(timings, null, 2)}\n`);
 
     // 4. Results back.
     await deps.sleep(FLUSH_WAIT_MS);
@@ -339,29 +437,7 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         value: `${verifiedOffline.length - offline.verifiedFailures}/${verifiedOffline.length} pass`, expected: 'all pass',
         status: verifiedOffline.length ? (offline.verifiedFailures ? 'fail' : 'pass') : 'n/a',
     };
-    const scorecard = buildScorecard({
-        backend, results, rows,
-        labels: new Map(scenario.screens.map((screen) => [screen.id, screen.decision])),
-        reference: await loadFingerReference(options.recordingsDir ?? RECORDINGS_DIR),
-        captures: recorder.captureTimings, touches: recorder.touches, leak, extraChecks: [offlineCheck],
-    });
-    if (verifiedOffline.length) scorecard.metrics.offlinePassRate = (verifiedOffline.length - offline.verifiedFailures) / verifiedOffline.length;
-
-    // 6. Baseline.
-    const baselineFile = options.baselineFile ?? BASELINE_FILE;
-    const baseline = await readBaseline(baselineFile);
-    const key = baselineKey(options.app, backend);
-    const checkStatuses = Object.fromEntries(scorecard.checks.map((check) => [check.id, check.status]));
-    const comparison = compareWithBaseline(baseline.entries[key], { metrics: scorecard.metrics, checks: checkStatuses });
-
-    const failures = [
-        ...(agent.error ? [`Farm session error: ${agent.error}`] : []),
-        ...scorecard.checks.filter((check) => check.status === 'fail').map((check) => `${check.label}: ${check.value} (passes when ${check.expected})`),
-        ...comparison.regressions.map((regression) => `Regression: ${regression.detail}`),
-    ];
-    const pass = failures.length === 0;
     const sha = await deps.gitSha();
-
     let agentBench: AgentBenchSummary | undefined;
     if (options.agentBench) {
         const text = await readFile(options.agentBench, 'utf8');
@@ -371,21 +447,18 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         startedAt: started.toISOString(), run: runName, sha, wdaPatchHash: await deps.wdaPatchHash(), udid: options.udid,
         backend, app: options.app, decisions: decisions.kind, videos: runVideos, ...details,
     };
-    const agentSummary = agent.summary;
-    const html = renderE2eReport({
-        tags, results, scenario, scorecard, leak, offline, comparison, failures,
-        images: await reportImages(folder, scenario, results.visits.map((visit) => visit.screenId)),
-        ...(agentBench ? { agentBench } : {}),
-        agent: { directory: agent.logDirectory, ...(agentSummary ? { summary: agentSummary } : {}), ...(agent.error ? { error: agent.error } : {}) },
+    const baselineFile = options.baselineFile ?? BASELINE_FILE;
+    const { pass, failures, scorecard, comparison, reportFile } = await finishRun({
+        runDir, files: { report: 'report.html', scorecard: 'scorecard.json' }, app: options.app, backend, scenario, folder, results, rows, agent,
+        timings, leak, offline, offlineCheck, tags, baselineFile, ...(agentBench ? { agentBench } : {}),
+        ...(options.recordingsDir ? { recordingsDir: options.recordingsDir } : {}),
+        ...(verifiedOffline.length ? { offlinePassRate: (verifiedOffline.length - offline.verifiedFailures) / verifiedOffline.length } : {}),
     });
-    const reportFile = path.join(runDir, 'report.html');
-    await writeFile(reportFile, html);
-    await writeFile(path.join(runDir, 'scorecard.json'), `${JSON.stringify({
-        tags, pass, failures, scorecard, comparison,
-        leak: { ...leak, regions: leak.regions },
-        offline: { verifiedFailures: offline.verifiedFailures, summary: offline.summary },
-    }, null, 2)}\n`);
+    if (scorecard.touchMatch.notFromFarm.length) {
+        log(`${scorecard.touchMatch.notFromFarm.length} touch(es) not from the farm (not scored): #${scorecard.touchMatch.notFromFarm.map((entry) => entry.gesture).join(', #')}`);
+    }
 
+    // 6. Baseline.
     let baselineUpdated = false;
     if (options.updateBaseline) {
         if (!pass) log('baseline not updated: the run failed');
@@ -393,13 +466,111 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         else {
             await writeBaseline({
                 savedAt: deps.now().toISOString(), run: runName, sha, app: options.app, backend,
-                metrics: scorecard.metrics, checks: checkStatuses,
+                metrics: scorecard.metrics, checks: Object.fromEntries(scorecard.checks.map((check) => [check.id, check.status])),
             }, baselineFile);
             baselineUpdated = true;
-            log(`baseline updated for ${key}`);
+            log(`baseline updated for ${baselineKey(options.app, backend)}`);
         }
     }
     return { runDir, reportFile, pass, failures, scorecard, comparison, leak, baselineUpdated };
+}
+
+// ---------------------------------------------------------------------------
+// Re-scoring a run folder (offline: no phone, no WDA)
+
+/**
+ * Touch timings rebuilt from an older run's scorecard.json (before timings.json
+ * was saved): each paired touch's start and end come back exactly from its
+ * latency entry; where it went down is the gesture's start.
+ */
+export function touchesFromLatencies(results: ReplayResults, latencies: ReadonlyArray<{ gesture: number; overheadMs: number; startLagMs?: number }>): TouchTiming[] {
+    const started = Date.parse(results.startedAt);
+    const touches: TouchTiming[] = [];
+    for (const latency of latencies) {
+        const gesture = results.gestures.find((entry) => entry.index === latency.gesture);
+        if (!gesture || latency.startLagMs === undefined || !Number.isFinite(started)) continue;
+        const startedAt = started + gesture.startedAtMs - latency.startLagMs;
+        touches.push({ startedAt, endedAt: startedAt + gesture.durationMs + latency.overheadMs, first: gesture.start });
+    }
+    return touches;
+}
+
+export interface RescoreResult {
+    reportFile: string;
+    scorecardFile: string;
+    pass: boolean;
+    failures: string[];
+    scorecard: Scorecard;
+    /** Where the touch timings came from. */
+    timingsFrom: 'timings.json' | 'scorecard.json latencies';
+}
+
+/**
+ * Scores an existing run folder again with today's scoring: the replay results,
+ * the farm's run folder and the scenario are read back; the touch timings from
+ * timings.json (or rebuilt from the old scorecard's latencies). What can't be
+ * measured again (the screenshot-hiding check, the offline suite, capture
+ * latency without timings.json) is carried over from the old scorecard.
+ * Writes report-rescored.html and scorecard-rescored.json; the baseline is
+ * compared with, never updated.
+ */
+export async function rescoreRun(runDir: string, options: { baselineFile?: string; recordingsDir?: string; log?(line: string): void } = {}): Promise<RescoreResult> {
+    const log = options.log ?? (() => undefined);
+    const old = JSON.parse(await readFile(path.join(runDir, 'scorecard.json'), 'utf8')) as {
+        tags: RunTags; scorecard: Scorecard; leak: LeakReport;
+    };
+    const resultsDir = path.join(runDir, 'results');
+    const resultFiles = (await readdir(resultsDir)).filter((name) => /^results-.*\.json$/.test(name)).sort();
+    if (!resultFiles.length) throw new Error(`No results-*.json in ${resultsDir}`);
+    const results = parseReplayResults(JSON.parse(await readFile(path.join(resultsDir, resultFiles.at(-1)!), 'utf8')));
+    const scenarioRoot = path.join(runDir, 'scenario');
+    const scenarioNames = await readdir(scenarioRoot);
+    const scenarioName = scenarioNames.includes(results.scenario.name) ? results.scenario.name : scenarioNames[0];
+    if (!scenarioName) throw new Error(`No scenario in ${scenarioRoot}`);
+    const folder = path.join(scenarioRoot, scenarioName);
+    const scenario = JSON.parse(await readFile(path.join(folder, SCENARIO_FILE), 'utf8')) as Scenario;
+    const prints = await scenarioFingerprints(folder, scenario);
+    const agentDir = path.join(runDir, 'agent');
+    const rows = await readFarmRows(agentDir, prints);
+    const summary = await readFile(path.join(agentDir, 'summary.json'), 'utf8').then((text) => JSON.parse(text) as Record<string, unknown>).catch(() => undefined);
+
+    let timings: RunTimings;
+    let timingsFrom: RescoreResult['timingsFrom'];
+    const saved = await readFile(path.join(runDir, TIMINGS_FILE), 'utf8').catch(() => undefined);
+    if (saved) {
+        timings = JSON.parse(saved) as RunTimings;
+        timingsFrom = 'timings.json';
+    } else {
+        timings = { captures: [], touches: touchesFromLatencies(results, old.scorecard.latencies ?? []) };
+        timingsFrom = 'scorecard.json latencies';
+    }
+    log(`re-scoring ${runDir}: ${results.gestures.length} gestures, ${timings.touches.length} farm touches (from ${timingsFrom})`);
+    const carried = (id: string) => old.scorecard.checks.find((check) => check.id === id);
+    const offlineCheck: Check = carried('offline-suite') ?? {
+        id: 'offline-suite', section: 'offline', label: 'Offline suite (verified screens)', value: 'not run', expected: 'all pass', status: 'n/a',
+    };
+    const offlinePassRate = old.scorecard.metrics?.offlinePassRate;
+    const out = await finishRun({
+        runDir, files: { report: 'report-rescored.html', scorecard: 'scorecard-rescored.json' },
+        app: old.tags.app as BenchApp, backend: old.tags.backend as Backend, scenario, folder, results, rows,
+        agent: { logDirectory: agentDir, ...(summary ? { summary } : {}) },
+        timings, leak: old.leak, offlineCheck, tags: old.tags,
+        baselineFile: options.baselineFile ?? BASELINE_FILE,
+        ...(options.recordingsDir ? { recordingsDir: options.recordingsDir } : {}),
+        ...(offlinePassRate !== undefined ? { offlinePassRate } : {}),
+        adjust: (scorecard) => {
+            const capture = carried('capture-latency');
+            if (timings.captures.length || !capture) return;
+            const index = scorecard.checks.findIndex((check) => check.id === 'capture-latency');
+            if (index >= 0) scorecard.checks[index] = { ...capture, note: 'from the original run (its capture timings were not saved)' };
+            const p90 = old.scorecard.metrics?.captureP90Ms;
+            if (p90 !== undefined) scorecard.metrics.captureP90Ms = p90;
+        },
+    });
+    return {
+        reportFile: out.reportFile, scorecardFile: path.join(runDir, 'scorecard-rescored.json'),
+        pass: out.pass, failures: out.failures, scorecard: out.scorecard, timingsFrom,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -420,9 +591,12 @@ export function parseE2eArgs(argv: string[], env: Record<string, string | undefi
             drawings: { type: 'string', default: 'hidden' },
             boxes: { type: 'boolean', default: false },
             'agent-bench': { type: 'string' },
+            seed: { type: 'string' },
+            rescore: { type: 'string' },
         },
     });
     const udid = values.udid ?? env.IOS_UDID;
+    if (values.rescore) return { udid: udid ?? '', app: values.app as BenchApp, rescore: values.rescore };
     if (!udid) throw new Error('Pass --udid <the iPhone XR\'s UDID> (it is in devices.json)');
     if (!(BENCH_APPS as readonly string[]).includes(values.app)) throw new Error(`--app must be one of ${BENCH_APPS.join(', ')}`);
     if (!(BACKENDS as readonly string[]).includes(values.backend)) throw new Error(`--backend must be one of ${BACKENDS.join(', ')}`);
@@ -430,6 +604,8 @@ export function parseE2eArgs(argv: string[], env: Record<string, string | undefi
     const videos = Number.parseInt(values.videos, 10);
     if (!Number.isInteger(videos) || videos < 1 || videos > 50) throw new Error('--videos must be 1-50');
     const ids = values.ids?.split(',').map((id) => id.trim()).filter(Boolean);
+    const seed = values.seed === undefined ? undefined : Number.parseInt(values.seed, 10);
+    if (seed !== undefined && !Number.isInteger(seed)) throw new Error('--seed must be a whole number');
     return {
         udid,
         app: values.app as BenchApp,
@@ -442,6 +618,7 @@ export function parseE2eArgs(argv: string[], env: Record<string, string | undefi
         drawings: values.drawings as ReplayDrawings,
         boxes: values.boxes,
         ...(values['agent-bench'] ? { agentBench: values['agent-bench'] } : {}),
+        ...(seed !== undefined ? { seed } : {}),
     };
 }
 
@@ -461,6 +638,16 @@ export function defaultDeps(): E2eDeps {
 
 async function main(): Promise<void> {
     const options = parseE2eArgs(process.argv.slice(2));
+    if (options.rescore) {
+        const rescored = await rescoreRun(path.resolve(options.rescore), { log: (line) => console.log(`[bench:e2e] ${line}`) });
+        console.log(`[bench:e2e] re-scored: ${rescored.pass ? 'PASS' : 'FAIL'} · report: ${rescored.reportFile}`);
+        for (const line of rescored.failures) console.log(`[bench:e2e]   - ${line}`);
+        const foreign = rescored.scorecard.touchMatch.notFromFarm;
+        for (const entry of foreign) {
+            console.log(`[bench:e2e]   not from the farm: #${entry.gesture} ${entry.kind} at ${(entry.atMs / 1000).toFixed(1)} s, (${Math.round(entry.start.x)}, ${Math.round(entry.start.y)}), contact ${entry.radius?.toFixed(2) ?? '–'}/${entry.radiusTolerance?.toFixed(2) ?? '–'}`);
+        }
+        process.exit(rescored.pass ? 0 : 1);
+    }
     const result = await runE2e(options, defaultDeps());
     console.log(`[bench:e2e] ${result.pass ? 'PASS' : 'FAIL'} · report: ${result.reportFile}`);
     for (const line of result.failures) console.log(`[bench:e2e]   - ${line}`);

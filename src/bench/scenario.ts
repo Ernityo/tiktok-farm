@@ -17,6 +17,7 @@ import { execFile } from 'node:child_process';
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { DEFAULT_FEED_SEED, feedOrder, type FeedOrder } from './feed-order.js';
 import {
     BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, canReplay, fitsPhone, imagePath, loadManifest,
     type BenchApp, type BenchBox, type BenchManifest, type BenchScreen,
@@ -92,6 +93,14 @@ export interface ScenarioOptions {
     start?: string;
     /** Frame sequences: for a screen id, the ids of the screens whose images follow its own. */
     frames?: Record<string, { ids: string[]; intervalMs?: number; loop?: boolean }>;
+    /**
+     * The swipe order. manifest (default): the screens in manifest (or `ids`) order.
+     * feed: like a real feed, seeded (src/bench/feed-order.ts); screens nothing links to
+     * and that are never swiped to (profiles, comment sheets) are left out.
+     */
+    order?: 'manifest' | 'feed';
+    /** The seed of the feed order (default 1). */
+    seed?: number;
     now?: Date;
 }
 
@@ -138,7 +147,7 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
     }
     if (options.apps?.length) candidates = candidates.filter((entry) => options.apps!.includes(entry.app));
 
-    const chosen: BenchScreen[] = [];
+    let chosen: BenchScreen[] = [];
     for (const entry of candidates) {
         const why = usable(entry);
         if (why) skipped.push(`${entry.id}: ${why}`);
@@ -146,6 +155,16 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
     }
     if (!chosen.length) {
         throw new Error(`No screen can be replayed with these options.${skipped.length ? `\n- ${skipped.join('\n- ')}` : ''}`);
+    }
+    let feed: FeedOrder | undefined;
+    if (options.order === 'feed') {
+        feed = feedOrder(chosen.map((entry) => ({
+            id: entry.id, screen: entry.screen, decision: entry.expect.decision, isAd: entry.expect.isAd, next: entry.next,
+        })), options.seed ?? DEFAULT_FEED_SEED);
+        if (!feed.order.length) throw new Error('No screen to swipe to in a feed order (only profiles, comment sheets or linked screens)');
+        for (const { id, why } of feed.dropped) skipped.push(`${id}: ${why}`);
+        const kept = new Set([...feed.order, ...feed.linked]);
+        chosen = chosen.filter((entry) => kept.has(entry.id));
     }
 
     const inScenario = new Set(chosen.map((entry) => entry.id));
@@ -194,7 +213,7 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
     for (const [id] of Object.entries(options.frames ?? {})) {
         if (!inScenario.has(id)) throw new Error(`Frames are given for ${id}, which is not in the scenario`);
     }
-    const start = options.start ?? screens[0]!.id;
+    const start = options.start ?? (feed ? feed.order[0]! : screens[0]!.id);
     if (!inScenario.has(start)) throw new Error(`The start screen ${start} is not in the scenario`);
 
     const apps = [...new Set(chosen.map((entry) => entry.app))];
@@ -209,7 +228,7 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
             createdAt: now.toISOString(),
             device: { model: 'iphone-xr', width: xr.width, height: xr.height, scale: xr.scale },
             start,
-            order: screens.map((screen) => screen.id),
+            order: feed ? feed.order : screens.map((screen) => screen.id),
             screens,
             verifiedOnly: !options.allowUnverified,
         },

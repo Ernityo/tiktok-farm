@@ -10,6 +10,7 @@ import {
     buildScenario, formatCommand, launchReplayCommand, listDocumentsCommand, planScenario, pullNewestResults,
     pullResultsCommand, pushScenarioCommand, resultFilesFromListing, type DevicectlCommand, type Scenario,
 } from '../src/bench/scenario.js';
+import { feedOrder, feedRole } from '../src/bench/feed-order.js';
 import { saveManifest, type BenchManifest, type BenchScreen } from '../src/bench/screens.js';
 
 const verified = { by: 'user', at: '2026-11-30' };
@@ -150,4 +151,74 @@ test('results files are found in a devicectl listing and the newest one is pulle
 
     const none = await pullNewestResults('UDID', out, async () => ({ stdout: '{"result":{"files":[]}}' }));
     assert.equal(none, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// The feed order bench:e2e uses (src/bench/feed-order.ts)
+
+/** Roughly the confirmed TikTok screens: 8 videos, 6 ads, LIVE ×2, follow card, shop, ads-choice, own profile, comment sheet. */
+function tiktokLike(): BenchManifest {
+    const ad = (id: string) => entry(id, { screen: 'ad', expect: { isAd: true, decision: 'skip-ad' } });
+    return manifest(
+        entry('tiktok-own-profile', { screen: 'own-profile', controls: {} }),
+        entry('tiktok-ads-choice', { screen: 'ads-choice', expect: { decision: 'tap-past' }, controls: {} }),
+        ...['a', 'b', 'c', 'd', 'e', 'f'].map((k) => ad(`tiktok-ad-${k}`)),
+        ...[1, 2, 3, 4, 5, 6, 7].map((k) => entry(`tiktok-video-${k}`)),
+        entry('tiktok-video-8', { controls: { like: { box: [363, 452, 40, 40], on: false }, comment: { box: [363, 520, 40, 40] } }, next: { comment: 'tiktok-comments' } }),
+        entry('tiktok-comments', { screen: 'comment-sheet', controls: { textBox: { box: [20, 840, 280, 30] } } }),
+        entry('tiktok-follow-card', { screen: 'follow-card', controls: {} }),
+        entry('tiktok-live-1', { screen: 'live-preview', controls: {} }),
+        entry('tiktok-live-2', { screen: 'live-preview', controls: {} }),
+        entry('tiktok-shop', { screen: 'shop-promo', controls: {} }),
+    );
+}
+
+const kindOf = (scenario: Scenario, id: string) => {
+    const screen = scenario.screens.find((entry) => entry.id === id)!;
+    return feedRole({ id, screen: screen.screen, ...(screen.decision ? { decision: screen.decision } : {}) });
+};
+
+test('feed order: starts on a video, spreads ads and the rest between videos, leaves profiles out', () => {
+    const plan = planScenario(tiktokLike(), { apps: ['tiktok'], order: 'feed', seed: 1, now });
+    const { scenario } = plan;
+    const roles = scenario.order.map((id) => kindOf(scenario, id));
+    assert.equal(roles[0], 'video');
+    assert.equal(scenario.start, scenario.order[0]);
+    // 8 videos, 11 others: only the 3 extra others can't have a video between them, and they come last.
+    assert.equal(scenario.order.length, 19);
+    const pairs = roles.flatMap((role, i) => (i > 0 && role !== 'video' && roles[i - 1] !== 'video' ? [i] : []));
+    assert.equal(pairs.length, 3, roles.join(' '));
+    assert.ok(pairs[0]! > 10, roles.join(' '));
+    // The first 6 (--videos 6): at least 3 videos, an ad and one of LIVE / follow / shop / ads-choice.
+    const first6 = roles.slice(0, 6);
+    assert.ok(first6.filter((role) => role === 'video').length >= 3);
+    assert.ok(first6.includes('ad'));
+    assert.ok(first6.includes('break'));
+    // The own profile is never swiped to and nothing links to it: left out. The comment sheet stays (a video links to it), off the swipe order.
+    assert.ok(!scenario.screens.some((screen) => screen.id === 'tiktok-own-profile'));
+    assert.match(plan.skipped.join('\n'), /tiktok-own-profile: own-profile screens are never swiped to/);
+    assert.ok(scenario.screens.some((screen) => screen.id === 'tiktok-comments'));
+    assert.ok(!scenario.order.includes('tiktok-comments'));
+    // Seeded: the same every time; another seed, another mix.
+    assert.deepEqual(planScenario(tiktokLike(), { apps: ['tiktok'], order: 'feed', seed: 1, now }).scenario.order, scenario.order);
+    assert.notDeepEqual(planScenario(tiktokLike(), { apps: ['tiktok'], order: 'feed', seed: 2, now }).scenario.order, scenario.order);
+    // Without the option the manifest order is unchanged.
+    assert.equal(planScenario(tiktokLike(), { apps: ['tiktok'], now }).scenario.order[0], 'tiktok-own-profile');
+});
+
+test('feed order: liked versions stay off the order, few breaks are spread out, no videos still works', () => {
+    const order = feedOrder([
+        { id: 'v1', screen: 'feed', next: { like: 'v1-liked' } }, { id: 'v1-liked', screen: 'feed' },
+        { id: 'v2', screen: 'feed' }, { id: 'v3', screen: 'feed' }, { id: 'v4', screen: 'feed' },
+        { id: 'ad', screen: 'ad', isAd: true }, { id: 'live', screen: 'live-preview' },
+    ], 7);
+    assert.ok(!order.order.includes('v1-liked'));
+    assert.deepEqual(order.linked, ['v1-liked']);
+    assert.equal(order.order.length, 6);
+    assert.equal(feedRole({ id: order.order[0]!, screen: 'feed' }), 'video');
+    const isVideo = (id: string) => id.startsWith('v');
+    for (let i = 0; i + 1 < order.order.length; i++) assert.ok(isVideo(order.order[i]!) || isVideo(order.order[i + 1]!), order.order.join(' '));
+    assert.deepEqual(feedOrder([{ id: 'ad', screen: 'ad' }, { id: 'shop', screen: 'shop-promo' }]).order.length, 2);
+    assert.equal(feedRole({ id: 'x', screen: 'feed', decision: 'skip-shop' }), 'break');
+    assert.throws(() => planScenario(manifest(entry('tiktok-p', { screen: 'own-profile' })), { order: 'feed', now }), /No screen to swipe to/);
 });
