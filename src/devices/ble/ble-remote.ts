@@ -422,6 +422,8 @@ export class BleRemoteControl implements RemoteControl {
     };
     /** The last verify frame before a press (what dead reckoning said, what the frame showed, the miss). */
     lastVerify: BleVerifyRecord | undefined;
+    /** The last drag as sent: planned length (ms) of the down phase, reports sent, and how long sending them took. */
+    lastDrag: { plannedMs: number; reports: number; sentMs: number; lengthPt: number } | undefined;
     /** Pointer uncertainty, points (see the header). */
     uncertaintyPt = Number.POSITIVE_INFINITY;
     movesSinceSync = 0;
@@ -1039,6 +1041,7 @@ export class BleRemoteControl implements RemoteControl {
                 const interval = Math.max(1, link.reportIntervalMs);
                 const ticks = Math.max(1, Math.ceil(total / interval), Math.ceil(length / perTickPt));
                 const history: Array<{ dx: number; dy: number }> = [];
+                const dragStart = this.now();
                 const send = async (want: Point): Promise<boolean> => {
                     let report = quantizeDragReport(this.calibration, want, maxStep);
                     if (!report) return false;
@@ -1060,6 +1063,7 @@ export class BleRemoteControl implements RemoteControl {
                     if (!(await send({ x: end.x - pred.x, y: end.y - pred.y }))) break;
                 }
                 this.tracker.predict(pred);
+                this.lastDrag = { plannedMs: total, reports: history.length, sentMs: this.now() - dragStart, lengthPt: length };
                 this.lastReportAt = this.now();
                 this.uncertaintyPt += this.policy.dragDriftPerPt * length;
                 this.movesSinceSync += 1;
