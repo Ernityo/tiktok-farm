@@ -2363,6 +2363,992 @@
       }
     },
     {
+      "id": "tiktok-full-ad-booking",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/full-ad-booking.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            24,
+            661,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595309822-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-ad-booking, tiktok-feed-ad-shifted-down."
+    },
+    {
+      "id": "tiktok-full-ad-carrefour",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/full-ad-carrefour.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            453,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            582,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            410,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            20,
+            624,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "file": ".wda/fixtures/feed-2.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-ad-carrefour, tiktok-feed-normal-2. Same frame as .wda/detect-check-1795594954653.png (that copy has debug circles drawn on the button column)."
+    },
+    {
+      "id": "tiktok-full-ad-paypal-form-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/full-ad-paypal-form-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/006-video3-before-swipe.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-ad-paypal-with-form-card."
+    },
+    {
+      "id": "tiktok-full-ad-silver-chain",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/full-ad-silver-chain.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            4,
+            687,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/019-video8-after-swipe.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-ad-label-over-silver-chain."
+    },
+    {
+      "id": "tiktok-full-ad-tiktok-form-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/full-ad-tiktok-form-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            489,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/014-video6-before-swipe.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-ad-tiktok-with-form-card."
+    },
+    {
+      "id": "tiktok-full-ad-tiktok-sticker",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "ad",
+      "image": "tiktok/full-ad-tiktok-sticker.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            0,
+            705,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": true,
+        "shop": false,
+        "noControls": false,
+        "decision": "skip-ad"
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/013-video5-after-swipe.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-ad-tiktok-sticker."
+    },
+    {
+      "id": "tiktok-full-feed-capcut-caption",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-capcut-caption.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            453,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            583,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            411,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            16,
+            652,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.021
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/015-video6-after-swipe.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-post-capcut-caption."
+    },
+    {
+      "id": "tiktok-full-feed-cockroach",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-cockroach.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            15,
+            712,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/008-video4-detect.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-post-normal-2."
+    },
+    {
+      "id": "tiktok-full-feed-coconut",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-coconut.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            454,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            583,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            411,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            24,
+            678,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.028
+      },
+      "source": {
+        "file": ".wda/doomscroll-debug/025-video11-detect.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-post-normal-3."
+    },
+    {
+      "id": "tiktok-full-feed-lego-striped",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-lego-striped.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            491,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            447,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            5,
+            740,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.116
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595165645-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-post-striped-background, tiktok-feed-shifted-down-striped-background."
+    },
+    {
+      "id": "tiktok-full-feed-liked-and-saved",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-liked-and-saved.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            453,
+            40,
+            40
+          ],
+          "on": true
+        },
+        "comment": {
+          "box": [
+            363,
+            516,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            582,
+            40,
+            40
+          ],
+          "on": true
+        },
+        "follow": {
+          "box": [
+            371,
+            410,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            21,
+            702,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.159
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595334230-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-feed-liked-and-saved."
+    },
+    {
+      "id": "tiktok-full-feed-pineapple-cashier",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-pineapple-cashier.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            452,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            583,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            411,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            10,
+            651,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.173
+      },
+      "source": {
+        "file": ".wda/fixtures/feed-1.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-post-normal-1, tiktok-feed-normal-1. Same frame as .wda/detect-check-1795594911740.png (that copy has debug circles drawn on the button column)."
+    },
+    {
+      "id": "tiktok-full-feed-psg-orange",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-psg-orange.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            455,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            517,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            583,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            411,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            22,
+            671,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.841
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595110561-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-feed-normal-3."
+    },
+    {
+      "id": "tiktok-full-feed-shifted-down",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "feed",
+      "image": "tiktok/full-feed-shifted-down.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "like": {
+          "box": [
+            363,
+            490,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "comment": {
+          "box": [
+            363,
+            553,
+            40,
+            40
+          ]
+        },
+        "save": {
+          "box": [
+            363,
+            619,
+            40,
+            40
+          ],
+          "on": false
+        },
+        "follow": {
+          "box": [
+            371,
+            446,
+            24,
+            24
+          ]
+        },
+        "profile": {
+          "box": [
+            0,
+            712,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": false,
+        "progress": 0.173
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595141626-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-feed-shifted-down."
+    },
+    {
+      "id": "tiktok-full-follow-back-card",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "follow-card",
+      "image": "tiktok/full-follow-back-card.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595204541-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-follow-back-card, tiktok-feed-follow-back-card."
+    },
+    {
+      "id": "tiktok-full-live-preview-1",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "live-preview",
+      "image": "tiktok/full-live-preview-1.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595179514-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-live-preview, tiktok-feed-live-preview-1."
+    },
+    {
+      "id": "tiktok-full-live-preview-2",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "live-preview",
+      "image": "tiktok/full-live-preview-2.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {
+        "profile": {
+          "box": [
+            18,
+            747,
+            60,
+            22
+          ]
+        }
+      },
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595260610-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-feed-live-preview-2."
+    },
+    {
+      "id": "tiktok-full-shop-promo",
+      "app": "tiktok",
+      "device": "iphone-xr",
+      "screen": "shop-promo",
+      "image": "tiktok/full-shop-promo.png",
+      "size": {
+        "width": 828,
+        "height": 1792
+      },
+      "controls": {},
+      "expect": {
+        "isAd": false,
+        "shop": false,
+        "noControls": true
+      },
+      "source": {
+        "file": ".wda/detect-check-1795595277726-raw.png"
+      },
+      "note": "Uncut original. Full version of: tiktok-ads-shop-promo, tiktok-feed-shop-promo."
+    },
+    {
       "id": "tiktok-profile-follow-back",
       "app": "tiktok",
       "device": "iphone-xr",
