@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var trainer = Trainer()
+    @StateObject private var replay = ReplayModel()
     @State private var showTrainer = false
     @State private var showTouchCheck = false
 
@@ -21,9 +22,9 @@ struct ContentView: View {
                 }
 
                 Section {
-                    NavigationLink("Replay") { ReplayPlaceholderView() }
+                    NavigationLink("Replay") { ReplayView(model: replay, udid: udid) }
                 } footer: {
-                    Text("Shows verified app screens for the farm to work on. Comes in a later step.")
+                    Text("Shows verified app screens full screen for the farm to work on, and records every touch.")
                 }
             }
             .navigationTitle("Farm Bench")
@@ -31,28 +32,13 @@ struct ContentView: View {
                 SwipeTrainerView(trainer: trainer)
             }
             .fullScreenCover(isPresented: $showTouchCheck) {
-                TouchCheckView(udid: trainer.udid.trimmingCharacters(in: .whitespacesAndNewlines))
+                TouchCheckView(udid: udid)
             }
+            .onAppear { replay.autostartIfAsked(udid: udid) }
         }
     }
-}
 
-struct ReplayPlaceholderView: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "play.rectangle")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("Replay comes in a later step.")
-                .font(.headline)
-            Text("It will show verified TikTok, Instagram and Facebook screens and record every touch.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding()
-        .navigationTitle("Replay")
-    }
+    private var udid: String { trainer.udid.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 struct SwipeTrainerView: View {
