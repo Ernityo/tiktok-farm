@@ -34,7 +34,7 @@ import { CursorTracker, type PointerBorder, type PointerDetection } from './curs
 import {
     DEFAULT_BLE_CALIBRATION, executePointerPlan, planPointerMove, planSpringBoardHoming, SPRINGBOARD_HOMING_REPORTS,
 } from './pointer-planner.js';
-import { openBleSerialLink, type BleSerialLink } from './serial-link.js';
+import { BleLinkError, openBleSerialLink, type BleSerialLink } from './serial-link.js';
 
 const AXIS_SIZES = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30];
 /** Distance one sweep covers, points (enough for sub-0.05 pt per-report precision with an exact detector). */
@@ -105,7 +105,17 @@ async function main(): Promise<void> {
 
         /** Moved distance, or null when a wake nudge had to run before the pointer was seen (sample discarded). */
         const sweep = async (dx: number, dy: number, count: number): Promise<Point | null> => {
-            for (let i = 0; i < count; i += 1) await link.move(dx, dy);
+            try {
+                for (let i = 0; i < count; i += 1) await link.move(dx, dy);
+            } catch (error) {
+                // A BLE hiccup (lost #ok, congestion) after the link recovered: some reports may or may not have
+                // landed, so re-find the pointer and discard this sample instead of aborting the whole run.
+                if (!(error instanceof BleLinkError)) throw error;
+                console.log(`sweep (${dx}, ${dy}) x ${count}: link hiccup (${error.message}); sample discarded`);
+                await nudge();
+                at = await locate(`after hiccup (${dx}, ${dy})`);
+                return null;
+            }
             const next = await locate(`sweep (${dx}, ${dy}) x ${count}`);
             const moved = { x: next.x - at.x, y: next.y - at.y };
             at = next;
