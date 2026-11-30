@@ -57,6 +57,7 @@
     "ble:ping": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/ping.ts",
     "ble:move-check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/move-check.ts",
     "ble:cursor-check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/cursor-check.ts",
+    "ble:calibrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/calibrate.ts",
     "detect:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/tiktok/detect-controls-check.ts"
   },
   "engines": {
