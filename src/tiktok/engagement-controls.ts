@@ -40,8 +40,18 @@ const COMMENT_SVG = '<ellipse cx="35" cy="34" rx="28" ry="22" fill="white"/>'
     + '<circle cx="22" cy="34" r="3.5" fill="black"/><circle cx="35.5" cy="34" r="3.5" fill="black"/><circle cx="49.5" cy="34" r="3.5" fill="black"/>';
 const BOOKMARK_SVG = '<path fill="white" d="M15 16Q15 12 19 12H52Q56 12 56 16V58L35.5 48L15 58Z"/>';
 
-/** All three icons must correlate at least this well (normalized, -1..1). */
+/** All three icons must correlate at least this well (normalized, -1..1)... */
 export const MIN_RAIL_CONFIDENCE = 0.5;
+/**
+ * ...except that one or more may score down to MIN_WEAK_ICON_CONFIDENCE when the group as a
+ * whole averages STRONG_RAIL_MEAN. A white icon over a white part of the video (a search bar or
+ * a product card in an ad, tiktok-se3-ad-amazon) only shows by its faint shadow and scores ~0.49,
+ * while the other two icons of the group are clear. The best group found on any screen without a
+ * rail (live previews, follow-back cards, Instagram and Facebook screens) averages under 0.46,
+ * with its weakest icon under 0.43, so neither bar lets those through.
+ */
+const MIN_WEAK_ICON_CONFIDENCE = 0.45;
+const STRONG_RAIL_MEAN = 0.55;
 const DEFAULT_GAP_PT = 132;
 const STEP = 2; // px grid for the score maps
 
@@ -216,26 +226,29 @@ export async function detectEngagementControls(
     const bookmarks = scoreMap(pixels, image.width, bookmarkTemplate, size, x0, x1, y0, y1);
 
     const gapRows = ((options.expectedGapPt ?? DEFAULT_GAP_PT) * scale) / STEP;
-    const minGap = Math.floor(gapRows * 0.9);
+    // Down to 0.85: when the comment bubble has no count under it (ads on the SE3), the bookmark
+    // sits ~15 pt higher (tiktok-se3-ad-amazon: 114 pt for 129 expected).
+    const minGap = Math.floor(gapRows * 0.85);
     const maxGap = Math.ceil(gapRows * 1.1);
     const columnSlack = Math.ceil((4 * scale) / STEP); // icons share one column, ±4 pt
     const commentSlack = Math.ceil((6 * scale) / STEP); // comment ≈ midway, ±6 pt
 
-    // Every icon must clear MIN_RAIL_CONFIDENCE; among those groups the best
+    // Every icon must clear MIN_RAIL_CONFIDENCE (or the weak-icon rule above); among those groups the best
     // average wins. (Ranking by average, not the weakest icon, is what keeps a
     // group shifted one slot down — comment/bookmark/share — from winning.)
     let best: { heart: [number, number]; comment: [number, number]; bookmark: [number, number]; mean: number; confidence: number } | undefined;
     for (let row = 0; row < hearts.rows; row++) {
         for (let col = 0; col < hearts.cols; col++) {
             const heartScore = hearts.scores[row * hearts.cols + col]!;
-            if (heartScore < MIN_RAIL_CONFIDENCE || (best && (heartScore + 2) / 3 <= best.mean)) continue;
+            if (heartScore < MIN_WEAK_ICON_CONFIDENCE || (best && (heartScore + 2) / 3 <= best.mean)) continue;
             for (let gap = minGap; gap <= maxGap; gap++) {
                 const bookmark = peak(bookmarks, col, row + gap, columnSlack, 0);
-                if (bookmark.score < MIN_RAIL_CONFIDENCE) continue;
+                if (bookmark.score < MIN_WEAK_ICON_CONFIDENCE) continue;
                 const comment = peak(comments, col, row + Math.round(gap / 2), columnSlack, commentSlack);
                 const confidence = Math.min(heartScore, bookmark.score, comment.score);
                 const mean = (heartScore + bookmark.score + comment.score) / 3;
-                if (confidence >= MIN_RAIL_CONFIDENCE && (!best || mean > best.mean)) {
+                const confident = confidence >= MIN_RAIL_CONFIDENCE || (confidence >= MIN_WEAK_ICON_CONFIDENCE && mean >= STRONG_RAIL_MEAN);
+                if (confident && (!best || mean > best.mean)) {
                     best = {
                         heart: [col, row],
                         comment: [comment.col, comment.row],
