@@ -131,11 +131,11 @@ async function main(): Promise<void> {
         }
 
         // iOS hides an idle pointer (even with auto-hide off, e.g. after the link reconnects), so wake it with a
-        // tiny out-and-back nudge (net ~+2 pt diagonal) before the first frame.
+        // tiny out-and-back nudge (net ~+2 pt diagonal, both reports in the reliable >= 8 unit range) before the first frame.
         if (!home) {
-            await link.move(6, 6);
+            await link.move(10, 10);
             await delay(link.reportIntervalMs);
-            await link.move(-4, -4);
+            await link.move(-8, -8);
             await delay(SETTLE_MS);
         }
 
