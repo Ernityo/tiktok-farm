@@ -35,6 +35,20 @@ export function defaultPymobiledevice3Python(): string {
     return process.env.PYMOBILEDEVICE3_PYTHON ?? path.join(homedir(), '.local/share/uv/tools/pymobiledevice3/bin/python');
 }
 
+/** CoreDevice screen capture needs the Developer Disk Image mounted (lost on every reboot): turn the helper's
+ * "does not offer com.apple.coredevice.screencaptureservice" into an error that says how to fix it. */
+export function explainCaptureError(error: unknown, options: Pick<DvtCaptureOptions, 'udid' | 'service'>): Error {
+    const err = error instanceof Error ? error : new Error(String(error));
+    if ((options.service ?? 'dvt') === 'coredevice' && /does not offer|screencaptureservice/i.test(err.message)) {
+        return new Error(
+            `CoreDevice screen capture is not available on ${options.udid}: the Developer Disk Image is probably not ` +
+                `mounted (it is lost after every reboot). Run: pymobiledevice3 mounter auto-mount --udid ${options.udid}` +
+                ` (then retry). Helper said: ${err.message}`,
+        );
+    }
+    return err;
+}
+
 interface Pending {
     resolve: (png: Buffer) => void;
     reject: (error: Error) => void;
@@ -57,6 +71,14 @@ export class DvtScreenCapture implements DvtCaptureHandle {
     }
 
     static async start(options: DvtCaptureOptions): Promise<DvtScreenCapture> {
+        try {
+            return await DvtScreenCapture.startHelper(options);
+        } catch (error) {
+            throw explainCaptureError(error, options);
+        }
+    }
+
+    private static async startHelper(options: DvtCaptureOptions): Promise<DvtScreenCapture> {
         const service = options.service ?? 'dvt';
         const transport = options.transport ?? 'native';
         const setupTimeoutMs = options.setupTimeoutMs ?? 25_000;
