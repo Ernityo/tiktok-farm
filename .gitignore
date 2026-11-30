@@ -13,3 +13,4 @@ static/assets/
 .bench-runs/
 logs/
 paused-accounts.json
+runs/

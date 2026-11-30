@@ -571,6 +571,82 @@ export function locatePointer(image: GrayImage, predicted: Point | null, options
 // ---- coloured border (optional fast path)
 
 /**
+ * RGB distance from the border colour that still counts as border. The ring is drawn opaque (CoreDevice frames are
+ * lossless: the 11 Pro Max's ring reads exactly (175, 34, 12)), so this only needs to absorb anti-aliasing. It was
+ * 70, which let the pointer's own darkened interior over a red icon ((144, 58, 56), distance 59) count as "filled"
+ * and the ring was rejected as a badge.
+ */
+/**
+ * Sub-pixel center of an opaque coloured ring near `start` (image pixels, pixel centers at +0.5): along 96 rays,
+ * the first and last border-coloured samples (0.5 px steps) give the ring's inner and outer edge; their midpoints
+ * are fitted with a least-squares circle (Kasa). Rays that leave the image or don't cross the ring are skipped, so a
+ * ring cut by the screen edge is still centred correctly. Two passes. Null when fewer than 24 rays cross the ring.
+ */
+export function refineRingCenter(rgb: RgbImage, start: Point, midRadiusPx: number, halfWidthPx: number, color: readonly [number, number, number] | readonly number[], tolerance: number): Point | null {
+    const [cr, cg, cb] = color as [number, number, number];
+    const inside = (x: number, y: number): boolean | null => {
+        const ix = Math.floor(x);
+        const iy = Math.floor(y);
+        if (ix < 0 || iy < 0 || ix >= rgb.width || iy >= rgb.height) return null;
+        const i = (iy * rgb.width + ix) * 3;
+        return Math.hypot(rgb.data[i]! - cr, rgb.data[i + 1]! - cg, rgb.data[i + 2]! - cb) <= tolerance;
+    };
+    let center = { ...start };
+    const rays = 96;
+    const step = 0.5;
+    for (let pass = 0; pass < 2; pass += 1) {
+        const pts: Point[] = [];
+        const r0 = Math.max(1, midRadiusPx - halfWidthPx - 8);
+        const r1 = midRadiusPx + halfWidthPx + 8;
+        for (let k = 0; k < rays; k += 1) {
+            const a = (2 * Math.PI * k) / rays;
+            const ux = Math.cos(a);
+            const uy = Math.sin(a);
+            let first = -1;
+            let last = -1;
+            let off = false;
+            for (let r = r0; r <= r1; r += step) {
+                const hit = inside(center.x + ux * r, center.y + uy * r);
+                if (hit === null) { off = true; break; }
+                if (hit) { if (first < 0) first = r; last = r; }
+            }
+            if (off || first < 0 || first <= r0 || last >= r1 - step) continue;
+            const width = last - first;
+            if (width < halfWidthPx || width > 3 * halfWidthPx + 4) continue;
+            const r = (first + last) / 2;
+            pts.push({ x: center.x + ux * r, y: center.y + uy * r });
+        }
+        if (pts.length < 24) return pass === 0 ? null : center;
+        // Kasa fit: x^2 + y^2 + D x + E y + F = 0 (coordinates relative to the current center for conditioning).
+        let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sz = 0, sxz = 0, syz = 0;
+        const n = pts.length;
+        for (const p of pts) {
+            const x = p.x - center.x;
+            const y = p.y - center.y;
+            const z = x * x + y * y;
+            sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y; sz += z; sxz += x * z; syz += y * z;
+        }
+        // Normal equations for [D, E, F]: [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]] * [D E F] = -[sxz, syz, sz].
+        const m = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+        const b = [-sxz, -syz, -sz];
+        const det3 = (a: number[][]) => a[0]![0]! * (a[1]![1]! * a[2]![2]! - a[1]![2]! * a[2]![1]!)
+            - a[0]![1]! * (a[1]![0]! * a[2]![2]! - a[1]![2]! * a[2]![0]!)
+            + a[0]![2]! * (a[1]![0]! * a[2]![1]! - a[1]![1]! * a[2]![0]!);
+        const d = det3(m);
+        if (!Number.isFinite(d) || Math.abs(d) < 1e-9) return pass === 0 ? null : center;
+        const col = (c: number) => m.map((row, i) => row.map((v, j) => (j === c ? b[i]! : v)));
+        const D = det3(col(0)) / d;
+        const E = det3(col(1)) / d;
+        const next = { x: center.x - D / 2, y: center.y - E / 2 };
+        if (Math.hypot(next.x - start.x, next.y - start.y) > halfWidthPx + 6) return null;
+        center = next;
+    }
+    return center;
+}
+
+export const DEFAULT_BORDER_TOLERANCE = 35;
+
+/**
  * Find a pointer drawn with a coloured border (a ring of radiusPt outer radius, widthPt wide). Pixels near the
  * border colour vote for centers one ring-radius away (circular Hough); peaks are verified: the colour must
  * go round >= 75 % of the ring and the inside must not be filled with it (rejects red notification badges and
@@ -585,7 +661,7 @@ export function locateBorderPointer(rgb: RgbImage, predicted: Point | null, opti
     const width = Math.floor(rgb.width / factor);
     const height = Math.floor(rgb.height / factor);
     const [cr, cg, cb] = options.border.color;
-    const tol = options.border.tolerance ?? 70;
+    const tol = options.border.tolerance ?? DEFAULT_BORDER_TOLERANCE;
     const mask = new Uint8Array(width * height);
     for (let y = 0; y < height; y += 1) {
         for (let x = 0; x < width; x += 1) {
@@ -660,9 +736,13 @@ export function locateBorderPointer(rgb: RgbImage, predicted: Point | null, opti
         }
     }
     // Mask cell i samples image pixel i * factor + (factor >> 1), whose center is that + 0.5.
+    const coarse = { x: (sx / sw) * factor + (factor >> 1) + 0.5, y: (sy / sw) * factor + (factor >> 1) + 0.5 };
+    // The vote grid is ~0.67 pt; refine on full-resolution pixels (measured: the coarse center alone was up to
+    // 1.5 pt off on a clean synthetic ring, which tap-check could not see because it measures with this detector).
+    const fine = refineRingCenter(rgb, coarse, (o.radiusPt - wPt / 2) * pxPerPt, (wPt * pxPerPt) / 2, options.border.color, tol) ?? coarse;
     const det: PointerDetection = {
-        x: origin.x + ((sx / sw) * factor + (factor >> 1) + 0.5) / pxPerPt,
-        y: origin.y + ((sy / sw) * factor + (factor >> 1) + 0.5) / pxPerPt,
+        x: origin.x + fine.x / pxPerPt,
+        y: origin.y + fine.y / pxPerPt,
         confidence: best.conf,
         radiusPt: o.radiusPt,
         relStep: 0,

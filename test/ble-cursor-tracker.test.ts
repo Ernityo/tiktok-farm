@@ -303,7 +303,7 @@ function paintRing(img: RgbImage, cx: number, cy: number, ro: number, ri: number
     for (let y = Math.floor((cy - ro) * 3) - 1; y < (cy + ro) * 3 + 1; y += 1) {
         for (let x = Math.floor((cx - ro) * 3) - 1; x < (cx + ro) * 3 + 1; x += 1) {
             const d = Math.hypot(x + 0.5 - cx * 3, y + 0.5 - cy * 3);
-            if (d <= ro * 3 && d >= ri * 3) img.data.set(c, (y * img.width + x) * 3);
+            if (x >= 0 && y >= 0 && x < img.width && y < img.height && d <= ro * 3 && d >= ri * 3) img.data.set(c, (y * img.width + x) * 3);
         }
     }
 }
@@ -324,6 +324,29 @@ test('coloured-border pointer style: ring detector finds it and ignores filled b
     const obs = tracker.observeGray(gray, { rgb: img });
     assert.equal(obs.detection?.source, 'border');
     assert.ok(dist(tracker.position!, p) <= 1);
+});
+
+test('coloured-border pointer over a red icon: its darkened interior is not taken for a filled badge', () => {
+    // 11 Pro Max over the red "Jeux" icon: ring (175, 34, 12), interior = the icon darkened by the pointer (144, 58, 56).
+    const ring = [175, 34, 12] as const;
+    const border = { color: ring, widthPt: 7.7 };
+    const img = rgbScene();
+    const p = { x: 100, y: 150 };
+    paintRing(img, p.x - 20, p.y - 10, 30, 0, [234, 65, 58]); // the icon, partly under the pointer
+    paintRing(img, p.x, p.y, 29, 0, [144, 58, 56]);
+    paintRing(img, p.x, p.y, 36.7, 29, ring);
+    const d = assertNear(locateBorderPointer(img, null, { ...opts, radiusPt: 36.7, border }), p, 'border over red', 1);
+    assert.equal(d.source, 'border');
+});
+
+test('coloured-border pointer: sub-pixel center, also when the ring is cut by the screen edge', () => {
+    const ring = [175, 34, 12] as const;
+    const border = { color: ring, widthPt: 7.7 };
+    for (const p of [{ x: 100.3, y: 150.3 }, { x: 120.5, y: 200.7 }, { x: 30, y: 150 }]) {
+        const img = rgbScene();
+        paintRing(img, p.x, p.y, 36.7, 29, ring);
+        assertNear(locateBorderPointer(img, null, { ...opts, radiusPt: 36.7, border }), p, `ring at (${p.x}, ${p.y})`, 0.1);
+    }
 });
 
 test('CoreDevice capture without the Developer Disk Image explains how to mount it', () => {
