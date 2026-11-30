@@ -66,3 +66,24 @@ After flashing a firmware that changes the HID report map: on the iPhone, Settin
    (4th number after `#pong`).
 4. Stop WDA on this phone and uninstall it. Keep the USB cable to the Mac: it gives power, CoreDevice/DVT
    screenshots and app launch/kill.
+
+## Host link (`src/devices/ble/serial-link.ts`)
+
+- Opens the port with **DTR on, RTS off**, then flushes the input. Other combinations reset the ESP32 or
+  fill the line with junk bytes. The `serialport` package cannot set the lines before `open()`; macOS raises
+  both DTR and RTS on open (no reset), and one `TIOCMSET` right after switches to DTR on / RTS off without
+  passing through the reset state (RTS on + DTR off). Closing drops DTR (both off, no reset).
+- Checks the `#ok|<line>` echo on every command. A mismatch, `#err`, `#ok nc` or a timeout is a fault: the
+  link resyncs on `#pong` and waits for the phone to resubscribe.
+- `drops` going up or a `notify_retries` burst (> 30 between checks) fails the pre-click check; a burst also
+  slows report pacing (x1.5, at most 40 ms per report).
+- Press/release are idempotent: a hiccup during a hold re-sends the same button level instead of releasing and
+  pressing again (a double tap). A reboot or disconnect during a press is reported, not retried.
+
+Check the link without moving the mouse (prints `#pong` telemetry 5 times):
+
+```sh
+npm run ble:ping -- /dev/cu.usbserial-0001
+```
+
+or set `BLE_SERIAL_PORT` in `.env.devices` and run `npm run ble:ping`.
