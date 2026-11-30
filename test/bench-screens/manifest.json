@@ -1384,6 +1384,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1418,6 +1419,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1452,6 +1454,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1486,6 +1489,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": true,
@@ -1511,6 +1515,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1545,6 +1550,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": true,
@@ -1570,6 +1576,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
@@ -1594,6 +1601,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
@@ -1618,6 +1626,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1651,6 +1660,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1684,6 +1694,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1717,6 +1728,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1750,6 +1762,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "profile": {
           "box": [
@@ -1783,6 +1796,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
@@ -1838,6 +1852,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -1897,6 +1912,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
@@ -1921,6 +1937,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -1980,6 +1997,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
@@ -2004,6 +2022,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
@@ -2028,6 +2047,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -2087,6 +2107,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -2146,6 +2167,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -2205,6 +2227,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -2264,6 +2287,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {
         "like": {
           "box": [
@@ -2323,6 +2347,7 @@
         "width": 828,
         "height": 1792
       },
+      "offlineOnly": true,
       "controls": {},
       "expect": {
         "isAd": false,
