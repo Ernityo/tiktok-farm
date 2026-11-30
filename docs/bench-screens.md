@@ -146,9 +146,10 @@ npm run bench:promote -- .agent-runs/2026-11-29T12-56-02-908Z-tiktok-francois2k 
 detectors `bench:seed` uses, `src/bench/prefill.ts`) and compares their answers with the labels
 (`src/bench/compare.ts`), one subtest per screen:
 
-- each button a detector reads: its centre must be within **6 points** of the box's centre
-  (`CENTRE_TOLERANCE_PT`), and its on/off state must match when the label has one. A button the
-  detector finds that isn't labelled fails too. Buttons no detector reads (TikTok's `share`, say)
+- each button a detector reads: the point the farm would tap must land **inside** the box, or within
+  **6 points** of its centre for a small box (`CENTRE_TOLERANCE_PT`). The same rule replay mode uses
+  to score a tap. A wide box (the creator's name) passes even though the farm taps near its start.
+  Its on/off state must match when the label has one. A button the detector finds that isn't labelled fails too. Buttons no detector reads (TikTok's `share`, say)
   are only for replay mode and aren't compared;
 - each `expect` field the label has (`progress` within **0.03**, `PROGRESS_TOLERANCE`);
 - the decision, always: it comes from the session's own rules (`frameAutoSkip` in
@@ -164,13 +165,30 @@ read as a card).
 A failure names the screen, the field, the detector, and what was expected and found:
 
 ```
-tiktok-feed-normal-1: controls.like.centre [engagement-controls]: expected (383.0, 472.0), got (383.0, 480.0) (8.0 pt off (tolerance 6))
+tiktok-feed-normal-1: controls.like.centre [engagement-controls]: expected (383.0, 472.0), got (383.0, 502.0) (30.0 pt from the box centre, outside the box (tolerance 6))
 ```
 
 `npm run bench:offline` runs the same comparison over **all** screens (or `-- --verified-only`,
 `-- --app tiktok`), prints a table per app (pass / fail per field) and every mismatch, and with
 `-- --json <file>` writes the results. It exits with 1 only when a confirmed screen fails. Each
 screen takes 1 to 2 seconds of OCR; the 66 seeded screens take about 40 seconds.
+
+## Deliberate "no buttons" screens
+
+Some confirmed screens say **no buttons** even though buttons are visible. The farm is meant to
+tap nothing there:
+
+- **Facebook Reel with a white video behind the icons** (`facebook-reels-reel-white-behind-rail`):
+  on white, the like state can't be read reliably, so the detector gives up rather than guess
+  (`src/facebook/reels-controls.ts`, test "a white background behind the rail is skipped rather than
+  guessed"). The Reel is watched and swiped past with no like, comment or follow. Six Reels in a row
+  without buttons stop the session (`MAX_REELS_WITHOUT_RAIL` in `src/facebook/reels-doomscroll.ts`).
+- **Blacked-out TikTok fixtures** (`tiktok-ads-*`, `tiktok-feed-*`): the old tests blacked out
+  everything except the area they check, so the button column is gone. The labels describe the
+  image as it is. LIVE previews, follow-back cards and the TikTok Shop invite never have buttons.
+- **Ads with a form card**: the creator's name is never taken from the form card's text under the
+  "Publicité" tag (`pickCreatorName` in `src/tiktok/creator-profile.ts`), so these have no
+  `profile` button.
 
 ## Checking screens on the dashboard (Screens page)
 

@@ -55,7 +55,7 @@ test('detector answers that match the labels pass, within the tolerances', () =>
 test('each difference fails with the field, the detector, and what was expected and found', () => {
     const { checks } = compareLabels({ ...tiktokFeed, expect: { isAd: false, progress: 0.4, decision: 'skip-shop' } }, 'video', {
         controls: {
-            like: { box: [363, 452 + CENTRE_TOLERANCE_PT + 2, 40, 40], on: true },
+            like: { box: [363, 452 + 30, 40, 40], on: true },
             follow: { box: [370, 400, 24, 24] },
         },
         expect: { isAd: true, progress: 0.5 },
@@ -64,7 +64,7 @@ test('each difference fails with the field, the detector, and what was expected 
     const lines = failed.map((check) => `${check.field} ${check.detector} ${JSON.stringify(check.expected)} ${JSON.stringify(check.got)}`);
     assert.deepEqual(lines.sort(), [
         'controls.follow.centre follow-button undefined {"x":382,"y":412}',
-        'controls.like.centre engagement-controls {"x":383,"y":472} {"x":383,"y":480}',
+        'controls.like.centre engagement-controls {"x":383,"y":472} {"x":383,"y":502}',
         'controls.like.on engagement-controls false true',
         'controls.save.centre engagement-controls {"x":383,"y":603} undefined',
         'expect.decision session rules "skip-shop" "model decides"',
@@ -76,7 +76,16 @@ test('each difference fails with the field, the detector, and what was expected 
         checks, unchecked: [], pass: false, ms: 1,
     };
     assert.ok(failureLines(result).includes('tiktok-feed-x: expect.isAd [ad-detection]: expected false, got true'));
-    assert.ok(failureLines(result).some((line) => line.startsWith('tiktok-feed-x: controls.like.centre [engagement-controls]: expected (383.0, 472.0), got (383.0, 480.0) (8.0 pt off')));
+    assert.ok(failureLines(result).some((line) => line.startsWith('tiktok-feed-x: controls.like.centre [engagement-controls]: expected (383.0, 472.0), got (383.0, 502.0) (30.0 pt from the box centre, outside the box')));
+});
+
+test('a tap point inside a wide box passes even far from its centre (the creator name is tapped near its start)', () => {
+    const { checks } = compareLabels({ app: 'tiktok', controls: { profile: { box: [11.5, 624, 135, 25] } }, expect: {} }, 'video', {
+        controls: { profile: { box: [40, 625, 20, 20] } },
+        expect: {},
+    });
+    const profile = checks.find((check) => check.field === 'controls.profile.centre');
+    assert.ok(profile?.pass, profile?.detail ?? 'no profile check');
 });
 
 test('no decision in the labels means the model decides; "watch" means the same', () => {

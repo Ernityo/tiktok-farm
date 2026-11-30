@@ -15,7 +15,7 @@ import { BENCH_SCREENS_DIR, imagePath, type BenchApp, type BenchBox, type BenchE
 
 export { screenKind };
 
-/** How far (points) a detected control's centre may be from the labelled box's centre. */
+/** A detected control passes inside the labelled box, or this close (points) to its centre (for small boxes). */
 export const CENTRE_TOLERANCE_PT = 6;
 /** How far a read video progress may be from the label (0 to 1). */
 export const PROGRESS_TOLERANCE = 0.03;
@@ -113,6 +113,8 @@ export function expectDetector(app: BenchApp, kind: ScreenKind, field: keyof Ben
 }
 
 const centre = (box: BenchBox) => ({ x: box[0] + box[2] / 2, y: box[1] + box[3] / 2 });
+const insideBox = (point: { x: number; y: number }, box: BenchBox) =>
+    point.x >= box[0] && point.x <= box[0] + box[2] && point.y >= box[1] && point.y <= box[1] + box[3];
 const EXPECT_FIELDS = ['isAd', 'shop', 'noControls', 'progress', 'decision', 'reelId', 'translated', 'handle', 'following', 'keyboard'] as const satisfies ReadonlyArray<keyof BenchExpect>;
 
 /**
@@ -142,11 +144,14 @@ export function compareLabels(
             checks.push({ field: `controls.${name}.centre`, detector, expected: want, got: undefined, pass: false, detail: 'not found' });
             continue;
         }
+        // The detector's answer is where the farm taps: it must land inside the labelled box (as replay
+        // mode scores a tap), or near its centre for a box smaller than the tolerance.
         const at = centre(found.box);
         const distance = Math.hypot(at.x - want.x, at.y - want.y);
+        const inside = insideBox(at, control.box);
         checks.push({
-            field: `controls.${name}.centre`, detector, expected: want, got: at, pass: distance <= CENTRE_TOLERANCE_PT,
-            detail: `${distance.toFixed(1)} pt off (tolerance ${CENTRE_TOLERANCE_PT})`,
+            field: `controls.${name}.centre`, detector, expected: want, got: at, pass: inside || distance <= CENTRE_TOLERANCE_PT,
+            detail: `${distance.toFixed(1)} pt from the box centre, ${inside ? 'inside' : 'outside'} the box (tolerance ${CENTRE_TOLERANCE_PT})`,
         });
         if (control.on !== undefined) {
             checks.push({ field: `controls.${name}.on`, detector, expected: control.on, got: found.on, pass: found.on === control.on });

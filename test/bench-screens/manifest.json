@@ -639,6 +639,11 @@
       },
       "source": {
         "fixture": "test/fixtures/facebook-reels/reel-white-behind-rail.png"
+      },
+      "note": "Deliberate: on a white background the like state cannot be read reliably, so the farm finds no buttons and taps nothing (a white video behind the icons). See docs/bench-screens.md.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1481,16 +1486,7 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {
-        "profile": {
-          "box": [
-            11,
-            698,
-            60,
-            22
-          ]
-        }
-      },
+      "controls": {},
       "expect": {
         "isAd": true,
         "shop": false,
@@ -1499,6 +1495,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-ads/ad-paypal-with-form-card.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1545,16 +1545,7 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {
-        "profile": {
-          "box": [
-            25,
-            678,
-            60,
-            22
-          ]
-        }
-      },
+      "controls": {},
       "expect": {
         "isAd": true,
         "shop": false,
@@ -1563,6 +1554,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-ads/ad-tiktok-with-form-card.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1583,6 +1578,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-ads/follow-back-card.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1603,6 +1602,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-ads/live-preview.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1788,6 +1791,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-ads/tiktok-shop-promo.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1898,6 +1905,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-feed/follow-back-card.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1977,6 +1988,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-feed/live-preview-1.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1997,6 +2012,10 @@
       },
       "source": {
         "fixture": "test/fixtures/tiktok-feed/live-preview-2.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
