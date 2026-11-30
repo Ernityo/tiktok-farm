@@ -165,3 +165,18 @@ the `iphone750-en-qwerty-light` reference still matches without the dot (no reca
 
 - Contact size fields in the HID report: not pursued.
 - Taps after a phone reboot with no stream ever opened: not done (no reboot allowed without a passcode on file).
+
+## TODO
+
+- [ ] Lock and unlock on hardware. Needs a phone with a passcode registered in devices.json; the SE3 has none and won't get one for now.
+- [ ] Taps after a phone reboot with no media stream ever opened (confirms iOS 27 really needs no stream). Needs someone to unlock the phone after the reboot.
+- [ ] Smoke-test the 11 Pro Max (`00008030-00096C380238802E`, iOS 27) with `controlBackend: "coredevice"`.
+- [ ] Register the SE3 as a CoreDevice phone in the real devices.json (`"controlBackend": "coredevice"`). User's decision.
+- [ ] The guided registration wizard still builds and checks WDA; make it accept CoreDevice phones.
+- [ ] TikTok posting uses WDA's `/wda/import-media`; find a CoreDevice way to put media on the phone (or keep posting on WDA phones).
+- [ ] `bench:e2e --backend` has no `coredevice` option yet (needs measured thresholds).
+- [ ] SE3 keyboard reference only has the lowercase and uppercase layers; calibrate the numbers and symbols layers.
+- [ ] `devicectl` sometimes fails with "Failed to allocate RSD device" (seen 2026-11-30 on the SE3 after many helper sessions): add a retry, or report it clearly to the user.
+- [ ] Unexplained: once a second GCMouse appeared before any helper connected; twice Farm Bench lost the foreground to Settings 2–4 s after a gesture.
+- [ ] Dashboard, worker and MCP server each start their own helper for the same phone; consider one shared helper per phone.
+- [ ] Later: HEVC live view from the media stream (sets `isCaptured`, so only for watching, not during app sessions).
