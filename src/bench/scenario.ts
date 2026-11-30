@@ -296,13 +296,14 @@ export type ReplayDrawings = 'off' | 'hidden' | 'visible';
 /**
  * Launches Farm Bench straight into replay mode with the newest scenario.
  * `drawings`: the live tap drawings (off, hidden from screenshots, visible).
- * The app reads these as launch arguments (UserDefaults).
+ * The app reads these as launch arguments (UserDefaults). They follow `--`, or devicectl
+ * reads `-replayAutostart` as its own short options ("Missing value for '-t <seconds>'").
  */
 export function launchReplayCommand(udid: string, options: { drawings?: ReplayDrawings; boxes?: boolean } = {}, bundleId = FARM_BENCH_BUNDLE_ID): DevicectlCommand {
     return {
         command: 'xcrun',
         args: [
-            'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing', bundleId,
+            'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing', bundleId, '--',
             '-replayAutostart', 'YES',
             '-replayDrawings', options.drawings ?? 'off',
             '-replayBoxes', options.boxes ? 'YES' : 'NO',

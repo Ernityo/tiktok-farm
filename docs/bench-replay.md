@@ -102,7 +102,7 @@ change it to sign the app.
 | `pushScenarioCommand(udid, folder)` | `xcrun devicectl device copy to --device <udid> --source <folder> --destination Documents/scenarios/<name> --domain-type appDataContainer --domain-identifier com.example.farmbench --remove-existing-content true` |
 | `listDocumentsCommand(udid)` | `xcrun devicectl device info files --device <udid> --domain-type appDataContainer --domain-identifier com.example.farmbench --subdirectory Documents --no-recurse --json-output -` |
 | `pullResultsCommand(udid, name, dest)` | `xcrun devicectl device copy from --device <udid> --source Documents/<name> --destination <dest> --domain-type appDataContainer --domain-identifier com.example.farmbench` |
-| `launchReplayCommand(udid, { drawings })` | `xcrun devicectl device process launch --device <udid> --terminate-existing com.example.farmbench -replayAutostart YES -replayDrawings off -replayBoxes NO` |
+| `launchReplayCommand(udid, { drawings })` | `xcrun devicectl device process launch --device <udid> --terminate-existing com.example.farmbench -- -replayAutostart YES -replayDrawings off -replayBoxes NO` |
 
 `pushScenario(udid, folder)` and `pullNewestResults(udid, localDir)` wrap them;
 `resultFilesFromListing(json)` finds the results files in the listing. The app looks for

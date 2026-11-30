@@ -123,7 +123,7 @@ test('devicectl commands: push the scenario folder, list Documents, pull a resul
     ]);
     assert.throws(() => pullResultsCommand(udid, '../secret.json', '/tmp/x'), /Not a results file/);
     assert.deepEqual(launchReplayCommand(udid, { drawings: 'hidden' }, 'com.example.farmbench').args, [
-        'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing', 'com.example.farmbench',
+        'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing', 'com.example.farmbench', '--',
         '-replayAutostart', 'YES', '-replayDrawings', 'hidden', '-replayBoxes', 'NO',
     ]);
     assert.equal(formatCommand({ command: 'xcrun', args: ['devicectl', '--source', '/a b/c'] }), "xcrun devicectl --source '/a b/c'");

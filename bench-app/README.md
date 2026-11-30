@@ -148,7 +148,7 @@ The farm starts replay straight away, without tapping Start, by launching the ap
 
 ```sh
 xcrun devicectl device process launch --device <phone-udid> --terminate-existing com.example.farmbench \
-  -replayAutostart YES -replayDrawings off -replayBoxes NO
+  -- -replayAutostart YES -replayDrawings off -replayBoxes NO
 ```
 
 `-replayDrawings` is `off`, `hidden` or `visible`.
