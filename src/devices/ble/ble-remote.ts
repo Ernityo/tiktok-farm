@@ -769,12 +769,12 @@ export class BleRemoteControl implements RemoteControl {
         } else {
             await this.sleep(this.policy.grabSettleMs);
         }
-        let observation = await this.observeFrame();
+        let observation = await this.observeFrame(link);
         // iOS sometimes keeps the pointer hidden after one nudge: nudge again (wakeAttempts in all).
         for (let attempt = 1; !observation.resynced && attempt < this.policy.wakeAttempts; attempt += 1) {
             await this.wakeNudge(link);
             await this.sleep(this.policy.wakeSettleMs);
-            observation = await this.observeFrame();
+            observation = await this.observeFrame(link);
         }
         if (observation.resynced && !link.positionLost) {
             const correction = this.tracker.correctionTo(target, {
@@ -803,11 +803,15 @@ export class BleRemoteControl implements RemoteControl {
         throw new BleRemoteError('cursor-lost', `The pointer was not found on screen and dead reckoning is too uncertain (${this.uncertaintyPt.toFixed(1)} pt) to press`);
     }
 
-    private async observeFrame(): Promise<CursorObservation> {
+    private async observeFrame(link: BleLink): Promise<CursorObservation> {
         const frame = await this.pointerCapture.grab();
         this.stats.grabs += 1;
         const observation = await this.tracker.observe(frame);
-        if (observation.resynced) this.markSynced();
+        if (observation.resynced) {
+            this.markSynced();
+            // The tracker isn't bound to the link (it is built before the link opens), so tell the link here.
+            if (link.positionLost) link.markPositionKnown();
+        }
         return observation;
     }
 
@@ -851,8 +855,8 @@ export class BleRemoteControl implements RemoteControl {
         for (let attempt = 0; attempt < this.policy.wakeAttempts; attempt += 1) {
             await this.wakeNudge(link);
             await this.sleep(this.policy.wakeSettleMs);
-            const observation = await this.observeFrame();
-            if (observation.resynced && !link.positionLost) return;
+            const observation = await this.observeFrame(link);
+            if (observation.resynced) return;
         }
         if (onSpringBoard) {
             if (link.buttonState === 'down') await link.buttonUp();
