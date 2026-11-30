@@ -8,7 +8,7 @@
 
 import { FrameComparer } from './frame-compare.js';
 import type { DecisionRecord } from './dataset.js';
-import { ModelReplyError, type DecisionInput, type ModelDecision, type OpenRouterDecider } from './model.js';
+import { ModelReplyError, type Decider, type DecisionInput, type ModelDecision } from './model.js';
 import type { AgentPlan } from './plan.js';
 import type { AgentSession, Frame, Observation, SessionSummary, StepTrace } from './session.js';
 import { earlyDecideEnabled } from './trace.js';
@@ -35,7 +35,7 @@ class ModelFailure extends Error {
     }
 }
 
-async function decide(decider: OpenRouterDecider, observation: DecisionInput, log: (line: string) => void): Promise<{ decision: ModelDecision; failedAttempts: string[] }> {
+async function decide(decider: Decider, observation: DecisionInput, log: (line: string) => void): Promise<{ decision: ModelDecision; failedAttempts: string[] }> {
     try {
         return { decision: await decider.decide(observation), failedAttempts: [] };
     } catch (first) {
@@ -50,7 +50,7 @@ async function decide(decider: OpenRouterDecider, observation: DecisionInput, lo
 
 /** The decision, with when its call started and finished (for the run's step timings). */
 async function timedDecide(
-    decider: OpenRouterDecider, observation: DecisionInput, log: (line: string) => void,
+    decider: Decider, observation: DecisionInput, log: (line: string) => void,
 ): Promise<{ decision: ModelDecision; failedAttempts: string[]; trace: StepTrace }> {
     const start = Date.now();
     const { decision, failedAttempts } = await decide(decider, observation, log);
@@ -97,7 +97,7 @@ export function describePlan(plan: AgentPlan): string {
 export async function runSession(
     session: AgentSession,
     first: Observation,
-    decider: OpenRouterDecider,
+    decider: Decider,
     { model, shouldStop, log, skipStreak }: {
         model: string; shouldStop: () => boolean; log: (line: string) => void;
         /**

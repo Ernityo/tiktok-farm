@@ -8,7 +8,7 @@
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { DecisionInput, OpenRouterDecider } from './model.js';
+import type { Decider, DecisionInput } from './model.js';
 import { sameCaption, type AgentPlan } from './plan.js';
 import type { FrameReading, Observation } from './session.js';
 
@@ -39,7 +39,7 @@ export class FrameComparer {
     private readonly pending: Array<Promise<void>> = [];
     private readonly rows: Row[] = [];
 
-    constructor(private readonly decider: OpenRouterDecider, private readonly log: (line: string) => void) {}
+    constructor(private readonly decider: Decider, private readonly log: (line: string) => void) {}
 
     /** `acted`: the plan the session carried out on the MJPEG frame (absent when skipped in code). */
     add(observation: Observation, acted: AgentPlan | undefined): void {

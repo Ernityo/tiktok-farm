@@ -306,7 +306,12 @@ export function requestBody(
     };
 }
 
-export class OpenRouterDecider {
+/** Anything that decides a video like the model does: the OpenRouter decider, or Farm Bench's scripted one (src/bench/scripted-decider.ts). */
+export interface Decider {
+    decide(observation: DecisionInput): Promise<ModelDecision>;
+}
+
+export class OpenRouterDecider implements Decider {
     constructor(
         private readonly apiKey: string,
         private readonly model: string,

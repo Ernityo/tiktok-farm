@@ -270,6 +270,37 @@ export interface StartOptions {
     meta?: Record<string, unknown>;
     /** Who started the session; written to session.json and summary.json. */
     source?: SessionSource;
+    /** Farm Bench only (src/bench/e2e.ts): the "app" is the Farm Bench replay screen, not the real app. Unset = the real app. */
+    bench?: BenchSessionOptions;
+}
+
+/**
+ * Farm Bench runs the normal session on the Farm Bench app's replay mode
+ * (docs/bench-replay.md): the adapter's bundle ID points at Farm Bench, and
+ * the steps that only make sense in the real app are left out (see
+ * sessionStartSteps).
+ */
+export interface BenchSessionOptions {
+    /** The run folder (instead of .agent-runs/<time>-<app>-<account>). */
+    logDirectory: string;
+    /** Wraps the app context once connected, e.g. to time every capture and touch. */
+    wrapContext?(context: AppContext): AppContext;
+}
+
+/**
+ * What the session does at start (and on a verification screen) that only
+ * makes sense in the real app. Everything is on without Farm Bench.
+ */
+export function sessionStartSteps(bench: boolean): { relaunch: boolean; openFeed: boolean; accountPauses: boolean } {
+    return {
+        // devicectl already launched Farm Bench into replay mode with its launch arguments:
+        // a cold relaunch through WDA would drop them (and terminating it at the end would cut the results short).
+        relaunch: !bench,
+        // Replay starts on the scenario's first screen: tapping a Reels tab would tap a screenshot.
+        openFeed: !bench,
+        // Pauses belong to real accounts: a bench screenshot must neither be blocked by one nor create one.
+        accountPauses: !bench,
+    };
 }
 
 /** What the caller knows about how this video's plan was made (see `step`). */
@@ -726,7 +757,7 @@ export class AgentSession {
         readonly niche: Niche,
         readonly personality: Personality,
         private readonly swipeStyle: SwipeProfile | undefined,
-        private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'search' | 'meta' | 'source'> & { lengthMs: number },
+        private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'search' | 'meta' | 'source'> & { lengthMs: number; bench?: boolean },
     ) {
         if (account && adapter.ensureAccount) this.accountCheckAfter = 1 + Math.floor(Math.random() * 2);
         this.swipes = swipeStyle ? new SwipeGenerator(swipeStyle, Math.random, adapter.minSwipeTravel) : undefined;
@@ -757,7 +788,8 @@ export class AgentSession {
         const device = resolveDevice(await loadRegisteredDevices(), options.udid);
         const account = options.account ? normalizeHandle(options.account) : undefined;
         if (account) adapter.checkAccount?.(device, account);
-        const paused = pauseFor(await loadPauses(), device.udid, account);
+        const steps = sessionStartSteps(options.bench !== undefined);
+        const paused = steps.accountPauses ? pauseFor(await loadPauses(), device.udid, account) : undefined;
         if (paused) throw new AccountPausedError(paused);
         const niche = options.niche
             ?? (account ? nicheForAccount(device, account, adapter.pluginId) ?? nicheForAccount(device, account) : undefined);
@@ -769,12 +801,15 @@ export class AgentSession {
 
         const swipeStyle = resolveSwipeStyle(options.swipeStyle, coordinateProfile(device));
         console.log(`[agent] opening ${adapter.label}`);
-        const context = await connectApp(device, adapter.bundleId, { launch: true });
+        const connected = await connectApp(device, adapter.bundleId, { launch: steps.relaunch });
+        const context = options.bench?.wrapContext?.(connected) ?? connected;
         try {
-            await adapter.openFeed?.(context);
+            if (steps.openFeed) await adapter.openFeed?.(context);
 
             const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-            const logDirectory = path.resolve('.agent-runs', `${stamp}-${adapter.app}-${(account ?? 'current').replace(/^@/, '')}`);
+            const logDirectory = options.bench
+                ? path.resolve(options.bench.logDirectory)
+                : path.resolve('.agent-runs', `${stamp}-${adapter.app}-${(account ?? 'current').replace(/^@/, '')}`);
             await mkdir(logDirectory, { recursive: true });
             const lengthMs = sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
@@ -785,6 +820,7 @@ export class AgentSession {
                 ...(options.search ? { search: options.search } : {}),
                 ...(options.meta ? { meta: options.meta } : {}),
                 ...(options.source ? { source: options.source } : {}),
+                ...(options.bench ? { bench: true } : {}),
                 // The latency settings, to compare runs (the MCP path has no model call of its own).
                 settings: { settleMs: SETTLE_MS, ...(options.source === 'mcp' ? {} : { earlyDecide: earlyDecideEnabled() }) },
                 startedAt: new Date().toISOString(),
@@ -793,7 +829,7 @@ export class AgentSession {
                 adapter, context, Date.now() + lengthMs, logDirectory, account, niche, options.personality, swipeStyle,
                 {
                     lengthMs, goal: options.goal, follows: options.follows, noComments: options.noComments, search: options.search,
-                    meta: options.meta, source: options.source,
+                    meta: options.meta, source: options.source, bench: options.bench !== undefined,
                 },
             );
             return { session, observation: await session.observe(Date.now()) };
@@ -1440,6 +1476,11 @@ export class AgentSession {
      */
     async stopForVerification(phrase: string): Promise<SessionSummary> {
         const udid = this.context.device.udid;
+        if (!sessionStartSteps(Boolean(this.extras.bench)).accountPauses) {
+            console.error(`[agent] verification screen ("${phrase}") on Farm Bench: stopping (no account is paused on the bench)`);
+            this.verificationPhrase = phrase;
+            return this.stop('verification');
+        }
         console.error(`[agent] VERIFICATION SCREEN ("${phrase}") on ${this.adapter.label}: stopping and pausing ${this.account ?? 'this phone'} until you check it`);
         await pauseAccount({
             udid, app: this.adapter.app, phrase, at: new Date().toISOString(), logDirectory: this.logDirectory,

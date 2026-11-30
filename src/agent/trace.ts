@@ -2,8 +2,8 @@
 // decisions.jsonl and drawn by the run report (report.ts). Every value is in
 // ms since the swipe that brought the video in finished; a pair is [start, end].
 
-/** Who started the session: the CLI runner, the scheduled warm-up, or Claude through the MCP tools. */
-export type SessionSource = 'runner' | 'warmup' | 'mcp';
+/** Who started the session: the CLI runner, the scheduled warm-up, Claude through the MCP tools, or the Farm Bench end-to-end run. */
+export type SessionSource = 'runner' | 'warmup' | 'mcp' | 'bench';
 
 export type Span = [number, number];
 
