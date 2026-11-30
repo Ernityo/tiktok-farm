@@ -115,6 +115,9 @@ export function cachedKeyboard(device: KeyboardDevice, cache: KeyboardLayerCache
 export const MAX_TYPING_LENGTH = 1000;
 /** Most keys planned at once before re-checking the keyboard. */
 const MAX_STROKES_PER_SEND = 18;
+/** Extra looks at the keyboard when a layer toggle seems to have changed nothing yet (stale frame). */
+const TOGGLE_RELOOKS = 3;
+const TOGGLE_RELOOK_MS = 300;
 
 // ---- randomness --------------------------------------------------------
 
@@ -424,6 +427,12 @@ export async function typeOnKeyboard(device: KeyboardDevice, text: string, optio
             // Looking for the next key on the new layer.
             pendingGap = isLetter(char) ? Math.round(uniform(40, 140, random)) : Math.round(uniform(180, 450, random));
             layer = describeKeyboard(await device.readKeyboard());
+            // The frame can predate the switch (a BLE press releases, then a DVT frame is grabbed at once):
+            // an unchanged layer right after a toggle is looked at again before giving up.
+            for (let look = 0; look < TOGGLE_RELOOKS && layer.keys.length && seen.has(layer.signature); look += 1) {
+                await sleep(TOGGLE_RELOOK_MS);
+                layer = describeKeyboard(await device.readKeyboard());
+            }
             if (!layer.keys.length) throw new Error('The keyboard closed while typing');
         }
         const shown = JSON.stringify(char);

@@ -124,6 +124,9 @@ export interface BleVerifyPolicy {
     pressTolerancePt: number;
     /** ... before a key press while typing (keys are ~31 x 42 pt). */
     keyTolerancePt: number;
+    /** After a frame, correct a key press only when farther than this, points: the typing engine already aims
+     * ~+-5 pt around the key centre on purpose, and each correction costs another frame (~1 s). */
+    keyCorrectionPt: number;
     /** ... before the press that starts a swipe. */
     swipeTolerancePt: number;
     /** After a frame, correct when the pointer is farther than this from the target, points. */
@@ -171,6 +174,7 @@ export interface BleVerifyPolicy {
 export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
     pressTolerancePt: 6,
     keyTolerancePt: 8,
+    keyCorrectionPt: 5,
     swipeTolerancePt: 15,
     correctionThresholdPt: 2,
     swipeCorrectionPt: 8,
@@ -644,7 +648,7 @@ export class BleRemoteControl implements RemoteControl {
                 const keyboard = new ScreenKeyboard({
                     screenshot: () => this.getScreenshot(udid),
                     scale,
-                    perform: (actions) => this.play(actions, { tolerancePt: this.policy.keyTolerancePt }),
+                    perform: (actions) => this.play(actions, { tolerancePt: this.policy.keyTolerancePt, correctAbovePt: this.policy.keyCorrectionPt }),
                     // iOS 27 draws the pointer into DVT frames too, for ~15 s after it last moved: while typing it sits on
                     // the keyboard, so the keys under it (where dead reckoning says it is, give or take) are not compared.
                     occluded: () => this.pointerOcclusion(),
@@ -775,7 +779,7 @@ export class BleRemoteControl implements RemoteControl {
     }
 
     /** Play pointer actions stroke by stroke; each stroke is retried on a recovered link hiccup. */
-    private async play(actions: readonly PointerAction[], options: { tolerancePt: number; rest?: boolean }): Promise<void> {
+    private async play(actions: readonly PointerAction[], options: { tolerancePt: number; rest?: boolean; correctAbovePt?: number }): Promise<void> {
         if (!this.screen) await this.getScreenInfo(this.deviceUdid);
         await this.withLink(async (link) => {
             const strokes = splitStrokes(actions);
@@ -783,7 +787,7 @@ export class BleRemoteControl implements RemoteControl {
                 let attempt = 0;
                 await link.runGesture(async () => {
                     if (attempt++ > 0) this.stats.retries += 1;
-                    await this.playStroke(link, stroke, options.tolerancePt);
+                    await this.playStroke(link, stroke, options.tolerancePt, options.correctAbovePt);
                 });
             }
             // The press has landed: a hiccup while resting must not replay the gesture, so it is best effort.
@@ -794,7 +798,7 @@ export class BleRemoteControl implements RemoteControl {
         this.scheduleIdleClose();
     }
 
-    private async playStroke(link: BleLink, stroke: Stroke, tolerancePt: number): Promise<void> {
+    private async playStroke(link: BleLink, stroke: Stroke, tolerancePt: number, correctAbovePt = this.policy.correctionThresholdPt): Promise<void> {
         this.stats.strokes += 1;
         let target: Point | undefined;
         for (const action of stroke.lead) {
@@ -814,7 +818,7 @@ export class BleRemoteControl implements RemoteControl {
         // only needs the swipe tolerance, not a tap's.
         const drag = pathLength(downPhaseKeyframes(stroke.down, target)) > 10;
         await this.preparePress(link, target, drag ? Math.max(tolerancePt, this.policy.swipeTolerancePt) : tolerancePt,
-            drag ? this.policy.swipeCorrectionPt : this.policy.correctionThresholdPt);
+            drag ? this.policy.swipeCorrectionPt : correctAbovePt);
         await this.dragAndRelease(link, stroke.down);
     }
 
@@ -849,6 +853,8 @@ export class BleRemoteControl implements RemoteControl {
     /** Grab a pointer frame, re-sync, correct toward `target` when > correctionThresholdPt off. */
     private async verify(link: BleLink, target: Point, correctAbovePt = this.policy.correctionThresholdPt): Promise<void> {
         const predicted = this.tracker.position;
+        const uncertainty = this.uncertaintyPt;
+        const moves = this.movesSinceSync;
         this.lastVerify = undefined;
         if (this.now() - this.lastReportAt > this.policy.wakeIdleMs) {
             await this.wakeNudge(link);
@@ -865,6 +871,10 @@ export class BleRemoteControl implements RemoteControl {
         }
         if (observation.resynced && !link.positionLost) {
             this.lastVerify = await this.correctLoop(link, target, predicted, observation, correctAbovePt);
+            if (process.env.BLE_VERIFY_LOG) {
+                const v = this.lastVerify;
+                this.log(`verify (${target.x.toFixed(0)},${target.y.toFixed(0)}): miss ${v.missPt.toFixed(1)} pt (expected <= ${uncertainty.toFixed(1)} after ${moves} moves), ${v.corrections} corrections, final ${v.finalMissPt?.toFixed(1) ?? '-'} pt`);
+            }
             return;
         }
         if (link.positionLost || this.tracker.lost) {
