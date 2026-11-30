@@ -27,6 +27,14 @@ for (const name of ['ad-paypal-with-form-card.png', 'ad-tiktok-with-form-card.pn
     });
 }
 
+// A LIVE preview's product card text is never taken for the name.
+for (const name of ['full-live-preview-1.png', 'full-live-preview-2.png']) {
+    test(`no name is read on a LIVE preview: ${name}`, async () => {
+        const point = await findCreatorName(await readFile(new URL(`./bench-screens/tiktok/${name}`, import.meta.url)), 2);
+        assert.equal(point, undefined, `took a line at ${JSON.stringify(point)}`);
+    });
+}
+
 const word = (text: string): OcrWord => ({ text, x: 0, y: 0, width: 10, height: 10, confidence: 90 });
 
 test('the bottom bar tells the feed, the profile player and other screens apart', () => {

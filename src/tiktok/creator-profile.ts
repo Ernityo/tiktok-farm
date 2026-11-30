@@ -35,6 +35,11 @@ const LEFT_MARGIN_SHARE = 0.08;
 const NOT_A_NAME = /^(#|@?contient|m[ée]dias|g[ée]n[ée]r[ée]|sponsoris|publicit|commission|voir|see\b)/i;
 /** The ad tag sits under the name and caption: lines below it (an ad's form card) are never the name. */
 const AD_TAG = /^(sponsoris|publicit)/i;
+/**
+ * A LIVE preview in the feed ("Appuie pour regarder le LIVE"): no creator name to tap, only a product
+ * card's text. The name region ends before the last letter, so OCR reads "LIV".
+ */
+const LIVE_PROMPT = /\b(regarder|watch)\s+(le\s+)?liv/i;
 
 /**
  * The creator's name among OCR words of the caption region (pixel
@@ -43,6 +48,7 @@ const AD_TAG = /^(sponsoris|publicit)/i;
  */
 export function pickCreatorName(words: readonly OcrWord[], regionWidthPx: number): OcrWord | undefined {
     // Stray glyphs from bright video content ("!", "I") are dropped: a name has at least 3 letters or digits.
+    if (LIVE_PROMPT.test(words.map((word) => word.text).join(' '))) return undefined;
     const sorted = [...words].filter((word) => (word.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 3)
         .sort((a, b) => a.y - b.y || a.x - b.x);
     const lines: OcrWord[][] = [];
