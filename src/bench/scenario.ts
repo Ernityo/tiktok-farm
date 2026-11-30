@@ -18,7 +18,7 @@ import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-    BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, canReplay, imagePath, loadManifest,
+    BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, canReplay, fitsPhone, imagePath, loadManifest,
     type BenchApp, type BenchBox, type BenchManifest, type BenchScreen,
 } from './screens.js';
 
@@ -115,7 +115,11 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
     const skipped: string[] = [];
     const byId = new Map(manifest.screens.map((entry) => [entry.id, entry]));
     const usable = (entry: BenchScreen): string | undefined => {
-        if (entry.offlineOnly) return 'not the phone\'s own size (offlineOnly)';
+        if (entry.offlineOnly) {
+            return fitsPhone(entry.device, entry.size)
+                ? 'computer test only (offlineOnly, ticked on the Screens page)'
+                : 'not the phone\'s own size (offlineOnly)';
+        }
         if (!options.allowUnverified && !canReplay(entry)) return 'not confirmed yet (use --allow-unverified for a dry run)';
         if (entry.device !== 'iphone-xr') return `made on ${entry.device}`;
         return undefined;

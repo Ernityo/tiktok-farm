@@ -33,6 +33,7 @@ test('verified, phone-size screens only by default; links outside the scenario a
         entry('tiktok-a-liked', { controls: { like: { box: [363, 452, 40, 40], on: true } } }),
         entry('tiktok-unverified', { verified: undefined }),
         entry('tiktok-small', { offlineOnly: true, size: { width: 500, height: 1082 } }),
+        entry('tiktok-computer-only', { offlineOnly: true }),
         entry('instagram-a', { app: 'instagram', image: 'instagram/instagram-a.png' }),
     ), { apps: ['tiktok'], now });
     const { scenario } = plan;
@@ -51,9 +52,10 @@ test('verified, phone-size screens only by default; links outside the scenario a
         { from: 'tiktok/tiktok-a.png', to: 'images/tiktok-a.png' },
         { from: 'tiktok/tiktok-a-liked.png', to: 'images/tiktok-a-liked.png' },
     ]);
-    assert.equal(plan.skipped.length, 3);
+    assert.equal(plan.skipped.length, 4);
     assert.match(plan.skipped.join('\n'), /tiktok-unverified: not confirmed/);
     assert.match(plan.skipped.join('\n'), /tiktok-small: not the phone's own size/);
+    assert.match(plan.skipped.join('\n'), /tiktok-computer-only: computer test only/);
     assert.match(plan.skipped.join('\n'), /next\.swipeUp → tiktok-unverified left out/);
 });
 

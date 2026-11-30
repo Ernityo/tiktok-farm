@@ -128,6 +128,37 @@ test('PUT refuses labels the checks reject, lists the problems, and writes nothi
     assert.equal((await inject(app, { method: 'PUT', url: '/api/bench-screens/zzz', payload: {} })).statusCode, 404);
 });
 
+test('PUT ticks "Computer test only" on a phone-size screen without unconfirming it, and replay follows it', async (context) => {
+    const directory = await benchFolder();
+    const app = await appFor(directory);
+    context.after(() => app.close());
+    const ticked = await inject(app, { method: 'PUT', url: '/api/bench-screens/a', payload: { offlineOnly: true } });
+    assert.equal(ticked.statusCode, 200, ticked.body);
+    assert.equal(ticked.json().offlineOnly, true);
+    assert.equal(ticked.json().replay, false);
+    assert.deepEqual(ticked.json().verified, { by: 'user', at: '2026-11-29' });
+    const listed = (await inject(app, { method: 'GET', url: '/api/bench-screens' })).json();
+    assert.deepEqual(listed.screens.map((item: { id: string; replay: boolean }) => [item.id, item.replay]), [['a', false], ['b', false], ['c', false]]);
+    assert.equal((await manifestOf(directory)).screens.find((item) => item.id === 'a')!.offlineOnly, true);
+
+    // Unticking it (false, as the page sends it) clears the field again.
+    const unticked = await inject(app, { method: 'PUT', url: '/api/bench-screens/a', payload: { offlineOnly: false } });
+    assert.equal(unticked.statusCode, 200, unticked.body);
+    assert.equal(unticked.json().replay, true);
+    assert.equal('offlineOnly' in (await manifestOf(directory)).screens.find((item) => item.id === 'a')!, false);
+});
+
+test('PUT can\'t untick "Computer test only" on an image that isn\'t phone size', async (context) => {
+    const directory = await benchFolder();
+    const app = await appFor(directory);
+    context.after(() => app.close());
+    const before = await readFile(path.join(directory, 'manifest.json'), 'utf8');
+    const response = await inject(app, { method: 'PUT', url: '/api/bench-screens/c', payload: { offlineOnly: false } });
+    assert.equal(response.statusCode, 400);
+    assert.ok(response.json().problems.some((problem: string) => /offlineOnly must be set/.test(problem)), response.body);
+    assert.equal(await readFile(path.join(directory, 'manifest.json'), 'utf8'), before);
+});
+
 test('POST confirm saves the edits sent with it and records who confirmed it and when', async (context) => {
     const directory = await benchFolder();
     const app = await appFor(directory);

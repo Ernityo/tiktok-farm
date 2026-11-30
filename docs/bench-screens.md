@@ -56,7 +56,7 @@ To turn a pixel position on the image into points, divide it by 2.
 | `screen` | What kind of screen it is. Names in use: `feed` (a normal video), `ad`, `live-preview`, `shop-promo`, `follow-card`, `suggestion-card`, `comment-sheet`, `keyboard`, `ads-choice`, `own-profile`, `creator-profile`, `home-feed`, `ad-browser`, `other`. A new kind of screen just gets a new name. |
 | `image` | The image file, relative to `test/bench-screens/`. |
 | `size` | The image's real size in pixels. The checks make sure it matches the file. |
-| `offlineOnly` | `true` when the image is **not** 828 × 1792 pixels. The phone can't show it 1:1, so replay mode skips it. The offline tests still use it. Set automatically. |
+| `offlineOnly` | "Computer test only": the offline tests on the computer use the screen, but replay mode never shows it on the phone. **Required** when the image is not 828 × 1792 pixels (the phone can't show it 1:1; set automatically). **Optional** on a phone-size image: tick **Computer test only** on the Screens page when the image is fine for the computer test but bad on the phone (for example, mostly blacked out). Ticking or unticking it keeps a confirmed screen confirmed, because it doesn't change the labels. |
 | `controls` | The buttons, by name, each with a `box` (`[x, y, width, height]` in points) and, for buttons that turn on and off (a red heart, a yellow bookmark), `on`. |
 | `expect` | What the farm's checks must say about the screen. Every field is optional: leave out what doesn't apply. |
 | `next` | For replay mode: which screen to show after an action. The action is a control name or a gesture: `swipeUp`, `swipeDown`, `doubleTap`, `back`. See [bench-replay.md](bench-replay.md). |
@@ -93,7 +93,7 @@ The manifest is checked every time it is read or saved (and by `npm test`). The 
 
 - two screens with the same `id`;
 - an image that is missing, unreadable, outside the app's folder, or not the size the manifest says;
-- an image that is not 828 × 1792 without `offlineOnly`, or one that is with it;
+- an image that is not 828 × 1792 without `offlineOnly` (a phone-size image may have it or not);
 - a box that is not fully inside the 414 × 896 point screen;
 - a `next` link to a screen that isn't in the manifest, or from an action that is neither a control
   of the screen nor a gesture;
@@ -183,9 +183,12 @@ tap nothing there:
   (`src/facebook/reels-controls.ts`, test "a white background behind the rail is skipped rather than
   guessed"). The Reel is watched and swiped past with no like, comment or follow. Six Reels in a row
   without buttons stop the session (`MAX_REELS_WITHOUT_RAIL` in `src/facebook/reels-doomscroll.ts`).
-- **Blacked-out TikTok fixtures** (`tiktok-ads-*`, `tiktok-feed-*`): the old tests blacked out
+- **Blacked-out TikTok fixtures** (`tiktok-ads-*`, `tiktok-feed-*`, 25 screens): the old tests blacked out
   everything except the area they check, so the button column is gone. The labels describe the
   image as it is. LIVE previews, follow-back cards and the TikTok Shop invite never have buttons.
+  All 25 are ticked **Computer test only**: they still run in the computer test, but a mostly black
+  screen is useless on the phone, so replay mode leaves them out. (They were found by a simple
+  rule: a phone-size TikTok image where more than a quarter of the pixels are pure black.)
 - **Ads with a form card**: the creator's name is never taken from the form card's text under the
   "Publicité" tag (`pickCreatorName` in `src/tiktok/creator-profile.ts`), so these have no
   `profile` button.
@@ -203,6 +206,10 @@ Open the dashboard and click **Screens** in the top bar (or go to `/screens`).
 - **The labels** (right): the kind of screen, each button (name, on/off, position and size), the
   answers the farm's checks must give, the replay links, and a note. **Add a button** adds a new
   box in the middle of the screen; **Remove** deletes one.
+- **Computer test only** (under "Where it is used"): tick it when the screen should be used by the
+  computer test but never shown on the phone in Replay. It is ticked and greyed out for images that
+  aren't the phone's own size, because the phone can't show those anyway. The list shows a
+  "Computer test only" tag on these screens.
 - **Save changes** writes your changes. Changing a confirmed screen makes it unconfirmed again.
 - **Confirm** saves your changes and marks the screen as checked (by `user`, today). The tests and
   replay mode only use confirmed screens.
@@ -214,8 +221,8 @@ written and the page lists the problems. The page talks to these routes:
 
 | Route | What it does |
 |---|---|
-| `GET /api/bench-screens` | All screens, each with `replay` (confirmed and phone-size). |
+| `GET /api/bench-screens` | All screens, each with `replay` (confirmed and not "Computer test only"). |
 | `GET /api/bench-screens/:id/image` | The screen's image. |
-| `PUT /api/bench-screens/:id` | Saves `screen`, `controls`, `expect`, `next`, `note`. |
+| `PUT /api/bench-screens/:id` | Saves `screen`, `controls`, `expect`, `next`, `note`, and `offlineOnly` (`true`, or `false` to clear it). |
 | `POST /api/bench-screens/:id/confirm` | Confirms it, with optional `edits` (same fields) and `by`. |
 | `DELETE /api/bench-screens/:id` | Removes it and its image. |

@@ -25,7 +25,7 @@ interface Screen {
     controls: Record<string, Control>;
     expect: Expect;
     next?: Record<string, string>;
-    source: { fixture: string } | { run: string; video: number; file?: string };
+    source: { fixture: string } | { run: string; video: number; file?: string } | { file: string };
     note?: string;
     verified?: { by: string; at: string };
     replay: boolean;
@@ -45,6 +45,8 @@ interface Draft {
     expect: Expect;
     next: Array<{ action: string; target: string }>;
     note: string;
+    /** "Computer test only": never shown on the phone in replay mode. */
+    offlineOnly: boolean;
 }
 
 const APP_LABELS: Record<string, string> = { tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
@@ -116,6 +118,12 @@ const screenSize = () => {
 };
 
 const currentScreen = () => data?.screens.find((screen) => screen.id === currentId);
+
+/** The image is exactly the phone's screen in pixels (the only size replay mode can show). */
+const fitsPhone = (screen: Screen) => {
+    const device = data?.devices[screen.device];
+    return Boolean(device) && screen.size.width === device!.width * device!.scale && screen.size.height === device!.height * device!.scale;
+};
 const half = (value: number) => Math.round(value * 2) / 2;
 
 // ---- the list -------------------------------------------------------------
@@ -156,7 +164,8 @@ function renderList(): void {
         const copy = element('span', { className: 'screen-item-copy' },
             element('strong', { textContent: screen.id }),
             element('span', { textContent: `${APP_LABELS[screen.app] ?? screen.app} · ${screen.screen}` }),
-            statusChip(screen));
+            element('span', { className: 'screen-item-chips' }, statusChip(screen),
+                screen.offlineOnly ? element('span', { className: 'screen-chip warn', textContent: 'Computer test only', title: 'Never shown on the phone in Replay' }) : ''));
         const item = element('button', { type: 'button', className: `screen-item${screen.id === currentId ? ' active' : ''}` }, thumb, copy);
         item.addEventListener('click', () => select(screen.id));
         return item;
@@ -172,6 +181,7 @@ function draftOf(screen: Screen): Draft {
         expect: { ...screen.expect },
         next: Object.entries(screen.next ?? {}).map(([action, target]) => ({ action, target })),
         note: screen.note ?? '',
+        offlineOnly: Boolean(screen.offlineOnly),
     };
 }
 
@@ -195,6 +205,7 @@ function editsOf(value: Draft) {
         expect,
         next: Object.fromEntries(value.next.filter((link) => link.action && link.target).map((link) => [link.action, link.target])),
         note: value.note.trim() || null,
+        offlineOnly: value.offlineOnly,
     };
 }
 
@@ -219,6 +230,7 @@ function markDirty(): void {
 
 function sourceText(screen: Screen): string {
     if ('fixture' in screen.source) return `Test fixture ${screen.source.fixture}`;
+    if (!('run' in screen.source)) return `File ${screen.source.file}`;
     return `Agent run ${screen.source.run}, video ${screen.source.video}${screen.source.file ? ` (${screen.source.file})` : ''}`;
 }
 
@@ -237,7 +249,12 @@ function renderDetail(): void {
             statusChip(screen),
             screen.verified ? element('span', { className: 'screen-chip', textContent: `by ${screen.verified.by} on ${screen.verified.at}` }) : '',
             screen.offlineOnly
-                ? element('span', { className: 'screen-chip warn', textContent: 'Offline tests only', title: `The image is ${screen.size.width}×${screen.size.height} pixels, not the phone's own size, so the Farm Bench app can't show it 1:1. The offline tests still use it.` })
+                ? element('span', {
+                    className: 'screen-chip warn', textContent: 'Computer test only',
+                    title: fitsPhone(screen)
+                        ? 'Ticked by hand: the computer test uses it, Replay never shows it on the phone.'
+                        : `The image is ${screen.size.width}×${screen.size.height} pixels, not the phone's own size, so the Farm Bench app can't show it 1:1. The computer test still uses it.`,
+                })
                 : element('span', { className: 'screen-chip', textContent: 'Can be shown on the phone' })));
 
     // The image at its real size in points, the boxes on top.
@@ -457,6 +474,18 @@ function renderForm(form: HTMLElement, screen: Screen, layer: HTMLElement): void
     const addNext = element('button', { type: 'button', className: 'button secondary', textContent: 'Add a link' });
     addNext.addEventListener('click', () => { current.next.push({ action: '', target: '' }); markDirty(); rerender(); });
 
+    // Computer test only (offlineOnly): locked on for an image that isn't phone size.
+    const phoneSize = fitsPhone(screen);
+    const offlineOnly = element('input', { type: 'checkbox', checked: phoneSize ? current.offlineOnly : true, disabled: !phoneSize });
+    offlineOnly.addEventListener('change', () => { current.offlineOnly = offlineOnly.checked; markDirty(); });
+    const offlineOnlyField = element('label', { className: 'stage-toggle' }, offlineOnly, ' Computer test only');
+    const offlineOnlyHelp = element('p', {
+        className: 'section-help',
+        textContent: phoneSize
+            ? 'Used by the computer test, never shown on the phone in Replay.'
+            : `Used by the computer test, never shown on the phone in Replay. Always on here: the image is ${screen.size.width} × ${screen.size.height} pixels, not the phone's own size.`,
+    });
+
     const note = element('textarea', { value: current.note, rows: 2, placeholder: 'Anything worth knowing about this screen' });
     note.addEventListener('input', () => { current.note = note.value; markDirty(); });
 
@@ -539,6 +568,8 @@ function renderForm(form: HTMLElement, screen: Screen, layer: HTMLElement): void
             element('h3', { textContent: 'What comes next on the phone' }),
             element('p', { className: 'section-help', textContent: 'For the replay on the phone: which screen to show after a tap or a swipe. Optional.' }),
             ...nextRows, addNext),
+        element('section', { className: 'screen-section' },
+            element('h3', { textContent: 'Where it is used' }), offlineOnlyField, offlineOnlyHelp),
         element('section', { className: 'screen-section' },
             element('h3', { textContent: 'Note' }), note,
             element('p', { className: 'section-help', textContent: `From: ${sourceText(screen)} · image ${screen.size.width} × ${screen.size.height} pixels` })),

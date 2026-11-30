@@ -13,9 +13,15 @@ import {
 } from '../bench/screens.js';
 import { imageMimeType } from '../devices/screen-capture.js';
 
-/** The fields the review page may change. Everything else (id, image, size, source) stays as it is. */
-const EDITABLE = ['screen', 'controls', 'expect', 'next', 'note'] as const;
-type Edits = Partial<Pick<BenchScreen, (typeof EDITABLE)[number]>>;
+/** The labels the review page may change. Everything else (id, image, size, source) stays as it is. */
+const LABELS = ['screen', 'controls', 'expect', 'next', 'note'] as const;
+/**
+ * Also editable, but not a label: "Computer test only" (`offlineOnly`) only says
+ * whether replay mode may show the image, so changing it keeps a screen confirmed.
+ * `false` or `null` clears it; the checks refuse that on an image that isn't phone size.
+ */
+const EDITABLE = [...LABELS, 'offlineOnly'] as const;
+type Edits = Partial<Pick<BenchScreen, (typeof LABELS)[number]>> & { offlineOnly?: boolean | null };
 
 function httpError(statusCode: number, message: string, problems?: string[]): Error & { statusCode: number; problems?: string[] } {
     return Object.assign(new Error(message), { statusCode, ...(problems ? { problems } : {}) });
@@ -34,6 +40,7 @@ function applyEdits(entry: BenchScreen, body: unknown): BenchScreen {
         // An empty note or an empty set of links is the same as none.
         const empty = value === null || value === '' || (key === 'next' && value && typeof value === 'object' && !Object.keys(value).length);
         if (empty && (key === 'note' || key === 'next')) delete next[key];
+        else if (key === 'offlineOnly' && (value === false || value === null)) delete next[key];
         else next[key] = value;
     }
     let updated: BenchScreen;
@@ -43,7 +50,7 @@ function applyEdits(entry: BenchScreen, body: unknown): BenchScreen {
         if (error instanceof ManifestError) throw httpError(400, 'Some labels are not valid', error.problems.map((problem) => problem.replace(/^screens\.0\./, '')));
         throw error;
     }
-    const changed = EDITABLE.some((key) => JSON.stringify(entry[key] ?? null) !== JSON.stringify(updated[key] ?? null));
+    const changed = LABELS.some((key) => JSON.stringify(entry[key] ?? null) !== JSON.stringify(updated[key] ?? null));
     if (changed && updated.verified) delete updated.verified;
     return updated;
 }

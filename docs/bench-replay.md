@@ -29,7 +29,8 @@ npm run bench:scenario -- --udid <phone-udid>   # also prints the push command (
 ```
 
 It writes `.bench-runs/scenarios/<name>/` (the default name is the app and the time). Screens left
-out are listed with the reason: not confirmed, or not the phone's own size (`offlineOnly`). `next`
+out are listed with the reason: not confirmed, not the phone's own size (`offlineOnly`), or "computer
+test only" (`offlineOnly` ticked by hand on the Screens page for a phone-size image). `next`
 links to screens that are not in the scenario are dropped and listed too.
 
 From code, `planScenario(manifest, options)` picks the screens without touching any file, and

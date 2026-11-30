@@ -234,7 +234,8 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .screen-thumb { flex: none; width: 34px; height: 74px; border-radius: 5px; background: #020305; object-fit: cover; }
 .screen-item-copy { display: grid; gap: 3px; min-width: 0; font-size: 12px; }
 .screen-item-copy strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.screen-item-copy > span:not(.screen-chip) { color: var(--muted); }
+.screen-item-copy > span:not(.screen-chip, .screen-item-chips) { color: var(--muted); }
+.screen-item-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .screen-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .screen-chip { justify-self: start; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 10px; font-weight: 750; }
 .screen-chip.verified { border-color: rgb(66 214 157 / 40%); color: var(--success); }

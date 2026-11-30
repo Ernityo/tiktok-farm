@@ -5,7 +5,9 @@
 // Boxes are in points (the iPhone XR is 414 × 896 points, 2 pixels a point),
 // like every tap in the farm. Images that aren't the XR's own 828 × 1792
 // pixels are kept for the offline tests but marked `offlineOnly`, because the
-// Farm Bench app can't show them 1:1 on the phone.
+// Farm Bench app can't show them 1:1 on the phone. A phone-size image may be
+// marked `offlineOnly` by hand too ("Computer test only" on the dashboard),
+// e.g. an old fixture that was blacked out except a small area.
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -78,7 +80,10 @@ const entrySchema = z.strictObject({
     image: z.string().min(1),
     /** The image's real size in pixels. */
     size: z.strictObject({ width: z.number().int().positive(), height: z.number().int().positive() }),
-    /** Set when the image isn't the phone's own size: offline tests only, replay mode skips it. */
+    /**
+     * Offline (computer) tests only: replay mode never shows it on the phone.
+     * Required when the image isn't the phone's own size; optional otherwise.
+     */
     offlineOnly: z.literal(true).optional(),
     controls: z.record(z.string().regex(CONTROL_NAME, 'letters and digits, starting with a letter'), controlSchema),
     expect: expectSchema,
@@ -138,7 +143,7 @@ export function fitsPhone(device: BenchDevice, size: { width: number; height: nu
     return size.width === spec.width * spec.scale && size.height === spec.height * spec.scale;
 }
 
-/** Whether replay mode (Farm Bench app) may show this entry: confirmed, and at the phone's own size. */
+/** Whether replay mode (Farm Bench app) may show this entry: confirmed, and not offline only. */
 export function canReplay(entry: BenchScreen): boolean {
     return Boolean(entry.verified) && !entry.offlineOnly;
 }
@@ -175,7 +180,7 @@ export function imagePath(directory: string, image: string): string | undefined 
 /**
  * Everything wrong with a manifest that already parsed: ids used twice,
  * images missing, unreadable or of another size than recorded, offlineOnly
- * not matching the size, boxes off the screen, `next` links to screens that
+ * missing on an image that isn't the phone's own size, boxes off the screen, `next` links to screens that
  * don't exist. Empty when all is well.
  */
 export async function validateManifest(manifest: BenchManifest, directory = BENCH_SCREENS_DIR): Promise<string[]> {
@@ -202,7 +207,6 @@ export async function validateManifest(manifest: BenchManifest, directory = BENC
             }
         }
         const fits = fitsPhone(entry.device, entry.size);
-        if (fits && entry.offlineOnly) problems.push(`${where}: offlineOnly is set but the image is the phone's own size`);
         if (!fits && !entry.offlineOnly) {
             const spec = BENCH_DEVICES[entry.device];
             problems.push(`${where}: the image is not ${spec.width * spec.scale}×${spec.height * spec.scale}, so offlineOnly must be set`);

@@ -74,12 +74,14 @@ test('every problem is listed: twice the same id, missing image, wrong size, box
     assert.equal(problems.length, expected.length, problems.join('\n'));
 });
 
-test('an image that is not 828×1792 must be marked offlineOnly, and a phone-size one must not', async () => {
+test('an image that is not 828×1792 must be marked offlineOnly; a phone-size one may be (computer test only)', async () => {
     const directory = await folderWith({ 'tiktok/feed-1.png': [828, 1792], 'tiktok/look.jpg': [500, 1082] });
     const small = entry({ id: 'tiktok-look', image: 'tiktok/look.jpg', size: { width: 500, height: 1082 } });
     assert.match((await validateManifest(manifest(small), directory)).join('\n'), /not 828×1792, so offlineOnly must be set/);
     assert.deepEqual(await validateManifest(manifest({ ...small, offlineOnly: true }), directory), []);
-    assert.match((await validateManifest(manifest(entry({ offlineOnly: true })), directory)).join('\n'), /offlineOnly is set but the image is the phone's own size/);
+    // Ticked by hand on a phone-size image: allowed.
+    assert.deepEqual(await validateManifest(manifest(entry({ offlineOnly: true })), directory), []);
+    assert.deepEqual(await validateManifest(manifest(entry()), directory), []);
     assert.equal(entryScale(small), 500 / 414);
     assert.equal(entryScale(entry()), 2);
 });
