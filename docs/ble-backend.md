@@ -1,0 +1,134 @@
+# BLE HID backend (ESP32 mouse + AssistiveTouch, no WDA)
+
+A BLE phone is driven by an ESP32 that the iPhone sees as a Bluetooth mouse (firmware:
+[firmware/ble-hid/README.md](../firmware/ble-hid/README.md)). AssistiveTouch turns the mouse pointer into
+taps and drags. The USB cable to the Mac stays plugged in for power, screenshots (CoreDevice / DVT) and app
+launch / kill (`xcrun devicectl`). WebDriverAgent is not used on this phone at all.
+
+Plan: [control-hardening-and-ble-plan.md](control-hardening-and-ble-plan.md), Track 2.
+
+## 1. Phone setup (once)
+
+Menu paths in English / French.
+
+1. AssistiveTouch: Settings > Accessibility > Touch > AssistiveTouch (Réglages > Accessibilité > Toucher >
+   AssistiveTouch): **on**. *Always Show Menu* (Toujours afficher le menu) off, *Show Onscreen Keyboard*
+   (Afficher le clavier à l'écran) on, *Mouse Keys* (Touches souris) off.
+2. Pointer: Settings > Accessibility > Pointer Control (Réglages > Accessibilité > Contrôle du pointeur):
+   - *Automatically Hide Pointer* (Masquer automatiquement le pointeur): **off**.
+   - *Color* (Couleur): red, *Border Width* (Largeur de la bordure): the widest, *Pointer Size* (Taille du
+     pointeur): bigger. The tracker then finds the coloured ring exactly. Measured on the iPhone 11 Pro Max:
+     outer radius 36.7 pt, border 7.7 pt, colour rgb(175, 34, 14).
+   - Even with auto-hide off, iOS hides an idle pointer (and after the link reopens). The tools and
+     BleRemoteControl wake it with a tiny out-and-back nudge before they look for it.
+3. Settings > General > Keyboard (Réglages > Général > Clavier): *Slide to Type* (Balayer pour taper) off.
+4. Pair the ESP32 ("RB HID") in Settings > Bluetooth; `npm run ble:ping` must show `mouse_sub=1`.
+5. Stop / uninstall WDA on this phone. wda-service skips phones whose `controlBackend` is `"ble"`.
+
+## 2. Developer Disk Image (after every reboot)
+
+CoreDevice screenshots (the only capture that draws the pointer) and DVT screenshots need the Developer Disk
+Image mounted. It is lost when the phone reboots:
+
+```sh
+pymobiledevice3 mounter auto-mount --udid <UDID>
+```
+
+## 3. Register the phone in devices.json
+
+Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600`:
+
+```json
+{
+  "name": "iPhone 11 Pro Max (BLE)",
+  "udid": "00008030-00096C380238802E",
+  "controlBackend": "ble",
+  "bleSerialPort": "/dev/cu.usbserial-0001",
+  "bleCalibration": { "offsetPt": 2.07, "maxStep": 22, "minStep": 4, "homeX": 38.85, "homeY": -0.35, "gainModel": "vector" },
+  "blePointer": { "radiusPt": 36.7, "border": { "color": [175, 34, 14], "widthPt": 7.7 } },
+  "pluginData": {}
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `controlBackend` | `"wda"` (default when missing) or `"ble"`. |
+| `bleSerialPort` | The ESP32's serial port on the Mac. Missing: env `BLE_SERIAL_PORT`. |
+| `bleCalibration` | Written by `npm run ble:calibrate`. Missing: the iPhone 11 Pro Max numbers above. |
+| `blePointer` | The pointer look from step 1 (`radiusPt` = outer radius; `border.color`, `border.widthPt`, optional `border.tolerance`). Missing: the stock pointer. |
+
+The fields are checked when devices.json is loaded or saved. WDA ports are ignored for BLE phones.
+
+## 4. Hardware checks, in this order
+
+Each step needs the phone unlocked on the **Home screen** (except ping). All of them only move the pointer,
+except `ble:tap-check --press`.
+
+```sh
+# 1. Serial + Bluetooth link (no movement at all)
+npm run ble:ping -- /dev/cu.usbserial-0001
+
+# 2. Planned moves you can watch on the phone (no clicks)
+npm run ble:move-check -- /dev/cu.usbserial-0001
+
+# 3. Pointer found in CoreDevice frames, drift and correction (no clicks)
+npm run ble:cursor-check -- --udid <UDID> --port /dev/cu.usbserial-0001 \
+  --radius 36.7 --border 175,34,14 --border-width 7.7 --correct
+
+# 4. Calibration: prints only with --dry-run; without it writes bleCalibration (+ blePointer) to devices.json
+npm run ble:calibrate -- --udid <UDID> --port /dev/cu.usbserial-0001 --devices devices.json \
+  --radius 36.7 --border 175,34,14 --border-width 7.7 --dry-run
+
+# 5. Accuracy: 24 targets, all quadrants; dry run (no press) by default
+npm run ble:tap-check -- --udid <UDID> --devices devices.json
+#    ... then really click, only on a screen where taps are harmless (empty Home page, Farm Bench canvas)
+npm run ble:tap-check -- --udid <UDID> --devices devices.json --press
+```
+
+`ble:calibrate` homes the pointer into the top-left corner twice to measure `homeX` / `homeY` (Home screen
+only; pass `--no-home` to keep the current values). `ble:tap-check` passes with 20+ consecutive targets within
+2 pt and no homing during the run.
+
+## How BleRemoteControl works
+
+`src/devices/ble/ble-remote.ts`, selected per phone by `RegistryRemoteControl` (`src/devices/registry-remote.ts`).
+
+- **Gestures.** Every tap / swipe / key press is a list of `humanize.ts` pointer actions, the same lists WDA
+  plays. Button up: a curved glide in linear-range reports (`pointer-planner.ts`). Press: settle 80-140 ms,
+  link health check, button down. Button down: the path is resampled on the link's report clock (~17 ms) and
+  sent as relative reports. Release, settle 60-100 ms.
+- **Swipes are press-drags.** AssistiveTouch turns "button held + movement" into a finger drag, so lists and
+  the TikTok feed scroll with it. Drag reports stay in the linear range (<= maxStep, ~19.9 pt per report), so
+  a drag is at most ~1170 pt/s; a faster requested swipe is stretched to fit (`policy.dragMaxStep` raises the
+  cap, with unmeasured gain). The finger lifts while still moving, like a flick. Minor components of 1-3
+  units are allowed in drag reports (vector model), and the planner's rules (no 3 identical / 3 axis-only
+  reports in a row) are kept.
+- **Verify / press policy.** The pointer estimate carries an uncertainty: +2 pt + 1 % of the distance per
+  glide, +5 % of the length per drag, back to 1 pt when the pointer is seen in a frame. A CoreDevice frame
+  (0.5-1.5 s) is grabbed before a press only when the position is lost (link opened / reconnected / report
+  dropped), the uncertainty exceeds the press tolerance (taps 6 pt, keys 8 pt, swipe starts 15 pt), or 6 moves
+  went unchecked. Then: re-sync, and a small corrective move if the pointer is more than 2 pt off. A pointer
+  that is not found is nudged awake and looked for again; if the position is lost the gesture fails
+  (`cursor-lost`) rather than press blind. All numbers are in `DEFAULT_BLE_VERIFY_POLICY`.
+- **No homing in apps.** Homing runs only from `relocate({ onSpringBoard: true })` (the caller states the
+  Home screen is showing) after visual relocation failed. The automatic path never homes.
+- **Link errors.** A recovered hiccup (`BleLinkError`, nothing pressed) re-runs the stroke after finding the
+  pointer again. `BlePressUncertainError` is never retried: `BleRemoteError` kind `press-uncertain`.
+  `BleLinkDownError`: kind `link-down`, the port is closed and reopened on the next call.
+- **Screens.** `captureScreen` / `getScreenshot` (flows, keyboard matching) come from DVT, which never draws
+  the pointer; pointer frames come from CoreDevice. Neither needs WDA.
+- **Typing** reuses `screen-keyboard.ts` + `typing.ts`; each key is a mouse press. Glides and the occasional
+  frame make it slower than the requested WPM.
+- **Apps.** `launchApp` (cold), `activateApp`, `terminateApp`, `openUrl` over `xcrun devicectl`
+  (`src/devices/devicectl.ts`).
+- **Serial port.** Opened on the first input, closed after 20 s without input, so only the process that is
+  driving the phone holds it.
+
+## Not available on a BLE phone
+
+- Home / lock / unlock / wake / volume (hardware buttons; a mouse can't press them) and `isLocked`. Unlock the
+  phone by hand before automation.
+- The dashboard's live MJPEG view (no WDA). "Take new frame" works.
+- The TikTok / Instagram / Facebook doomscroll and post scripts still build `WdaRemoteControl` +
+  `WdaAppSession` themselves; they are not switched to the dispatcher yet. The dashboard and the MCP
+  `type_text` tool are.

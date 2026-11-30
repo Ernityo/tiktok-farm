@@ -87,3 +87,10 @@ npm run ble:ping -- /dev/cu.usbserial-0001
 ```
 
 or set `BLE_SERIAL_PORT` in `.env.devices` and run `npm run ble:ping`.
+
+## Using the phone from the farm
+
+Registering the phone in `devices.json` (`controlBackend: "ble"`, `bleSerialPort`, `bleCalibration`,
+`blePointer`), the Pointer Control settings (Réglages > Accessibilité > Contrôle du pointeur), the Developer
+Disk Image mount, and the hardware checks in order (`ble:ping`, `ble:move-check`, `ble:cursor-check`,
+`ble:calibrate`, `ble:tap-check`): see [docs/ble-backend.md](../../docs/ble-backend.md).

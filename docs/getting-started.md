@@ -168,6 +168,9 @@ Registered devices live in `devices.json` (git‑ignored):
 - `coordinateProfile` selects a compiled tap layout — see
   [coordinates.md](coordinates.md).
 - `pluginData[<pluginId>]` is per‑device plugin config (never secrets).
+- `controlBackend: "ble"` (plus `bleSerialPort`, `bleCalibration`, `blePointer`) drives
+  the phone with the ESP32 BLE mouse instead of WebDriverAgent — see
+  [ble-backend.md](ble-backend.md).
 - `disabled: true` keeps the entry but stops the farm supervising it — no
   WebDriverAgent, no scheduler worker, no discovery polling. Toggle it from the
   dashboard ("Disconnect" on a device card, "Reconnect" under **Disconnected
