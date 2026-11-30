@@ -307,10 +307,127 @@ npm run bench:e2e -- --udid <phone-udid>
 ```
 
 1. Farm Bench opens by itself on the phone and shows the first screen full screen. Don't touch the
-   phone; the farm taps and swipes on it (about 6 screens, a minute or two).
+   phone; the farm taps, swipes and types on it (about 10 videos, two or three minutes). At the start
+   the terminal prints the plan: which video gets which action.
 2. When the terminal says `PASS` or `FAIL`, it prints where the report is. Open that
    `report.html` in your browser (double-click it in Finder, under `.bench-runs/<time>/`).
 3. To leave replay mode on the phone, hold three fingers on the screen for 2 seconds.
+
+### Instagram and Facebook
+
+The same command with `--app instagram` or `--app facebook` plays that app's confirmed screens
+through the farm's Instagram or Facebook code (`src/instagram/agent-adapter.ts`,
+`src/facebook/agent-adapter.ts`). Only one app per run, and each app keeps its own baseline.
+
+**What is different from TikTok**
+
+- **Fewer screens.** Instagram has 9 screens in its swipe order once the links below are in (10
+  before), so a run carries out 8 videos (9 before): the last screen of the swipe order is the end
+  of the feed, shown but not carried out (swiping past it would go nowhere). Facebook has 11, so
+  10 videos as usual.
+- **Actions.** Like, follow (the white **Suivre** pill next to the creator's name) and comment.
+  Neither app can save from the feed or follow from a profile yet: the plan shows those two as
+  *not possible* (information only, never a failure).
+- **Comments need two links** on the Screens page (below). Without them the plan says *Comment
+  (typing): not possible: … link a video's comment to instagram-comment-sheet-empty …*, and the run
+  still works with a like and a follow.
+- **A comment counts as done once the text is in the box** ("typed; not sent"), as on TikTok: the
+  send button only appears in the real app after typing, and the bench shows a still image. The
+  farm then swipes the sheet down, which goes back to the video thanks to the second link.
+- **A follow shows "not confirmed"**: the screenshot doesn't change after the tap on **Suivre**.
+  That is expected on the bench and still counts as done.
+- **The session on Farm Bench** attaches to Farm Bench as it is (no relaunch), doesn't tap the
+  Reels tab, and has no account to check. Instagram's and Facebook's own screen checks (is it a
+  Reel, an ad, a card, a translated caption, is the comment box there) read the bench images
+  exactly as they read the real app; `bench:offline` passes on all their confirmed screens.
+- **Look-alike screens.** Instagram's `instagram-comment-sheet-empty` is the same picture as
+  `instagram-reels-comment-sheet` (a comment sheet left open in the feed, which the farm must skip).
+  The bench tells them apart by where they sit: the one in the swipe order is the video the farm
+  judged. Two screens of the same Reel (`instagram-reels-reel-progress-17`, `-25` and the liked
+  one; `-busy` and `-white`) are never put next to each other, or the farm would take the second
+  for a swipe that didn't move.
+
+**Before the first run: the links for comments (and Instagram's liked Reel)**
+
+Open the dashboard (`npm run web` must be running) and click **Screens** in the top bar. For each
+line below: click the screen in the list on the left, scroll the right-hand panel down to **What
+comes next on the phone**, click **Add a link**, choose the action in the first box and the screen
+in the second, then click **Confirm** at the bottom. (Changing a confirmed screen makes it
+unconfirmed until you click **Confirm** again; nothing else on the screen changes.)
+
+Instagram:
+
+| Screen | Action | Next screen |
+|---|---|---|
+| `instagram-reels-reel-busy` | *Tap comment* | `instagram-comment-sheet-empty` |
+| `instagram-comment-sheet-empty` | *Swipe down* | `instagram-reels-reel-busy` |
+| `instagram-reels-reel-progress-17` | *Tap like* | `instagram-reels-reel-liked-synthetic` |
+
+The sheet in `instagram-comment-sheet-empty` is laurence.trochu's Reel, the one in `-busy`. The
+third link makes the synthetic liked Reel the liked version of the Reel it was made from: it then
+leaves the swipe order, so the farm can no longer mistake one for the other (they differ only by
+the heart).
+
+Facebook:
+
+| Screen | Action | Next screen |
+|---|---|---|
+| `facebook-reels-reel-count-two-lines` | *Tap comment* | `facebook-comment-sheet-empty` |
+| `facebook-comment-sheet-empty` | *Swipe down* | `facebook-reels-reel-count-two-lines` |
+
+(No Facebook Reel screen shows the Reel behind the sheet; any Reel with a comment button works.)
+
+Check: in a terminal, `npm run bench:scenario -- --app instagram` should list no "left out" line for
+`instagram-comment-sheet-empty`, and the `bench:e2e` plan should say *Comment (typing): video N
+(instagram-reels-reel-busy)* (Facebook: `facebook-reels-reel-count-two-lines`).
+
+A liked version (like `instagram-reels-reel-liked-synthetic`) swipes on like the video it belongs
+to: the scenario gives it that video's *Swipe up* and *Swipe down* (printed as `links added`), so
+you don't have to add them.
+
+**Running it, click by click**
+
+1. Plug the iPhone XR into the Mac and unlock it. Quit Tailscale and NordVPN on the Mac.
+2. In a first terminal, in the repo folder: `npm run wda:service`. Wait until it says the phone is
+   ready, and leave it running.
+3. In a second terminal, in the repo folder:
+
+   ```sh
+   npm run bench:e2e -- --udid <phone-udid> --app instagram
+   ```
+
+   (`<phone-udid>` is the XR's `udid` in `devices.json`.)
+4. Farm Bench opens by itself on the first Reel. Don't touch the phone. The terminal prints the
+   swipe order and the plan, for example *Like: video 2*, *Follow with the +: video 1*,
+   *Comment (typing): video 4*. On the comment video the sheet slides up, the keyboard opens, `trop
+   bien cette video` is typed, and the sheet is swiped away. A run takes about two minutes.
+5. When the terminal says `PASS` or `FAIL`, open the `report.html` it names (Finder, `.bench-runs/<time>/`).
+   Check **Actions planned / done**: Like *done*, Follow with the + *done (not confirmed)*,
+   Comment *done (typed; not sent)*.
+6. Hold three fingers on the phone for 2 seconds to leave replay mode.
+7. Do the same with `--app facebook`.
+
+**Saving the first baseline**
+
+The baseline is the last good run, one per app and backend (`instagram/wda`, `facebook/wda`,
+`tiktok/wda`, in `.bench-runs/baseline.json`). Later runs of the same app and backend are compared
+with it, and a run that got worse fails. Save it only from a run that passed:
+
+```sh
+npm run bench:e2e -- --udid <phone-udid> --app instagram --update-baseline
+npm run bench:e2e -- --udid <phone-udid> --app facebook --update-baseline
+```
+
+`--update-baseline` does nothing when the run failed or used unconfirmed screens
+(`--allow-unverified`); the terminal says `baseline updated for instagram/wda` when it saved. Saving
+one app never touches another app's baseline.
+
+**Without a phone**: `test/bench-e2e-apps.test.ts` (part of `npm test`) runs this whole path for both
+apps on a fake Farm Bench (`test/fake-farm-bench.ts`): the real confirmed screens with the links
+above, the farm's real session, detectors, scripted decider and comment flow, then the results,
+scorecard, report and baseline. It proves the code path; what only a phone run shows is the real
+iOS keyboard over a bench screen (the farm must recognise it to type), WDA's real touches and the
+real timings.
 
 ### Options
 
@@ -319,7 +436,7 @@ npm run bench:e2e -- --udid <phone-udid>
 | `--app tiktok\|instagram\|facebook` | Which app's screens to play (default `tiktok`). |
 | `--ids a,b,c` | Only these screens, in this order. |
 | `--allow-unverified` | Also unconfirmed screens: a dry run (never saved as the baseline). |
-| `--videos N` | How many videos the farm carries out (default 6). Keep it small. |
+| `--videos N` | How many videos the farm carries out (default 10, at most 50; at most one less than the screens in the swipe order, since the last one ends the feed). The plan only uses these videos, so fewer videos can mean fewer actions. |
 | `--model-decisions` | Ask the real model (OpenRouter, costs a little, needs `OPENROUTER_API_KEY`) instead of the script. |
 | `--backend wda\|ble` | Which pass thresholds to use (below). Today the farm controls the phone through WDA; `ble` is for when the BLE finger exists. |
 | `--drawings off\|hidden\|visible` | The tap drawings on the phone (default `hidden`). |
@@ -337,7 +454,11 @@ follow cards, shop promos and the ads-choice prompt one at a time between normal
 others take turns), never two in a row while there are videos left; the extras go at the end. The
 mix is seeded, so every run with the same screens and `--seed` plays the same order. Profiles,
 comment sheets and keyboards are never swiped to: they stay in the scenario only when a screen in
-the order links to them (`next`), like a liked version of a video. With `--ids` the order is yours.
+the order links to them (`next`), like a liked version of a video. A liked version (any screen
+reached from a video by a button, other than a profile, comment sheet or keyboard) gets that video's
+*Swipe up* and *Swipe down* unless it has its own, so swiping on it moves on like the real app
+(`inheritFeedSwipes` in `src/bench/scenario.ts`, printed as `links added`). Two screens of the same
+Instagram Reel (`expect.reelId`) are never next to each other. With `--ids` the order is yours.
 
 ### Touches not from the farm
 
@@ -346,9 +467,11 @@ matched to one of the farm's touch requests timed on the Mac (`src/bench/touch-m
 moment, within 40 pt of where the request put a finger down, and the same kind (tap or move).
 The clocks are lined up like the screenshot-hiding check (Mac time minus the results' `startedAt`);
 the rest of the offset (the phone writes `startedAt` to the whole second, and its clock isn't the
-Mac's) is the offset most (request, gesture) pairs agree on. Gestures no request explains are **not
-from the farm**: left out of the tap, swipe and touch-value checks, listed in their own small table
-in the report (time, kind, place, contact size) and in `scorecard.json` (`scorecard.touchMatch`),
+Mac's) is the offset most (request, gesture) pairs agree on. The comment flow's tap on the text
+box goes through the typing request (`remoteControl.typeText`), which is timed too and matched like
+a tap (never used for action latency); the key taps land on the iOS keyboard, which Farm Bench
+doesn't see. Gestures no request explains are **not from the farm**: left out of the tap, swipe and
+touch-value checks, listed in their own small table in the report (time, kind, place, contact size) and in `scorecard.json` (`scorecard.touchMatch`),
 and never fail the run on their own. Contact size is never used to decide (a BLE finger looks like a
 finger). Without touch timings every gesture counts as the farm's.
 
@@ -366,13 +489,38 @@ carried over. The baseline is compared with, never updated. No phone, WDA or dev
 
 ### How the farm decides on the bench
 
-By default a **scripted decider** (`src/bench/scripted-decider.ts`) stands in for the model, so runs
-are free and every run decides the same way. It recognises which screen it is shown and follows its
-label: a screen labelled `skip-…` is skipped. Other screens follow a fixed pattern by their place in
-the swipe order: like and watch briefly, watch briefly, skip, and again. When a screen's comment
-button leads to a comment sheet with a text box, it comments once (`trop bien cette video`). The
-farm's own humanising still applies (timings vary, and now and then a like or comment is dropped, as
-in a real session), so the number of likes can change between runs; the decisions don't.
+By default a **scripted decider** (`src/bench/scripted-decider.ts`, plan in
+`src/bench/action-plan.ts`) stands in for the model, so runs are free and every run decides the
+same way. Before the run it plans, over the videos the farm carries out (the first `--videos`
+screens of the swipe order), **each kind of action once** where the screens allow it:
+
+| Action | Needs on a video in the first `--videos` | The farm does |
+|---|---|---|
+| Like | a `like` button that is off | watches briefly and likes |
+| Save | a `save` button that is off (TikTok only) | watches briefly and saves |
+| Follow with the + | a `follow` button | watches fully, then taps the + |
+| Follow from the profile | a `profile` button (the creator's name) whose `next.profile` is a creator profile with a `follow` button (TikTok only) | watches fully, opens the profile, taps Suivre, comes back |
+| Comment (typing) | a `comment` button whose `next.comment` is a comment sheet with a `textBox` | watches fully, opens the sheet, types `trop bien cette video` |
+
+Each action gets its own video: the earliest one that can take it, the most demanding actions
+choosing first (comment, follow from profile, follow +, save, like). When no video is left for the
+like, it goes on the saved video (like, then save). The other videos are watched briefly or skipped,
+in turn, and screens labelled `skip-…` (and the one-time prompts) are always skipped. The same
+screens, `--seed` and `--videos` give the same plan. It is printed at the start of the run, saved as
+`plan.json`, and shown in the report as **Actions planned / done**. An action the screens can't
+support is shown as **not possible: why** (for example "a TikTok comment sheet screen is missing"):
+information only, it never fails the run. A planned action that wasn't done fails the run
+(*Planned actions done*). A comment counts as done once its text reached the text box: the bench
+shows a still image, so the send button that appears after typing in the real app can't appear on
+the bench; the report says "typed; not sent".
+
+With the scripted decider the session carries the plan out exactly (`exactPlan` in
+`StartOptions.bench`): no random drops of a like or comment, no comment rate or 5-minute warm-up,
+follows not spread over the session, and the follow way (+ or profile) from the plan. Timings still
+vary like in a real session. TikTok only comments when the session is started with
+`comments: true` (`commentsOptIn` on the adapter); bench:e2e does that when a comment is planned, a
+normal `agent:scroll` on TikTok never comments. With `--model-decisions` the model decides and the
+session's normal humanising applies (no plan, no planned / done table).
 
 What the session does differently on Farm Bench (only with the bench option, `StartOptions.bench`;
 a normal run is unchanged): it attaches to Farm Bench as it is instead of relaunching it (a relaunch
@@ -384,6 +532,8 @@ account check either.
 
 - **PASS / FAIL** with every reason, and the tags: git commit, a hash of the WDA patches
   (`Patches/*.patch`), phone model, iOS version, backend.
+- **Actions planned / done**: each action of the scripted plan, the video it was planned on, done
+  or not (with why: not confirmed, the error), or *not possible* and why.
 - **Every screen shown**, with the farm's taps (green inside the button, red outside with the
   distance in points), swipe paths (red dashed when the swipe didn't move to the next screen), grey
   dots for touches not from the farm, and the button boxes.
@@ -433,6 +583,7 @@ in one place: `BENCH_THRESHOLDS` in `src/bench/scorecard.ts`.
     report.html            the report
     scorecard.json         everything the report shows, as data
     timings.json           the capture and touch timings the bench took on the Mac (for --rescore)
+    plan.json              the scripted plan (each action once); --rescore shows planned / done from it
     report-rescored.html, scorecard-rescored.json   written by --rescore
     scenario/<name>/       the scenario that was pushed
     results/results-….json the replay results pulled from the phone

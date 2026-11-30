@@ -160,9 +160,10 @@ function quadraticBezier(a: Point, control: Point, b: Point, t: number): Point {
 /**
  * Default bow of a swipe, as the phone measures it (furthest point from the
  * straight line over its length): drawn between these, so the median sits near
- * a finger's (0.053, quartiles 0.036–0.074 in the swipe trainer recording).
+ * a finger's (0.080, quartiles 0.061–0.093 over 41 feed swipes recorded with
+ * npm run bench:finger; the farm measured 0.058 with 0.025–0.08).
  */
-export const DEFAULT_SWIPE_CURVE = { min: 0.025, max: 0.08 } as const;
+export const DEFAULT_SWIPE_CURVE = { min: 0.05, max: 0.11 } as const;
 /** The finger moves for at least two 60 Hz frames, and the touch-down pause takes at most this share of a random swipe. */
 const MIN_MOVE_MS = Math.round(2 * FRAME_MS);
 const MAX_TOUCH_DOWN_SHARE = 0.4;

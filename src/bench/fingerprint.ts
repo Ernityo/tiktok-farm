@@ -43,14 +43,36 @@ export function fingerprintDistance(a: Fingerprint, b: Fingerprint): number {
     return sum / a.length / 255;
 }
 
-/** The closest screen, when it is close enough to count. */
-export function matchFingerprint(print: Fingerprint, screens: readonly ScreenPrint[], maxDistance = MATCH_DISTANCE): { id: string; distance: number } | undefined {
+/**
+ * Prints this close to the best match are a tie: the same picture as far as a
+ * capture can tell (a JPEG capture moves a print up to ~0.009 from its own
+ * image). Instagram's empty comment sheet is also its "comment sheet left open
+ * in the feed" screen, pixel for pixel.
+ */
+export const TIE_DISTANCE = 0.01;
+
+/**
+ * The closest screen, when it is close enough to count. On a tie (within
+ * TIE_DISTANCE of the closest), a screen in `prefer` wins: a video row or a
+ * decision is always about a screen the farm swiped to (the swipe order), not
+ * a linked screen with the same picture.
+ */
+export function matchFingerprint(
+    print: Fingerprint, screens: readonly ScreenPrint[], maxDistance = MATCH_DISTANCE, prefer?: ReadonlySet<string>,
+): { id: string; distance: number } | undefined {
     let best: { id: string; distance: number } | undefined;
-    for (const screen of screens) {
-        const distance = fingerprintDistance(print, screen.print);
-        if (!best || distance < best.distance) best = { id: screen.id, distance };
+    const scored = screens.map((screen) => ({ id: screen.id, distance: fingerprintDistance(print, screen.print) }));
+    for (const entry of scored) {
+        if (!best || entry.distance < best.distance) best = entry;
     }
-    return best && best.distance <= maxDistance ? best : undefined;
+    if (!best || best.distance > maxDistance) return undefined;
+    if (prefer && !prefer.has(best.id)) {
+        const preferred = scored
+            .filter((entry) => prefer.has(entry.id) && entry.distance <= maxDistance && entry.distance - best!.distance <= TIE_DISTANCE)
+            .sort((a, b) => a.distance - b.distance)[0];
+        if (preferred) return preferred;
+    }
+    return best;
 }
 
 /** Prints of every image of a scenario folder (each screen's image and its frames). */

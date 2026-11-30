@@ -1,11 +1,12 @@
-// Leaves a comment on the Reel on screen (Facebook, Instagram): tap the
+// Leaves a comment on the video on screen (Facebook, Instagram, TikTok): tap the
 // comment button, wait for the text box, type with the human typing engine,
 // tap send, check the box emptied, close the sheet.
 //
 // Everything is read off screenshots, never the accessibility tree (with the
 // sheet and keyboard up, one page source took 4-6 s on Instagram, longer on
 // Facebook): the empty box by its placeholder text (OCR), the send button by
-// its colour (a blue button right of the box once text is typed).
+// its colour (a blue button right of the box once text is typed on
+// Instagram and Facebook; TikTok's is red, `sendColour`).
 
 import sharp from 'sharp';
 
@@ -26,7 +27,11 @@ export interface CommentSheetSpec {
     placeholder: RegExp;
     /** Back on the Reel. Defaults to: the text box is gone. */
     onFeed?(context: AppContext): Promise<boolean>;
+    /** The send button's colour once text is typed (default 'blue': Instagram, Facebook; TikTok's is 'red'). */
+    sendColour?: SendColour;
 }
+
+export type SendColour = 'blue' | 'red';
 
 export interface CommentOutcome {
     text: string;
@@ -81,22 +86,31 @@ export function findPlaceholder(words: readonly OcrWord[], placeholder: RegExp, 
 
 /** The send buttons' blue: Instagram (68, 94, 251), Facebook (10, 102, 247). Not cyan video. */
 const isSendBlue = (r: number, g: number, b: number) => b > 215 && r < 110 && g < 135 && b - g > 110;
+/**
+ * TikTok's red/pink (its brand red ≈ 254, 44, 85, as the liked heart in
+ * src/tiktok/engagement-controls.ts). The send arrow is assumed to use it:
+ * not yet confirmed on a screenshot of TikTok's comment sheet with text typed.
+ */
+const isSendRed = (r: number, g: number, b: number) => r > 200 && g < 100 && b > 40 && b < 150;
+
+const SEND_COLOURS: Record<SendColour, (r: number, g: number, b: number) => boolean> = { blue: isSendBlue, red: isSendRed };
 
 /**
- * The send button in raw pixels: the biggest compact blob of send-blue in
+ * The send button in raw pixels: the biggest compact blob of the send colour (blue by default) in
  * the right quarter of the sheet band, 12-60 pt across (Instagram's pill is
  * 49 × 32 pt), whole inside that quarter (a blob cut by its left edge is
  * something wider, like a chat bubble in a video). Undefined when there is
  * none (nothing typed yet, or the sheet is gone).
  */
-export function findSendButton(data: Buffer, width: number, height: number, channels: number, scale: number): Point | undefined {
+export function findSendButton(data: Buffer, width: number, height: number, channels: number, scale: number, colour: SendColour = 'blue'): Point | undefined {
+    const isSendColour = SEND_COLOURS[colour];
     const x0 = Math.round(width * 0.75), y0 = Math.round(height * SHEET_BAND.top), y1 = Math.round(height * SHEET_BAND.bottom);
     const w = width - x0, h = y1 - y0;
     const blue = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
             const o = ((y + y0) * width + x + x0) * channels;
-            if (isSendBlue(data[o]!, data[o + 1]!, data[o + 2]!)) blue[y * w + x] = 1;
+            if (isSendColour(data[o]!, data[o + 1]!, data[o + 2]!)) blue[y * w + x] = 1;
         }
     }
     let best: { count: number; cx: number; cy: number } | undefined;
@@ -132,9 +146,9 @@ async function findComposer(context: AppContext, spec: CommentSheetSpec): Promis
     return findPlaceholder(await readSheetWords(await context.screenshot()), spec.placeholder, context.scale);
 }
 
-async function findSend(context: AppContext): Promise<Point | undefined> {
+async function findSend(context: AppContext, spec: CommentSheetSpec): Promise<Point | undefined> {
     const { data, info } = await sharp(await context.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const point = findSendButton(data, info.width, info.height, info.channels, context.scale);
+    const point = findSendButton(data, info.width, info.height, info.channels, context.scale, spec.sendColour);
     return point && { x: Math.round(point.x / context.scale), y: Math.round(point.y / context.scale) };
 }
 
@@ -206,7 +220,7 @@ export async function leaveComment(context: AppContext, spec: CommentSheetSpec, 
         console.log(`[comment] typed ${JSON.stringify(report.text)} (${report.keystrokes} taps, ${report.typos} slips)`);
 
         // The send button shows once there's text in the box.
-        const send = await poll(2500, 200, () => findSend(context));
+        const send = await poll(2500, 200, () => findSend(context, spec));
         if (!send) throw new Error('Typed the comment but found no send button; it was not posted');
         step('findSend');
         await sleep(between(300, 800)); // re-reading before sending

@@ -270,6 +270,10 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
             field.backgroundColor = .clear
             field.font = .systemFont(ofSize: 15)
             field.textColor = .label
+            // A send key ("envoyer"), as in TikTok's comment box. iOS still adds an emoji key in this
+            // app that the real apps don't have, so the farm reads this keyboard with its own reference
+            // (src/devices/keyboards/iphone828-fr-azerty-light-emoji-key), one for every app.
+            field.returnKeyType = .send
             field.addTarget(self, action: #selector(textChanged(_:)), for: .editingChanged)
             root.insertSubview(field, aboveSubview: imageView)
             inputField = field

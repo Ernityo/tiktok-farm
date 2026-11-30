@@ -8,9 +8,10 @@ export interface TikTokCoordinates {
         pickerNext: Point; editorNext: Point; caption: Point; keyboardBack: Point; draft: Point; finish: Point;
         like: Point; save: Point;
         /**
-         * The fixed feed swipe. `durationMs` is finger down to lift (humanSwipe), set for about
-         * 1 pt/ms, a finger's median swipe speed (Farm Bench, docs/bench-replay.md); the ad swipe
-         * (shorter, from adStartY) keeps the same speed.
+         * The fixed feed swipe. `durationMs` is finger down to lift (humanSwipe). Farm Bench
+         * measured 540 ms on the XR at 0.88 pt/ms on the phone (run 2026-11-30T13-21), a finger's
+         * median on the feed (0.89, 41 swipes recorded with npm run bench:finger); 610 ms
+         * measured 0.72. The ad swipe (shorter, from adStartY) keeps the same speed.
          */
         swipe: { x: number; startY: number; adStartY: number; endY: number; durationMs: number };
     };

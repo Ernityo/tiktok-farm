@@ -46,12 +46,13 @@ import { BENCH_APPS, BENCH_SCREENS_DIR, loadManifest, type BenchApp, type BenchS
 import { DEFAULT_FEED_SEED } from './feed-order.js';
 import { touchShape } from './touch-match.js';
 import { BACKENDS, buildScorecard, farmDecision, type Backend, type CaptureTiming, type Check, type FarmRow, type Scorecard, type TouchTiming } from './scorecard.js';
-import { canCommentOn, SCRIPTED_COMMENT, ScriptedDecider } from './scripted-decider.js';
+import { canCommentOn, describeRunPlan, planScriptedRun, SCRIPTED_COMMENT, type FarmActions, type ScriptedRunPlan } from './action-plan.js';
+import { ScriptedDecider } from './scripted-decider.js';
 
 export const BENCH_RUNS_DIR = path.resolve('.bench-runs');
 export const PATCHES_DIR = path.resolve('Patches');
 /** Videos carried out by default: test runs stay tiny. */
-export const DEFAULT_VIDEOS = 6;
+export const DEFAULT_VIDEOS = 10;
 /** Wait after launching Farm Bench before the farm connects (the app loads the scenario). */
 const LAUNCH_WAIT_MS = 3000;
 /** Wait after the session before pulling (the app rewrites its results every half second). */
@@ -94,6 +95,10 @@ export interface AgentRunParams {
     decisions: { kind: 'scripted'; decider: ScriptedDecider } | { kind: 'model'; apiKey: string };
     /** The run may comment (the scenario has a comment sheet to type in). */
     comments: boolean;
+    /** Creators the run follows (the scripted plan's follows; 0 = none). */
+    follows: number;
+    /** Carry out the scripted plan exactly (BenchSessionOptions.exactPlan): set for scripted decisions. */
+    exactPlan: boolean;
     /** Times every capture and touch (and keeps the captures). */
     wrapContext(context: AppContext): AppContext;
     log(line: string): void;
@@ -151,6 +156,7 @@ export class BenchRecorder {
 
     readonly wrap = (context: AppContext): AppContext => ({
         ...context,
+        remoteControl: this.wrapTyping(context.remoteControl),
         screenshot: async () => {
             const startedAt = this.clock();
             const image = await context.screenshot();
@@ -171,6 +177,32 @@ export class BenchRecorder {
             },
         },
     });
+
+    /**
+     * The comment flow types through the remote control (context.remoteControl.typeText),
+     * not context.touch: its tap on the text box (which opens the keyboard) reaches the
+     * replay screen, so it is timed as one tap at the box over the whole typing request.
+     * The key taps land on the iOS keyboard, which Farm Bench never sees.
+     */
+    private wrapTyping(remote: AppContext['remoteControl']): AppContext['remoteControl'] {
+        if (!remote) return remote;
+        const typeText: AppContext['remoteControl']['typeText'] = async (udid, text, options = {}) => {
+            const startedAt = this.clock();
+            try {
+                return await remote.typeText(udid, text, options);
+            } finally {
+                const field = options.field;
+                this.touches.push({ startedAt, endedAt: this.clock(), typing: true, ...(field ? { first: field, points: [field], travelPt: 0 } : {}) });
+            }
+        };
+        return new Proxy(remote, {
+            get(target, property) {
+                if (property === 'typeText') return typeText;
+                const value: unknown = Reflect.get(target, property, target);
+                return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -216,8 +248,8 @@ const gitHead = () => new Promise<string>((resolve) => {
 // ---------------------------------------------------------------------------
 // Reading the farm's run
 
-/** The farm's video rows, each matched to the scenario screen its frame shows. */
-export async function readFarmRows(logDirectory: string, prints: readonly ScreenPrint[]): Promise<FarmRow[]> {
+/** The farm's video rows, each matched to the scenario screen its frame shows (on a tie, one in `swiped`: the swipe order). */
+export async function readFarmRows(logDirectory: string, prints: readonly ScreenPrint[], swiped?: ReadonlySet<string>): Promise<FarmRow[]> {
     const raw = await readFile(path.join(logDirectory, 'decisions.jsonl'), 'utf8').catch(() => '');
     const rows: FarmRow[] = [];
     for (const line of raw.split('\n').filter(Boolean)) {
@@ -231,18 +263,41 @@ export async function readFarmRows(logDirectory: string, prints: readonly Screen
         let screenId: string | undefined;
         if (typeof frame.file === 'string' && /^[\w.-]+$/.test(frame.file)) {
             const image = await readFile(path.join(logDirectory, frame.file)).catch(() => undefined);
-            if (image) screenId = matchFingerprint(await fingerprint(image), prints)?.id;
+            if (image) screenId = matchFingerprint(await fingerprint(image), prints, undefined, swiped)?.id;
         }
         const commented = row.commented && typeof row.commented === 'object' ? row.commented as { text?: unknown } : undefined;
+        const done = farmActions(row);
         rows.push({
             video: typeof row.video === 'number' ? row.video : rows.length + 1,
             ...(screenId ? { screenId } : {}),
             decision: farmDecision(row),
             ...(typeof commented?.text === 'string' ? { comment: commented.text } : {}),
             ...(typeof frame.grabMs === 'number' ? { grabMs: frame.grabMs } : {}),
+            ...(Object.keys(done).length ? { done } : {}),
         });
     }
     return rows;
+}
+
+/** What a decisions.jsonl row says the farm did: liked, saved, followed, commented. */
+export function farmActions(row: Record<string, unknown>): FarmActions {
+    const object = (value: unknown) => (value && typeof value === 'object' ? value as Record<string, unknown> : undefined);
+    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    const bool = (value: unknown) => (typeof value === 'boolean' ? value : undefined);
+    const done: FarmActions = {};
+    if (row.liked === true) done.liked = true;
+    if (row.saved === true) done.saved = true;
+    const followed = object(row.followed);
+    if (followed) {
+        const how = text(followed.how), verified = bool(followed.verified), error = text(followed.error);
+        done.followed = { ...(how ? { how } : {}), ...(verified !== undefined ? { verified } : {}), ...(error ? { error } : {}) };
+    }
+    const commented = object(row.commented);
+    if (commented) {
+        const said = text(commented.text), verified = bool(commented.verified), error = text(commented.error);
+        done.commented = { ...(said !== undefined ? { text: said } : {}), ...(verified !== undefined ? { verified } : {}), ...(error ? { error } : {}) };
+    }
+    return done;
 }
 
 /** The model comparisons in a saved agent:bench output ("[bench] <model>: same as recorded x/y ..."). */
@@ -275,6 +330,8 @@ export interface RunTimings {
 }
 
 export const TIMINGS_FILE = 'timings.json';
+/** The scripted run's plan (src/bench/action-plan.ts), kept so --rescore shows planned / done. */
+export const PLAN_FILE = 'plan.json';
 
 /** The swipe order as one line per screen, with its kind and label. */
 export function describeOrder(scenario: Pick<Scenario, 'order' | 'screens'>): string[] {
@@ -304,6 +361,8 @@ interface FinishInput {
     agentBench?: AgentBenchSummary;
     baselineFile: string;
     recordingsDir?: string;
+    /** The scripted run's plan (absent with model decisions). */
+    plan?: ScriptedRunPlan;
     /** Changes the scorecard before it is judged (the re-score carries over what it can't measure again). */
     adjust?(scorecard: Scorecard): void;
 }
@@ -316,6 +375,7 @@ async function finishRun(input: FinishInput): Promise<{ pass: boolean; failures:
         labels: new Map(scenario.screens.map((screen) => [screen.id, screen.decision])),
         reference: await loadFingerReference(input.recordingsDir ?? RECORDINGS_DIR),
         captures: input.timings.captures, touches: input.timings.touches, leak: input.leak, extraChecks: [input.offlineCheck],
+        ...(input.plan ? { plan: input.plan } : {}),
     });
     if (input.offlinePassRate !== undefined) scorecard.metrics.offlinePassRate = input.offlinePassRate;
     input.adjust?.(scorecard);
@@ -370,8 +430,11 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     const { scenario, folder } = built;
     log(`scenario ${scenario.name}: ${scenario.screens.length} screens${scenario.verifiedOnly ? '' : ' (includes unconfirmed screens: a dry run)'}`);
     if (built.skipped.length) log(`left out:\n  - ${built.skipped.join('\n  - ')}`);
-    const runVideos = Math.max(1, Math.min(videos, scenario.order.length));
-    if (runVideos < videos) log(`only ${scenario.order.length} screens: running ${runVideos} videos`);
+    if (built.added.length) log(`links added:\n  - ${built.added.join('\n  - ')}`);
+    // The last screen is the end of the feed: carrying it out would swipe past it into nothing
+    // (and the session would swipe again, thinking the feed didn't move), so it is only shown.
+    const runVideos = Math.max(1, Math.min(videos, scenario.order.length - 1));
+    if (runVideos < videos) log(`only ${scenario.order.length} screens: running ${runVideos} videos (the last one ends the feed)`);
     log(`swipe order (${options.ids?.length ? 'as given by --ids' : `feed order, seed ${options.seed ?? DEFAULT_FEED_SEED}`}; the farm carries out the first ${runVideos}):\n  ${describeOrder(scenario).join('\n  ')}`);
     const prints = await scenarioFingerprints(folder, scenario);
 
@@ -390,14 +453,23 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
 
     // 3. The farm's own session.
     const recorder = new BenchRecorder(deps.clock ?? Date.now);
-    const comments = scenario.screens.some((screen) => canCommentOn(screen, scenario));
     let decisions: AgentRunParams['decisions'];
+    let plan: ScriptedRunPlan | undefined;
+    let comments: boolean;
+    let follows = 0;
     if (options.modelDecisions) {
         const apiKey = deps.env.OPENROUTER_API_KEY;
         if (!apiKey) throw new Error('--model-decisions needs OPENROUTER_API_KEY in .env');
         decisions = { kind: 'model', apiKey };
+        comments = scenario.screens.some((screen) => canCommentOn(screen, scenario));
     } else {
-        decisions = { kind: 'scripted', decider: new ScriptedDecider(scenario, prints, comments ? { comment: SCRIPTED_COMMENT } : {}) };
+        // Each kind of action once, where the screens allow it (src/bench/action-plan.ts).
+        plan = planScriptedRun(scenario, { app: options.app, videos: runVideos, comment: SCRIPTED_COMMENT });
+        decisions = { kind: 'scripted', decider: new ScriptedDecider(scenario, prints, plan) };
+        comments = plan.actions.some((entry) => entry.action === 'comment' && entry.screenId);
+        follows = plan.actions.filter((entry) => entry.action.startsWith('follow-') && entry.screenId).length;
+        await writeFile(path.join(runDir, PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`);
+        log(`plan (scripted, the same for the same screens, --seed and --videos):\n  ${describeRunPlan(plan).join('\n  ')}`);
     }
     const agentDir = path.join(runDir, 'agent');
     log(`running the farm session: ${runVideos} videos, ${decisions.kind} decisions`);
@@ -405,6 +477,7 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     try {
         agent = await deps.runAgent({
             app: options.app, udid: options.udid, bundleId, videos: runVideos, logDirectory: agentDir, decisions, comments,
+            follows, exactPlan: plan !== undefined,
             wrapContext: recorder.wrap, log: (line) => log(`[farm] ${line}`),
         });
     } catch (error) {
@@ -427,7 +500,7 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     // 5. Score.
     const leak = await checkCaptureLeaks({ results, captures: recorder.captures, scenario, scenarioFolder: folder, prints });
     log(`drawings hidden from captures: ${leak.drawings === 'off' ? 'not checked (drawings off)' : leak.verdict === 'unchecked' ? 'not checked' : leak.verdict === 'hidden' ? 'yes' : 'no'}`);
-    const rows = await readFarmRows(agent.logDirectory, prints);
+    const rows = await readFarmRows(agent.logDirectory, prints, new Set(scenario.order));
     const manifest = await loadManifest(screensDir);
     log('running the offline suite');
     const offline = await deps.runOffline(manifest.screens.filter((entry) => entry.app === options.app), screensDir);
@@ -450,7 +523,7 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     const baselineFile = options.baselineFile ?? BASELINE_FILE;
     const { pass, failures, scorecard, comparison, reportFile } = await finishRun({
         runDir, files: { report: 'report.html', scorecard: 'scorecard.json' }, app: options.app, backend, scenario, folder, results, rows, agent,
-        timings, leak, offline, offlineCheck, tags, baselineFile, ...(agentBench ? { agentBench } : {}),
+        timings, leak, offline, offlineCheck, tags, baselineFile, ...(agentBench ? { agentBench } : {}), ...(plan ? { plan } : {}),
         ...(options.recordingsDir ? { recordingsDir: options.recordingsDir } : {}),
         ...(verifiedOffline.length ? { offlinePassRate: (verifiedOffline.length - offline.verifiedFailures) / verifiedOffline.length } : {}),
     });
@@ -531,8 +604,9 @@ export async function rescoreRun(runDir: string, options: { baselineFile?: strin
     const scenario = JSON.parse(await readFile(path.join(folder, SCENARIO_FILE), 'utf8')) as Scenario;
     const prints = await scenarioFingerprints(folder, scenario);
     const agentDir = path.join(runDir, 'agent');
-    const rows = await readFarmRows(agentDir, prints);
+    const rows = await readFarmRows(agentDir, prints, new Set(scenario.order));
     const summary = await readFile(path.join(agentDir, 'summary.json'), 'utf8').then((text) => JSON.parse(text) as Record<string, unknown>).catch(() => undefined);
+    const plan = await readFile(path.join(runDir, PLAN_FILE), 'utf8').then((text) => JSON.parse(text) as ScriptedRunPlan).catch(() => undefined);
 
     let timings: RunTimings;
     let timingsFrom: RescoreResult['timingsFrom'];
@@ -554,7 +628,7 @@ export async function rescoreRun(runDir: string, options: { baselineFile?: strin
         runDir, files: { report: 'report-rescored.html', scorecard: 'scorecard-rescored.json' },
         app: old.tags.app as BenchApp, backend: old.tags.backend as Backend, scenario, folder, results, rows,
         agent: { logDirectory: agentDir, ...(summary ? { summary } : {}) },
-        timings, leak: old.leak, offlineCheck, tags: old.tags,
+        timings, leak: old.leak, offlineCheck, tags: old.tags, ...(plan ? { plan } : {}),
         baselineFile: options.baselineFile ?? BASELINE_FILE,
         ...(options.recordingsDir ? { recordingsDir: options.recordingsDir } : {}),
         ...(offlinePassRate !== undefined ? { offlinePassRate } : {}),

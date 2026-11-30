@@ -117,6 +117,17 @@ const insideBox = (point: { x: number; y: number }, box: BenchBox) =>
     point.x >= box[0] && point.x <= box[0] + box[2] && point.y >= box[1] && point.y <= box[1] + box[3];
 const EXPECT_FIELDS = ['isAd', 'shop', 'noControls', 'progress', 'decision', 'reelId', 'translated', 'handle', 'following', 'keyboard'] as const satisfies ReadonlyArray<keyof BenchExpect>;
 
+/** Levenshtein distance (characters added, dropped or changed). */
+export function editDistance(a: string, b: string): number {
+    let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i++) {
+        const row = [i];
+        for (let j = 1; j <= b.length; j++) row[j] = Math.min(previous[j]! + 1, row[j - 1]! + 1, previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+        previous = row;
+    }
+    return previous[b.length]!;
+}
+
 /**
  * Compares the detectors' answers (`got`, as prefillLabels gives them) with a
  * screen's labels. Controls no detector reads are left out (`unchecked`);
@@ -176,6 +187,12 @@ export function compareLabels(
         if (field === 'progress') {
             const pass = typeof value === 'number' && Math.abs(value - (expected as number)) <= PROGRESS_TOLERANCE;
             checks.push({ field: 'expect.progress', detector, expected, got: value, pass, ...(typeof value === 'number' ? { detail: `tolerance ${PROGRESS_TOLERANCE}` } : {}) });
+            continue;
+        }
+        if (field === 'handle') {
+            // Messages only: OCR may add, drop or change one character (cleanHandle in creator-profile.ts).
+            const distance = typeof value === 'string' ? editDistance(value, expected as string) : Infinity;
+            checks.push({ field: 'expect.handle', detector, expected, got: value, pass: distance <= 1, ...(distance === 1 ? { detail: 'one character off (OCR)' } : {}) });
             continue;
         }
         checks.push({ field: `expect.${field}`, detector, expected, got: value, pass: value === expected });

@@ -35,6 +35,7 @@ export const METRIC_RULES: Record<string, { label: string; better: 'higher' | 'l
     swipePageRate: { label: 'Swipes that paged', better: 'higher', tolerance: 0 },
     typedExactRate: { label: 'Typed text exact', better: 'higher', tolerance: 0 },
     decisionMatchRate: { label: 'Decisions match the labels', better: 'higher', tolerance: 0 },
+    plannedActionsDoneRate: { label: 'Planned actions done', better: 'higher', tolerance: 0 },
     offlinePassRate: { label: 'Offline suite pass rate', better: 'higher', tolerance: 0 },
     realismPassed: { label: 'Realism checks passed', better: 'higher', tolerance: 0 },
     // Timings wobble from run to run: only a 50 % slowdown counts.

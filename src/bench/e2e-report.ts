@@ -10,6 +10,7 @@ import type { FingerSource } from './finger-reference.js';
 import { failureLines } from './compare.js';
 import type { ReplayGesture, ReplayResults } from './replay-results.js';
 import type { Scenario } from './scenario.js';
+import { ACTION_LABELS } from './action-plan.js';
 import { fingerPath, type Check, type CheckStatus, type Distribution, type Scorecard } from './scorecard.js';
 
 export interface RunTags {
@@ -199,6 +200,23 @@ ${summary('Finger 25–75 %', finger, quartiles)}
 ${swipeScatter(scorecard.swipes, scorecard.touch.fingerSwipes ?? [], box)}`;
 }
 
+/** Planned / done per action (scripted runs); not possible ones as info. */
+export function actionsSection(scorecard: Pick<Scorecard, 'actions'>): string {
+    const actions = scorecard.actions;
+    if (!actions) return '<h3>Actions planned / done</h3><p class="dim">No plan: the model decided (--model-decisions).</p>';
+    const rows = actions.map((entry) => {
+        const status: CheckStatus = !entry.planned ? 'info' : entry.done ? 'pass' : 'fail';
+        const planned = entry.planned ? `yes · ${escapeHtml(entry.screenId)}` : `not possible: ${escapeHtml(entry.notPossible)}`;
+        const done = entry.planned ? (entry.done ? 'done' : 'not done') : '–';
+        return `<tr class="${status === 'fail' ? 'bad' : ''}"><td>${escapeHtml(ACTION_LABELS[entry.action])}</td><td>${planned}</td><td>${done}${entry.detail ? `<div class="note">${escapeHtml(entry.detail)}</div>` : ''}</td><td>${pill(status)}</td></tr>`;
+    });
+    return `<h3>Actions planned / done</h3>
+<p class="dim">The scripted plan: each kind of action once where the screens allow it. "Not possible" is shown only; it never fails the run.</p>
+<table><thead><tr><th>Action</th><th>Planned</th><th>Done</th><th></th></tr></thead><tbody>
+${rows.join('\n')}
+</tbody></table>`;
+}
+
 /** The gestures no farm touch explains (a person's finger): listed, never scored. */
 function notFromFarmSection(scorecard: Scorecard): string {
     const match = scorecard.touchMatch;
@@ -326,6 +344,8 @@ ${results.visits.map((_, index) => screenPanel(input, index)).join('\n')}
 
 <h2>Scorecard</h2>
 ${checksTable(scorecard.checks)}
+
+${actionsSection(scorecard)}
 
 <h3>Taps</h3>
 <div class="scroll"><table><thead><tr><th>#</th><th>Screen</th><th>Button</th><th>Where (pt)</th><th>Result</th><th>Miss (pt)</th><th>From centre (pt)</th><th>Replay did</th></tr></thead><tbody>

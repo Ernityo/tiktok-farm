@@ -220,6 +220,98 @@ tap nothing there:
   "Publicité" tag (`pickCreatorName` in `src/tiktok/creator-profile.ts`), so these have no
   `profile` button.
 
+## TikTok comment sheet and creator profile (still missing)
+
+`bench:e2e` plans a TikTok comment (typing) and a follow from the creator's profile only when these
+screens exist at the phone's size (828 × 1792) and are confirmed. None exist yet: no TikTok comment
+sheet anywhere in the repo, and the creator profiles in `test/fixtures/tiktok-profile/` are
+500 pixels wide, so they are "computer test only". Until then the run's plan says *not possible* for
+those two actions. TikTok's comment code (`src/tiktok/comment.ts`) is also **not confirmed** on a
+real screenshot: the placeholder text ("Ajouter un commentaire...") and the red send button are
+assumptions that these screenshots will check.
+
+**Five screenshots**, all on the iPhone XR, in the TikTok app, on the account the farm uses:
+
+| # | Id to give it | Kind (`screen`) | What is on screen |
+|---|---|---|---|
+| 1 | `tiktok-comment-sheet-empty` | `comment-sheet` | A video's comments open, the text box at the bottom still empty (no keyboard) |
+| 2 | `tiktok-keyboard-comment` | `keyboard` | The same, after tapping the text box: the keyboard is up, nothing typed |
+| 3 | `tiktok-comment-sheet-typed` | `comment-sheet` | The same, with `trop bien` typed in the box (not sent): the send button shows |
+| 4 | `tiktok-full-profile-not-following` | `creator-profile` | A creator's profile you don't follow: the big red **Suivre** button |
+| 5 | `tiktok-full-profile-following` | `creator-profile` | A creator's profile you already follow: **Message** and **Suivis** instead |
+
+**Taking them, click by click** (to take a screenshot on the XR: press the side button and the
+volume-up button at the same time, then let go):
+
+1. Open TikTok on the XR. You are on the **Pour toi** feed.
+2. On any video, tap the speech-bubble icon on the right (under the heart). The comments slide up.
+   Don't tap anything else. Take screenshot 1.
+3. Tap the grey box at the bottom that says something like *Ajouter un commentaire...*. The
+   keyboard opens. Take screenshot 2.
+4. Type `trop bien`. **Don't send it.** A coloured send button appears right of the box. Take
+   screenshot 3.
+5. Delete the text (hold the ⌫ key), then swipe the comments down to close them. Nothing was posted.
+6. On a video from someone you don't follow, tap the creator's name (the bold name at the bottom
+   left, above the caption). Their profile opens with a red **Suivre** button. **Don't tap Suivre.**
+   Take screenshot 4. Tap **<** at the top left to go back.
+7. Tap **Profil** (bottom right), then the number above **Suivis**, then any account in the list.
+   Its profile shows **Message** and **Suivis**. Take screenshot 5.
+8. Go back to the **Pour toi** feed and close TikTok.
+
+**Getting them onto the Mac**:
+
+1. On the XR, open **Photos**. Tap **Sélectionner** (top right), tap the five screenshots, then the
+   share button (square with an arrow, bottom left) → **AirDrop** → your Mac. Accept on the Mac if
+   it asks. They land in your **Downloads** folder as `IMG_….PNG`.
+   (No AirDrop? Plug the XR into the Mac, open **Finder**, click the iPhone in the sidebar… or use the
+   **Photos** app on the Mac → **Import**.)
+2. In Finder, make a folder `.wda/tiktok-new` inside the repo folder (press Cmd+Shift+. to see
+   folders starting with a dot), and move the five files there. Check they end in `.PNG`, not
+   `.HEIC`.
+3. Write down which file is which (open each one with the space bar in Finder).
+
+**Adding them** (in a Terminal, in the repo folder): make a file `.wda/tiktok-new/list.json` like
+this, with your file names:
+
+```json
+[
+  { "id": "tiktok-comment-sheet-empty", "file": ".wda/tiktok-new/IMG_0001.PNG", "screen": "comment-sheet" },
+  { "id": "tiktok-keyboard-comment", "file": ".wda/tiktok-new/IMG_0002.PNG", "screen": "keyboard" },
+  { "id": "tiktok-comment-sheet-typed", "file": ".wda/tiktok-new/IMG_0003.PNG", "screen": "comment-sheet" },
+  { "id": "tiktok-full-profile-not-following", "file": ".wda/tiktok-new/IMG_0004.PNG", "screen": "creator-profile" },
+  { "id": "tiktok-full-profile-following", "file": ".wda/tiktok-new/IMG_0005.PNG", "screen": "creator-profile" }
+]
+```
+
+then run `npm run bench:seed -- --files .wda/tiktok-new/list.json`. It prints the five ids as added.
+
+**Checking them on the dashboard** (Screens page, see below; the dashboard needs `npm run web`
+running). Filter the list on TikTok and *not confirmed*, then for each:
+
+- **`tiktok-comment-sheet-empty`**: a `textBox` box must cover the grey *Ajouter un commentaire...*
+  text (if there is none, the placeholder wasn't read: type `textBox` next to **Add a button**, click
+  it, and drag the box over the text). Under **What comes next on the phone**, **Add a link**:
+  *Swipe down* → `tiktok-full-feed-coconut`. **Confirm**.
+- **`tiktok-keyboard-comment`**: the `textBox` box as above if it found one; **Confirm**.
+- **`tiktok-comment-sheet-typed`**: a `send` box must sit on the send button. If there is none or
+  it is somewhere else, the farm wouldn't find TikTok's send button: add/move it, write in the note
+  what colour the button is, and tell Claude. **Confirm**.
+- **`tiktok-full-profile-not-following`**: boxes `follow` on **Suivre**, `video1` `video2` `video3`
+  on the first row of videos (they are prefilled when found). Add a button `back` and drag it over
+  the **<** at the top left (about x 9–49, y 50–90). Links: *Tap follow* →
+  `tiktok-full-profile-following`, *Back* → `tiktok-full-feed-cockroach`. *Already following this
+  creator?* must say no. **Confirm**.
+- **`tiktok-full-profile-following`**: the `back` box over **<** the same way, link *Back* →
+  `tiktok-full-feed-cockroach`, *Already following this creator?* must say yes. **Confirm**.
+- Finally open **`tiktok-full-feed-coconut`** and add a link *Tap comment* →
+  `tiktok-comment-sheet-empty`; open **`tiktok-full-feed-cockroach`** and add *Tap profile* →
+  `tiktok-full-profile-not-following`. (Changing a confirmed screen makes it unconfirmed: click
+  **Confirm** again on both.)
+
+Then `npm run bench:scenario -- --app tiktok` should list the sheet and both profiles as kept, and
+the next `bench:e2e` prints a plan with *Comment (typing): video 1 (tiktok-full-feed-coconut)* and
+*Follow from the profile: video 3 (tiktok-full-feed-cockroach)* (with the default `--seed 1`).
+
 ## Checking screens on the dashboard (Screens page)
 
 Open the dashboard and click **Screens** in the top bar (or go to `/screens`).

@@ -17,7 +17,7 @@ import { execFile } from 'node:child_process';
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { DEFAULT_FEED_SEED, feedOrder, type FeedOrder } from './feed-order.js';
+import { DEFAULT_FEED_SEED, feedOrder, feedRole, type FeedOrder } from './feed-order.js';
 import {
     BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, canReplay, fitsPhone, imagePath, loadManifest,
     type BenchApp, type BenchBox, type BenchManifest, type BenchScreen,
@@ -110,12 +110,49 @@ export interface ScenarioPlan {
     images: Array<{ from: string; to: string }>;
     /** Screens or links left out, and why. */
     skipped: string[];
+    /** Links the scenario added (inheritFeedSwipes), in words. */
+    added: string[];
 }
 
 const scenarioImage = (entry: BenchScreen) => `images/${entry.id}${path.extname(entry.image) || '.png'}`;
 
 function stamp(now: Date): string {
     return now.toISOString().replace(/[:.]/g, '-').replace(/Z$/, '');
+}
+
+/**
+ * A screen reached from a video by a button (its liked version) is the same
+ * video in another state: in the real app, swiping on it goes to the next (or
+ * previous) video of the feed. It isn't in the swipe order, so without a link
+ * Farm Bench would leave it on screen ("end"): it gets the swipeUp / swipeDown
+ * of the video it was reached from, unless it has its own. Profiles, comment
+ * sheets and keyboards are left alone (their own links say how to leave them).
+ * Changes `screens` in place; returns what was added.
+ */
+export function inheritFeedSwipes(screens: ScenarioScreen[], order: readonly string[]): Array<{ id: string; next: Record<string, string> }> {
+    const byId = new Map(screens.map((screen) => [screen.id, screen]));
+    const inOrder = new Set(order);
+    const added = new Map<string, Record<string, string>>();
+    const queue = order.map((id, index) => ({ id, up: order[index + 1], down: index > 0 ? order[index - 1] : undefined }));
+    const seen = new Set(order);
+    while (queue.length) {
+        const { id, up, down } = queue.shift()!;
+        for (const [action, target] of Object.entries(byId.get(id)?.next ?? {})) {
+            const screen = byId.get(target);
+            if (action === 'swipeUp' || action === 'swipeDown' || !screen || inOrder.has(target) || seen.has(target)) continue;
+            if (feedRole({ id: screen.id, screen: screen.screen, ...(screen.decision ? { decision: screen.decision } : {}) }) === 'linked-only') continue;
+            seen.add(target);
+            const extra: Record<string, string> = {};
+            if (up && !screen.next.swipeUp) extra.swipeUp = up;
+            if (down && !screen.next.swipeDown) extra.swipeDown = down;
+            if (Object.keys(extra).length) {
+                Object.assign(screen.next, extra);
+                added.set(target, extra);
+            }
+            queue.push({ id: target, up: screen.next.swipeUp, down: screen.next.swipeDown });
+        }
+    }
+    return [...added].map(([id, next]) => ({ id, next }));
 }
 
 /** Picks the screens and writes the scenario description. Pure: nothing is read or written. Throws when nothing is left. */
@@ -160,6 +197,7 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
     if (options.order === 'feed') {
         feed = feedOrder(chosen.map((entry) => ({
             id: entry.id, screen: entry.screen, decision: entry.expect.decision, isAd: entry.expect.isAd, next: entry.next,
+            ...(entry.expect.reelId ? { reelId: entry.expect.reelId } : {}),
         })), options.seed ?? DEFAULT_FEED_SEED);
         if (!feed.order.length) throw new Error('No screen to swipe to in a feed order (only profiles, comment sheets or linked screens)');
         for (const { id, why } of feed.dropped) skipped.push(`${id}: ${why}`);
@@ -210,6 +248,10 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
         return screen;
     });
 
+    const order = feed ? feed.order : screens.map((screen) => screen.id);
+    const added = inheritFeedSwipes(screens, order)
+        .map(({ id, next }) => `${id}: ${Object.entries(next).map(([action, target]) => `${action} → ${target}`).join(', ')} (swipes on like the video it is a state of)`);
+
     for (const [id] of Object.entries(options.frames ?? {})) {
         if (!inScenario.has(id)) throw new Error(`Frames are given for ${id}, which is not in the scenario`);
     }
@@ -228,12 +270,13 @@ export function planScenario(manifest: BenchManifest, options: ScenarioOptions =
             createdAt: now.toISOString(),
             device: { model: 'iphone-xr', width: xr.width, height: xr.height, scale: xr.scale },
             start,
-            order: feed ? feed.order : screens.map((screen) => screen.id),
+            order,
             screens,
             verifiedOnly: !options.allowUnverified,
         },
         images: [...images].map(([to, from]) => ({ from, to })),
         skipped,
+        added,
     };
 }
 
@@ -417,6 +460,7 @@ async function main(): Promise<void> {
     console.log(`Written to ${result.folder}`);
     if (!result.scenario.verifiedOnly) console.log('Includes unconfirmed screens: a dry run only.');
     if (result.skipped.length) console.log(`Left out:\n- ${result.skipped.join('\n- ')}`);
+    if (result.added.length) console.log(`Links added:\n- ${result.added.join('\n- ')}`);
     const udid = option('--udid');
     if (udid) {
         console.log('\nTo push it to the phone (not run here):');

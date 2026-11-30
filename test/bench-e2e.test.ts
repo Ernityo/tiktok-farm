@@ -123,6 +123,9 @@ function fakes(images: Record<string, Buffer>, { comment = 'So', clockStart = Da
         } as unknown as AppContext);
         assert.equal(params.bundleId, 'com.example.farmbench');
         assert.equal(params.decisions.kind, 'scripted');
+        // The scripted plan is carried out as given; nothing in these screens follows.
+        assert.equal(params.exactPlan, true);
+        assert.equal(params.follows, 0);
         await context.screenshot();
         touchClock = fixtureStart + 4150;
         await context.touch.perform([{ type: 'pointerMove', duration: 0, x: 384, y: 471.5 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]);
@@ -132,7 +135,7 @@ function fakes(images: Record<string, Buffer>, { comment = 'So', clockStart = Da
         await writeFile(path.join(params.logDirectory, '0001.png'), images['tiktok-feed-1']!);
         await writeFile(path.join(params.logDirectory, '0002.png'), images['tiktok-feed-1-liked']!);
         const rows = [
-            { video: 1, plan: { watch: 'short' }, decision: { by: 'model' }, frame: { file: '0001.png', grabMs: 120 } },
+            { video: 1, plan: { watch: 'short' }, decision: { by: 'model' }, frame: { file: '0001.png', grabMs: 120 }, liked: true },
             { video: 2, plan: { watch: 'full' }, decision: { by: 'model' }, frame: { file: '0002.png', grabMs: 140 }, commented: { text: comment, verified: true } },
         ];
         await writeFile(path.join(params.logDirectory, 'decisions.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
@@ -192,6 +195,14 @@ test('bench:e2e pushes, launches, runs the farm session, pulls, scores and write
     assert.deepEqual(scorecard.touchMatch.farmGestures, [0, 1]);
     assert.deepEqual(scorecard.touchMatch.notFromFarm, []);
     assert.ok(logs.some((line) => line.startsWith('swipe order (feed order, seed 1') && line.includes('1. tiktok-feed-1 (feed)')), logs.join('\n'));
+    // The plan: a like on the only video; the rest not possible with these screens, shown as info.
+    assert.ok(logs.some((line) => line.startsWith('plan (scripted') && line.includes('Like: video 1 (tiktok-feed-1)')), logs.join('\n'));
+    assert.deepEqual(scorecard.actions!.map((entry) => [entry.action, entry.planned, entry.done]), [
+        ['like', true, true], ['save', false, false], ['follow-plus', false, false], ['follow-profile', false, false], ['comment', false, false],
+    ]);
+    assert.equal(scorecard.checks.find((check) => check.id === 'planned-actions')!.status, 'pass');
+    const plan = JSON.parse(await readFile(path.join(result.runDir, 'plan.json'), 'utf8'));
+    assert.equal(plan.actions[0].screenId, 'tiktok-feed-1');
     const timings = JSON.parse(await readFile(path.join(result.runDir, 'timings.json'), 'utf8'));
     assert.equal(timings.touches.length, 2);
     assert.equal(timings.touches[1].travelPt, 350.1);
@@ -204,6 +215,8 @@ test('bench:e2e pushes, launches, runs the farm session, pulls, scores and write
     assert.match(html, /abc123def456/);
     assert.match(html, /drawings hidden from captures: <b>yes<\/b>/);
     assert.match(html, /data:image\/jpeg;base64,/);
+    assert.match(html, /Actions planned \/ done/);
+    assert.match(html, /not possible: /);
     assert.ok(result.baselineUpdated);
     const baseline = JSON.parse(await readFile(baselineFile, 'utf8'));
     assert.equal(baseline.entries['tiktok/wda'].metrics.tapHitRate, 1);
@@ -268,7 +281,7 @@ test('--model-decisions needs an OpenRouter key', async () => {
 test('command line options and defaults', () => {
     const options = parseE2eArgs(['--udid', UDID]);
     assert.deepEqual(options, {
-        udid: UDID, app: 'tiktok', allowUnverified: false, backend: 'wda', videos: 6, modelDecisions: false, updateBaseline: false,
+        udid: UDID, app: 'tiktok', allowUnverified: false, backend: 'wda', videos: 10, modelDecisions: false, updateBaseline: false,
         drawings: 'hidden', boxes: false,
     });
     const full = parseE2eArgs(['--udid', UDID, '--app', 'instagram', '--ids', 'a, b', '--backend', 'ble', '--videos', '3', '--model-decisions', '--drawings', 'visible']);
@@ -295,6 +308,29 @@ test('BenchRecorder times captures and touches and keeps where each touch went d
     assert.deepEqual(recorder.captureTimings, [{ startedAt: 1010, endedAt: 1020 }]);
     assert.deepEqual(recorder.touches, [{ startedAt: 1030, endedAt: 1040, first: { x: 10, y: 20 }, points: [{ x: 10, y: 20 }], travelPt: 0 }]);
     assert.equal(recorder.captures.length, 1);
+});
+
+test('BenchRecorder times the comment flow\'s typing as one tap on the text box', async () => {
+    let now = 1000;
+    const recorder = new BenchRecorder(() => (now += 10));
+    const typed: string[] = [];
+    const remote = {
+        udid: 'u',
+        async typeText(_udid: string, text: string) {
+            typed.push(text);
+            return { text, keystrokes: text.length, typos: 0, durationMs: 1, wpm: 40 };
+        },
+        name() {
+            return this.udid;
+        },
+    };
+    const context = recorder.wrap({ screenshot: async () => Buffer.from('x'), touch: { udid: 'u', perform: async () => undefined }, remoteControl: remote } as unknown as AppContext);
+    const report = await context.remoteControl.typeText('u', 'trop bien', { field: { x: 160, y: 838 } });
+    assert.equal(report.text, 'trop bien');
+    assert.deepEqual(typed, ['trop bien']);
+    assert.deepEqual(recorder.touches, [{ startedAt: 1010, endedAt: 1020, typing: true, first: { x: 160, y: 838 }, points: [{ x: 160, y: 838 }], travelPt: 0 }]);
+    // Everything else on the remote control is the original, bound to it.
+    assert.equal((context.remoteControl as unknown as typeof remote).name(), 'u');
 });
 
 test('phone details, patch hash and agent:bench summary lines', async () => {
