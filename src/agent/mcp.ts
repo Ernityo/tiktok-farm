@@ -22,7 +22,8 @@ import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
 import type { Niche } from '../tiktok/niche.js';
 import { SWIPE_STYLES } from '../devices/swipe-profiles.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
-import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
+import { RegistryRemoteControl } from '../devices/registry-remote.js';
+import { WdaRemoteControl } from '../devices/wda-remote.js';
 import { MAX_TYPING_LENGTH } from '../devices/typing.js';
 import { closeExplore, exploreContext, look, saveScreenshot, swipe, tap } from './explore.js';
 
@@ -221,7 +222,7 @@ server.registerTool('doomscroll_stop', {
     return { content: [{ type: 'text' as const, text: summaryText(summary) }] };
 });
 
-const remotes = new RegistryWdaRemoteControl();
+const remotes = new RegistryRemoteControl();
 
 server.registerTool('type_text', {
     title: 'Type text on the phone',
@@ -242,9 +243,8 @@ server.registerTool('type_text', {
     if (session) return failure('A doomscroll session is running on the phone; call doomscroll_stop first');
     try {
         const device = resolveDevice(await loadRegisteredDevices(), udid);
-        const remote = await remotes.control(device.udid);
         const field = field_x !== undefined && field_y !== undefined ? { x: field_x, y: field_y } : undefined;
-        const report = await remote.typeText(device.udid, text, { field, wpm, typoRate: typo_rate });
+        const report = await remotes.typeText(device.udid, text, { field, wpm, typoRate: typo_rate });
         const seconds = (report.durationMs / 1000).toFixed(1);
         return {
             content: [{
@@ -306,6 +306,7 @@ server.registerTool('unlock_phone', {
     try {
         const device = resolveDevice(await loadRegisteredDevices(), udid);
         const remote = await remotes.control(device.udid);
+        if (!(remote instanceof WdaRemoteControl)) return failure('Unlocking needs WDA; this is a BLE phone: unlock it by hand');
         if (!await remote.isLocked(device.udid)) {
             return { content: [{ type: 'text' as const, text: `${device.name.trim() || device.udid} is already unlocked` }] };
         }

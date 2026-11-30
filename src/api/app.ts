@@ -10,7 +10,7 @@ import path from 'node:path';
 import { discoverConnectedDevices } from '../devices/discovery.js';
 import { loadRegisteredDevices, mutateRegisteredDevices, saveRegisteredDevices, redactDevice, validatePhonePorts, PASSCODE_PATTERN, type RegisteredDevice } from '../devices/registry.js';
 import { LastFrameStore, sharedLastFrameStore } from '../devices/last-frame.js';
-import { RegistryWdaRemoteControl } from '../devices/registry-remote.js';
+import { RegistryRemoteControl } from '../devices/registry-remote.js';
 import { imageMimeType } from '../devices/screen-capture.js';
 import type { RemoteControl } from '../devices/wda-remote.js';
 import { registerBenchScreenRoutes } from './bench-screens-routes.js';
@@ -30,7 +30,7 @@ export interface CreateAppOptions {
     authProvider?: AuthProvider | null;
     dashboardTheme?: DashboardTheme;
     registrations?: DeviceRegistrationManager;
-    /** Phone access for the dashboard; tests pass a stub. Default: a RegistryWdaRemoteControl. */
+    /** Phone access for the dashboard; tests pass a stub. Default: a RegistryRemoteControl (WDA or BLE per devices.json controlBackend). */
     remote?: RemoteControl & { forget(udid: string): void };
     /** Where the last frame of each phone is read from. Default: the store every capture writes to. */
     lastFrames?: LastFrameStore;
@@ -181,7 +181,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         });
     }
 
-    const remote = options.remote ?? new RegistryWdaRemoteControl();
+    const remote = options.remote ?? new RegistryRemoteControl();
     const lastFrames = options.lastFrames ?? sharedLastFrameStore()
         ?? new LastFrameStore({ directory: path.resolve('.wda/last-frame') });
     const logoutPath = options.authProvider?.logoutPath;

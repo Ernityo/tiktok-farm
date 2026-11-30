@@ -1,0 +1,970 @@
+// BleRemoteControl: drives a phone with the ESP32 BLE HID mouse + AssistiveTouch, with WebDriverAgent fully
+// stopped (docs/control-hardening-and-ble-plan.md step 2.5, docs/ble-backend.md). It implements the same
+// RemoteControl interface as WdaRemoteControl (tap / swipe / type through performAction, captureScreen,
+// getScreenInfo) plus the extras flows use: touch(udid) (play humanize.ts pointer actions), typeText, tap,
+// doubleTap, longPress, swipe, and app launch / activate / terminate over CoreDevice (devicectl).
+//
+// How a gesture becomes mouse reports
+// -----------------------------------
+// Every gesture is a list of humanize.ts PointerActions (the same lists WDA plays), split into strokes: the
+// moves/pauses with the button up, then one pointerDown .. pointerUp.
+// - pointerMove, button up: a curved glide (pointer-planner.ts planPointerMove), dead-reckoned.
+// - pointerDown: the verify/press policy below, settle 80-140 ms, link health check, press.
+// - pause / pointerMove, button down: the down phase is resampled on the link's report clock and replayed as
+//   relative reports (a press-drag: AssistiveTouch turns a held button + movement into a finger drag).
+// - pointerUp: release, settle 60-100 ms.
+// So a swipe is: glide to the start -> settle -> press -> drag along the humanSwipe / swipe-profile path ->
+// release (still moving: the finger lifts mid-flick) -> settle.
+//
+// Verify / press policy (when to pay for a CoreDevice frame, ~0.5-1.5 s each)
+// ---------------------------------------------------------------------------
+// The pointer estimate carries an uncertainty, in points, that grows with every dead-reckoned move
+// (driftBasePt + driftPerPt x distance per glide, dragDriftPerPt x length per drag; measured: up to 6.4 pt per
+// move) and drops to syncedUncertaintyPt after the pointer is seen in a frame. Before a press, a frame is grabbed
+// (CoreDevice, the only capture that draws the pointer) when any of these holds:
+// - the position is lost (link opened / reconnected / a report dropped) - always;
+// - uncertainty > the press's tolerance (pressTolerancePt for taps, keyTolerancePt for keys,
+//   swipeTolerancePt for a swipe's start);
+// - movesSinceSync >= maxMovesWithoutSync;
+// - verifyEveryPress (ble:tap-check).
+// After the frame: re-sync, and if the pointer is > correctionThresholdPt (2 pt) off the target, make a small
+// corrective move (measured: <= 0.8 pt after one). A pointer that is not found is woken (iOS hides an idle one)
+// with a tiny out-and-back nudge and looked for again. Still not found: if the position is lost, fail
+// (cursor-lost); otherwise press on dead reckoning only while uncertainty <= blindPressLimitPt.
+// Never homes inside apps: homing (planSpringBoardHoming) only runs from relocate({ onSpringBoard: true }), when
+// the caller states the phone is on the Home screen and visual relocation failed.
+//
+// Link errors: a BleLinkError (recovered hiccup, nothing pressed) re-runs the stroke via link.runGesture (with a
+// visual relocation first, as the position is then lost); BlePressUncertainError is never retried and surfaces
+// as BleRemoteError kind 'press-uncertain'; BleLinkDownError surfaces as kind 'link-down' and drops the link so
+// the next call reopens it.
+//
+// Captures: captureScreen / getScreenshot (UI state, keyboard matching) come from DVT, which never draws the
+// pointer, so flows and keyboard templates see the same clean frames as on WDA phones. Pointer frames come from
+// CoreDevice. Neither needs WDA. The serial port is opened on the first input and closed after idleCloseMs
+// without input, so a dashboard process taking frames never holds it.
+
+import { setTimeout as delay } from 'node:timers/promises';
+
+import sharp from 'sharp';
+
+import { DevicectlApps, type DevicectlRunner } from '../devicectl.js';
+import type { Point, PointerAction, Random } from '../humanize.js';
+import { ScreenCapture } from '../screen-capture.js';
+import { ScreenKeyboard } from '../screen-keyboard.js';
+import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
+import {
+    planTouchGesture,
+    RemoteDeviceError,
+    type PhoneTouch,
+    type RemoteAction,
+    type RemoteControl,
+    type ScreenInfo,
+    type ScreenSize,
+} from '../wda-remote.js';
+import { CursorTracker, type CursorObservation, type PressCorrection, type VerifyOptions } from './cursor-tracker.js';
+import {
+    DEFAULT_BLE_CALIBRATION,
+    executePointerPlan,
+    idealReportFor,
+    nearestReachable,
+    planPointerMove,
+    planSpringBoardHoming,
+    reportDisplacement,
+    resolveCalibration,
+    type BleCalibration,
+    type PointerLink,
+    type ResolvedBleCalibration,
+    type ScreenBounds,
+} from './pointer-planner.js';
+import { BleLinkDownError, BleLinkError, BlePressUncertainError, openBleSerialLink } from './serial-link.js';
+
+// ---- injectable parts
+
+/** The part of BleSerialLink the remote uses (a fake in tests). */
+export interface BleLink extends PointerLink {
+    buttonDown(): Promise<void>;
+    buttonUp(): Promise<void>;
+    preClickCheck(): Promise<boolean>;
+    runGesture<T>(fn: () => Promise<T>, tries?: number): Promise<T>;
+    close(options?: { release?: boolean }): Promise<void>;
+}
+
+/** One screen frame source (ScreenCapture, or a fake). */
+export interface FrameGrabber {
+    grab(): Promise<Buffer>;
+    close(): void;
+}
+
+/** The part of CursorTracker the remote uses. */
+export interface PointerTracker {
+    readonly position: Point | null;
+    readonly lost: boolean;
+    predict(p: Point): void;
+    reset(): void;
+    observe(png: Buffer): Promise<CursorObservation>;
+    correctionTo(target: Point, options?: VerifyOptions): PressCorrection;
+}
+
+/** The AssistiveTouch pointer's look (devices.json blePointer). */
+export interface BlePointerLook {
+    radiusPt: number;
+    border?: { color: [number, number, number]; widthPt?: number; tolerance?: number };
+}
+
+export interface BleVerifyPolicy {
+    /** Largest acceptable pointer uncertainty before a plain tap, points (buttons are >= ~28 pt). */
+    pressTolerancePt: number;
+    /** ... before a key press while typing (keys are ~31 x 42 pt). */
+    keyTolerancePt: number;
+    /** ... before the press that starts a swipe. */
+    swipeTolerancePt: number;
+    /** After a frame, correct when the pointer is farther than this from the target, points. */
+    correctionThresholdPt: number;
+    /** Grab a frame after this many dead-reckoned moves even if the uncertainty looks fine. */
+    maxMovesWithoutSync: number;
+    /** Uncertainty added per glide, points, plus driftPerPt per point travelled. */
+    driftBasePt: number;
+    driftPerPt: number;
+    /** Uncertainty added per point dragged (drag reports are bigger and less predictable). */
+    dragDriftPerPt: number;
+    /** Uncertainty right after the pointer was seen in a frame. */
+    syncedUncertaintyPt: number;
+    /** Pointer not found but the position is not lost: still press when the uncertainty is at most this. */
+    blindPressLimitPt: number;
+    /** Wait between the last report and a pointer frame, ms. */
+    grabSettleMs: number;
+    /** Wait after a wake nudge before a frame, ms (iOS fades the pointer back in). */
+    wakeSettleMs: number;
+    /** No report for this long: the pointer may be hidden, nudge it before a frame. */
+    wakeIdleMs: number;
+    /** Grab a frame before every press (slow; ble:tap-check). */
+    verifyEveryPress: boolean;
+    /** Largest drag report (vector length, units). Default: the calibration's maxStep (linear range, ~1170 pt/s
+     * at 17 ms per report). Higher = faster flicks but iOS's gain is then unmeasured: re-sync after. */
+    dragMaxStep?: number;
+}
+
+export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
+    pressTolerancePt: 6,
+    keyTolerancePt: 8,
+    swipeTolerancePt: 15,
+    correctionThresholdPt: 2,
+    maxMovesWithoutSync: 6,
+    driftBasePt: 2,
+    driftPerPt: 0.01,
+    dragDriftPerPt: 0.05,
+    syncedUncertaintyPt: 1,
+    blindPressLimitPt: 10,
+    grabSettleMs: 250,
+    wakeSettleMs: 400,
+    wakeIdleMs: 1500,
+    verifyEveryPress: false,
+};
+
+export type BleRemoteErrorKind = 'press-uncertain' | 'link-down' | 'link-unstable' | 'cursor-lost' | 'unsupported';
+
+/** A RemoteDeviceError with the BLE failure kind; `cause` is the serial-link error when there is one. */
+export class BleRemoteError extends RemoteDeviceError {
+    constructor(readonly kind: BleRemoteErrorKind, message: string, options?: { cause?: unknown }) {
+        super(message, options);
+        this.name = 'BleRemoteError';
+    }
+}
+
+export interface BleRemoteStats {
+    strokes: number;
+    presses: number;
+    /** Pointer frames grabbed / pointer found and re-synced / corrective moves / wake nudges. */
+    grabs: number;
+    syncs: number;
+    corrections: number;
+    nudges: number;
+    /** Presses made without a fresh frame while one was due (pointer not visible). */
+    blindPresses: number;
+    relocations: number;
+    homings: number;
+    /** Strokes re-run after a recovered link hiccup. */
+    retries: number;
+}
+
+export interface BleRemoteControlOptions {
+    udid: string;
+    /** ESP32 serial port (devices.json bleSerialPort, else env BLE_SERIAL_PORT). */
+    serialPort?: string;
+    calibration?: BleCalibration;
+    pointer?: BlePointerLook;
+    policy?: Partial<BleVerifyPolicy>;
+    /** Screen in points; default: read off the first DVT frame. */
+    screen?: ScreenInfo;
+    /** Rounded-corner radius for the pointer bounds, points; default the calibration's homeX. */
+    cornerRadiusPt?: number;
+    /** Close the serial port after this long without input, ms (0 = keep it open). Default 20 s. */
+    idleCloseMs?: number;
+    openLink?: () => Promise<BleLink>;
+    /** CoreDevice frames (pointer drawn). */
+    pointerCapture?: FrameGrabber;
+    /** DVT frames (no pointer): UI state, keyboard matching. */
+    cleanCapture?: FrameGrabber & { grabLossless?(): Promise<Buffer> };
+    tracker?: PointerTracker;
+    devicectl?: DevicectlRunner;
+    random?: Random;
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+    log?: (message: string) => void;
+}
+
+interface Stroke {
+    /** Moves and pauses with the button up, before the press. */
+    lead: PointerAction[];
+    /** pointerDown .. pointerUp (inclusive); undefined for trailing moves with no press. */
+    down?: PointerAction[];
+}
+
+/** Splits pointer actions into strokes (one press each). A pointerDown without its pointerUp is closed. */
+export function splitStrokes(actions: readonly PointerAction[]): Stroke[] {
+    const strokes: Stroke[] = [];
+    let current: Stroke = { lead: [] };
+    for (const action of actions) {
+        if (current.down) {
+            current.down.push(action);
+            if (action.type === 'pointerUp') {
+                strokes.push(current);
+                current = { lead: [] };
+            }
+        } else if (action.type === 'pointerDown') {
+            current.down = [action];
+        } else if (action.type !== 'pointerUp') {
+            current.lead.push(action);
+        }
+    }
+    if (current.down) {
+        current.down.push({ type: 'pointerUp', button: 0 });
+        strokes.push(current);
+    } else if (current.lead.length) {
+        strokes.push(current);
+    }
+    return strokes;
+}
+
+/** Timed keyframes of a down phase: where the finger should be `t` ms after the press. */
+export function downPhaseKeyframes(down: readonly PointerAction[], start: Point): Array<Point & { t: number }> {
+    const frames: Array<Point & { t: number }> = [{ ...start, t: 0 }];
+    let t = 0;
+    let at = { ...start };
+    for (const action of down) {
+        if (action.type === 'pause') {
+            if (action.duration > 0) {
+                t += action.duration;
+                frames.push({ ...at, t });
+            }
+        } else if (action.type === 'pointerMove') {
+            t += Math.max(0, action.duration);
+            at = { x: action.x, y: action.y };
+            frames.push({ ...at, t });
+        }
+    }
+    return frames;
+}
+
+function keyframeAt(frames: ReadonlyArray<Point & { t: number }>, t: number): Point {
+    if (t <= frames[0]!.t) return { x: frames[0]!.x, y: frames[0]!.y };
+    for (let i = 1; i < frames.length; i += 1) {
+        const a = frames[i - 1]!;
+        const b = frames[i]!;
+        if (t <= b.t) {
+            const u = b.t === a.t ? 1 : (t - a.t) / (b.t - a.t);
+            return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+        }
+    }
+    const last = frames.at(-1)!;
+    return { x: last.x, y: last.y };
+}
+
+function pathLength(frames: ReadonlyArray<Point>): number {
+    let total = 0;
+    for (let i = 1; i < frames.length; i += 1) total += Math.hypot(frames[i]!.x - frames[i - 1]!.x, frames[i]!.y - frames[i - 1]!.y);
+    return total;
+}
+
+/**
+ * Integer report for one drag tick that moves about `want` points. Unlike glides (pointer-planner.ts), the minor
+ * component may be 1-3 units under the vector model (iOS scales the whole report by the vector-length gain), so
+ * a near-vertical swipe still carries small sideways components instead of axis-only reports. Null when the
+ * wanted move is below the smallest linear report.
+ */
+export function quantizeDragReport(cal: ResolvedBleCalibration, want: Point, maxStep: number): { dx: number; dy: number } | null {
+    const ideal = idealReportFor(cal, want);
+    let dx = Math.round(ideal.x);
+    let dy = Math.round(ideal.y);
+    const length = Math.hypot(dx, dy);
+    if (length > maxStep) {
+        const scale = maxStep / length;
+        dx = Math.trunc(ideal.x * scale);
+        dy = Math.trunc(ideal.y * scale);
+    }
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < cal.minStep) return null;
+    if (cal.gainModel === 'axis') {
+        if (Math.abs(dx) < cal.minStep) dx = 0;
+        if (Math.abs(dy) < cal.minStep) dy = 0;
+    }
+    return dx === 0 && dy === 0 ? null : { dx, dy };
+}
+
+function uniform(min: number, max: number, random: Random): number {
+    return min + random() * (max - min);
+}
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function validPoint(x: number, y: number, { width, height }: ScreenSize): boolean {
+    return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= width && y >= 0 && y <= height;
+}
+
+/** Points-per-pixel from a screenshot width: every 3x iPhone captures >= 1080 px wide, 2x ones <= 828. */
+export function screenInfoFromPixels(width: number, height: number): ScreenInfo {
+    const scale = width >= 1000 ? 3 : 2;
+    return { screenSize: { width: Math.round(width / scale), height: Math.round(height / scale) }, scale };
+}
+
+const UNSUPPORTED: Partial<Record<RemoteAction['type'], string>> = {
+    home: 'Home',
+    lock: 'Lock',
+    wake: 'Wake',
+    unlock: 'Unlock',
+    volumeUp: 'Volume up',
+    volumeDown: 'Volume down',
+};
+
+export class BleRemoteControl implements RemoteControl {
+    readonly deviceUdid: string;
+    readonly calibration: ResolvedBleCalibration;
+    readonly policy: BleVerifyPolicy;
+    readonly stats: BleRemoteStats = {
+        strokes: 0, presses: 0, grabs: 0, syncs: 0, corrections: 0, nudges: 0, blindPresses: 0, relocations: 0, homings: 0, retries: 0,
+    };
+    /** Pointer uncertainty, points (see the header). */
+    uncertaintyPt = Number.POSITIVE_INFINITY;
+    movesSinceSync = 0;
+
+    private readonly serialPort: string | undefined;
+    private readonly openLinkImpl: () => Promise<BleLink>;
+    private readonly pointerCapture: FrameGrabber;
+    private readonly cleanCapture: FrameGrabber & { grabLossless?(): Promise<Buffer> };
+    private trackerImpl: PointerTracker | undefined;
+    private readonly pointerLook: BlePointerLook | undefined;
+    private readonly apps: DevicectlApps;
+    private readonly random: Random;
+    private readonly sleep: (ms: number) => Promise<void>;
+    private readonly now: () => number;
+    private readonly log: (message: string) => void;
+    private readonly idleCloseMs: number;
+    private readonly cornerRadiusPt: number | undefined;
+    private screen: ScreenInfo | undefined;
+    private link: BleLink | undefined;
+    private opening: Promise<BleLink> | undefined;
+    private idleTimer: NodeJS.Timeout | undefined;
+    private lastReportAt = Number.NEGATIVE_INFINITY;
+    private queue: Promise<unknown> = Promise.resolve();
+
+    constructor(options: BleRemoteControlOptions) {
+        this.deviceUdid = options.udid;
+        this.calibration = resolveCalibration(options.calibration ?? DEFAULT_BLE_CALIBRATION);
+        this.policy = { ...DEFAULT_BLE_VERIFY_POLICY, ...options.policy };
+        this.serialPort = options.serialPort ?? process.env.BLE_SERIAL_PORT;
+        this.random = options.random ?? Math.random;
+        this.sleep = options.sleep ?? ((ms) => delay(ms).then(() => undefined));
+        this.now = options.now ?? Date.now;
+        this.log = options.log ?? ((message) => console.log(`[ble] ${message}`));
+        this.idleCloseMs = options.idleCloseMs ?? 20_000;
+        this.cornerRadiusPt = options.cornerRadiusPt;
+        this.screen = options.screen;
+        this.openLinkImpl = options.openLink ?? (() => openBleSerialLink(this.serialPort, { log: this.log }));
+        this.pointerCapture = options.pointerCapture
+            ?? new ScreenCapture(undefined, options.udid, { source: 'dvt', dvt: { service: 'coredevice' } });
+        this.cleanCapture = options.cleanCapture ?? ScreenCapture.fromDvt(options.udid);
+        this.pointerLook = options.pointer;
+        this.trackerImpl = options.tracker;
+        this.apps = new DevicectlApps(options.udid, options.devicectl);
+    }
+
+    /** The pointer estimate (built once the screen width is known: it sets the frames' px per point). */
+    get tracker(): PointerTracker {
+        this.trackerImpl ??= new CursorTracker({
+            screenWidthPt: this.screen?.screenSize.width ?? 414,
+            ...(this.pointerLook ? { radiusPt: this.pointerLook.radiusPt } : {}),
+            ...(this.pointerLook?.border ? { border: this.pointerLook.border } : {}),
+        });
+        return this.trackerImpl;
+    }
+
+    assertTarget(udid: string): void {
+        if (udid !== this.deviceUdid) throw new RemoteDeviceError('Remote control is not configured for this device');
+    }
+
+    // ---- screen
+
+    async getScreenInfo(udid: string): Promise<ScreenInfo> {
+        this.assertTarget(udid);
+        if (this.screen) return this.screen;
+        const frame = await this.cleanCapture.grab();
+        const { width, height } = await sharp(frame).metadata();
+        if (!width || !height) throw new RemoteDeviceError('Could not read the screen size from a DVT frame');
+        this.screen = screenInfoFromPixels(width, height);
+        return this.screen;
+    }
+
+    /** Lossless PNG without the pointer (DVT). */
+    async getScreenshot(udid: string): Promise<Buffer> {
+        this.assertTarget(udid);
+        return this.cleanCapture.grabLossless ? this.cleanCapture.grabLossless() : this.cleanCapture.grab();
+    }
+
+    /** The screen now, without the pointer (DVT): what flows read UI state from. */
+    async captureScreen(udid: string): Promise<Buffer> {
+        this.assertTarget(udid);
+        return this.cleanCapture.grab();
+    }
+
+    /** A CoreDevice frame (pointer drawn). Re-syncs the pointer estimate on the way when no gesture runs. */
+    async captureWithPointer(udid: string): Promise<{ frame: Buffer; observation?: CursorObservation }> {
+        await this.getScreenInfo(udid);
+        return this.exclusive(async () => {
+            const frame = await this.pointerCapture.grab();
+            this.stats.grabs += 1;
+            const observation = await this.tracker.observe(frame);
+            if (observation.resynced) this.markSynced();
+            return { frame, observation };
+        });
+    }
+
+    async getMjpegStream(udid: string): Promise<Response> {
+        this.assertTarget(udid);
+        throw new BleRemoteError('unsupported', 'A BLE phone has no WDA video stream; use frames (captureScreen) instead');
+    }
+
+    async isLocked(udid: string): Promise<boolean> {
+        this.assertTarget(udid);
+        throw new BleRemoteError('unsupported', 'Lock state needs WDA; a BLE phone has none. Unlock it by hand before automation');
+    }
+
+    // ---- input
+
+    async performAction(udid: string, action: RemoteAction): Promise<void> {
+        this.assertTarget(udid);
+        if (action.type === 'type') {
+            const field = action.x !== undefined && action.y !== undefined ? { x: action.x, y: action.y } : undefined;
+            await this.typeText(udid, action.text, { field, wpm: action.wpm, typoRate: action.typoRate });
+            return;
+        }
+        if (action.type === 'tap' || action.type === 'swipe') {
+            const screen = await this.getScreenInfo(udid);
+            const valid = action.type === 'tap'
+                ? validPoint(action.x, action.y, screen.screenSize)
+                : validPoint(action.startX, action.startY, screen.screenSize) && validPoint(action.endX, action.endY, screen.screenSize);
+            if (!valid) throw new RemoteDeviceError('Touch coordinates are outside the device screen');
+            const gesture = planTouchGesture(action, screen.screenSize, this.random);
+            const tolerancePt = action.type === 'tap' ? this.policy.pressTolerancePt : this.policy.swipeTolerancePt;
+            await this.exclusive(() => this.play(gesture.actions, { tolerancePt }));
+            return;
+        }
+        throw new BleRemoteError('unsupported', `${UNSUPPORTED[action.type] ?? action.type} needs a hardware button press; a BLE mouse can't press it (no WDA on this phone)`);
+    }
+
+    /** This device's touch screen for flows that plan their own gestures (src/tiktok/actions.ts). */
+    touch(udid: string): PhoneTouch {
+        this.assertTarget(udid);
+        return { udid, perform: (actions) => this.exclusive(() => this.play(actions, { tolerancePt: this.policy.pressTolerancePt })) };
+    }
+
+    /** One tap at (x, y), points. `humanize` varies the press length (same as WDA). */
+    async tap(udid: string, point: Point, options: { humanize?: boolean; tolerancePt?: number } = {}): Promise<void> {
+        await this.performGesture(udid, planTouchGesture({ type: 'tap', ...point, humanize: options.humanize }, await this.screenSize(udid), this.random).actions,
+            options.tolerancePt ?? this.policy.pressTolerancePt);
+    }
+
+    /** Two taps at the same spot within iOS's double-tap window (press 50-90 ms, 90-150 ms between). */
+    async doubleTap(udid: string, point: Point, options: { tolerancePt?: number } = {}): Promise<void> {
+        this.assertTarget(udid);
+        await this.screenSize(udid);
+        const target = this.reachable(point);
+        await this.exclusive(() => this.withLink(async (link) => {
+            await link.runGesture(async () => {
+                await this.glideTo(link, target);
+                await this.preparePress(link, target, options.tolerancePt ?? this.policy.pressTolerancePt);
+                await this.pressHold(link, uniform(50, 90, this.random));
+            });
+            // From here a press has landed: a link hiccup must not re-run the gesture (that would be a third tap).
+            try {
+                await this.sleep(uniform(90, 150, this.random));
+                await link.buttonDown();
+                this.stats.presses += 1;
+                await this.pressHold(link, uniform(50, 90, this.random));
+            } catch (error) {
+                if (error instanceof BleLinkError) throw new BlePressUncertainError(`double tap cut after the first tap: ${error.message}`);
+                throw error;
+            }
+            await this.sleep(uniform(60, 100, this.random));
+            this.scheduleIdleClose();
+        }));
+    }
+
+    /** Press and hold at (x, y): default hold 600-900 ms. */
+    async longPress(udid: string, point: Point, options: { holdMs?: number; tolerancePt?: number } = {}): Promise<void> {
+        const hold = Math.max(300, options.holdMs ?? uniform(600, 900, this.random));
+        await this.performGesture(udid, [
+            { type: 'pointerMove', duration: 0, x: point.x, y: point.y },
+            { type: 'pointerDown', button: 0 },
+            { type: 'pause', duration: Math.round(hold) },
+            { type: 'pointerUp', button: 0 },
+        ], options.tolerancePt ?? this.policy.pressTolerancePt);
+    }
+
+    /** Press-drag from `from` to `to` over ~durationMs (humanize like WDA: undefined = straight, 'path', 'full'). */
+    async swipe(udid: string, from: Point, to: Point, durationMs: number, options: { humanize?: 'path' | 'full' } = {}): Promise<void> {
+        const screen = await this.screenSize(udid);
+        const { actions } = planTouchGesture({
+            type: 'swipe', startX: from.x, startY: from.y, endX: to.x, endY: to.y, durationMs, humanize: options.humanize,
+        }, screen, this.random);
+        await this.performGesture(udid, actions, this.policy.swipeTolerancePt);
+    }
+
+    /**
+     * Types like WdaRemoteControl.typeText: opens the keyboard (tapping `field`), reads keys off DVT frames
+     * (no pointer in them) and taps each key with the mouse.
+     */
+    async typeText(udid: string, text: string, options: { field?: Point; wpm?: number; typoRate?: number } = {}): Promise<TypingReport> {
+        this.assertTarget(udid);
+        if (typeof text !== 'string' || !text.length) throw new RemoteDeviceError('Enter some text to type');
+        if (Array.from(text).length > MAX_TYPING_LENGTH) {
+            throw new RemoteDeviceError(`Text is too long to type (max ${MAX_TYPING_LENGTH} characters)`);
+        }
+        const { screenSize, scale } = await this.getScreenInfo(udid);
+        if (options.field && !validPoint(options.field.x, options.field.y, screenSize)) {
+            throw new RemoteDeviceError('Text field coordinates are outside the device screen');
+        }
+        return this.exclusive(async () => {
+            try {
+                const keyboard = new ScreenKeyboard({
+                    screenshot: () => this.getScreenshot(udid),
+                    scale,
+                    perform: (actions) => this.play(actions, { tolerancePt: this.policy.keyTolerancePt }),
+                });
+                await keyboard.open(options.field);
+                return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate });
+            } catch (error) {
+                if (error instanceof RemoteDeviceError) throw error;
+                throw new RemoteDeviceError(errorMessage(error));
+            }
+        });
+    }
+
+    /**
+     * Find the pointer again (wake nudge + full-frame search, twice). Only with `onSpringBoard: true` (the
+     * caller states the phone shows the Home screen) does it fall back to homing into the top-left corner.
+     */
+    async relocate(udid: string, options: { onSpringBoard?: boolean } = {}): Promise<Point> {
+        this.assertTarget(udid);
+        await this.screenSize(udid);
+        return this.exclusive(() => this.withLink(async (link) => {
+            await this.relocateOn(link, options.onSpringBoard === true);
+            this.scheduleIdleClose();
+            return this.tracker.position!;
+        }));
+    }
+
+    /** Glide the pointer to `target` and check it there (no press). For ble:tap-check's dry run. */
+    async moveTo(udid: string, target: Point, options: { verify?: boolean } = {}): Promise<{ predicted: Point; observation?: CursorObservation }> {
+        this.assertTarget(udid);
+        await this.screenSize(udid);
+        const point = this.reachable(target);
+        return this.exclusive(() => this.withLink(async (link) => {
+            await link.runGesture(() => this.glideTo(link, point));
+            const predicted = this.tracker.position!;
+            let observation: CursorObservation | undefined;
+            if (options.verify ?? true) {
+                await this.sleep(this.policy.grabSettleMs);
+                observation = await this.observeFrame();
+            }
+            this.scheduleIdleClose();
+            return { predicted, observation };
+        }));
+    }
+
+    // ---- apps (CoreDevice)
+
+    /** Cold start (terminates a running copy first). */
+    async launchApp(udid: string, bundleId: string): Promise<void> {
+        this.assertTarget(udid);
+        await this.apps.launchApp(bundleId);
+    }
+
+    /** Brings the app to the front, launching it if needed. */
+    async activateApp(udid: string, bundleId: string): Promise<void> {
+        this.assertTarget(udid);
+        await this.apps.activateApp(bundleId);
+    }
+
+    /** Closes the app; false when it wasn't running. */
+    async terminateApp(udid: string, bundleId: string): Promise<boolean> {
+        this.assertTarget(udid);
+        return this.apps.terminateApp(bundleId);
+    }
+
+    async openUrl(udid: string, url: string, options: { bundleId: string }): Promise<void> {
+        this.assertTarget(udid);
+        await this.apps.openUrl(options.bundleId, url);
+    }
+
+    /** Release the button, close the serial port and the capture helpers. */
+    async close(): Promise<void> {
+        if (this.idleTimer) clearTimeout(this.idleTimer);
+        await this.dropLink();
+        this.pointerCapture.close();
+        this.cleanCapture.close();
+    }
+
+    forget(): void {
+        void this.close();
+    }
+
+    // ---- internals
+
+    private async screenSize(udid: string): Promise<ScreenSize> {
+        return (await this.getScreenInfo(udid)).screenSize;
+    }
+
+    private bounds(): ScreenBounds {
+        const size = this.screen?.screenSize ?? { width: 414, height: 896 };
+        return { width: size.width, height: size.height, cornerRadius: Math.max(0, this.cornerRadiusPt ?? this.calibration.homeX) };
+    }
+
+    private reachable(p: Point): Point {
+        return nearestReachable(p, this.bounds(), 1);
+    }
+
+    private moveOptions(link: BleLink) {
+        return { random: this.random, reportIntervalMs: link.reportIntervalMs, bounds: this.bounds() };
+    }
+
+    private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+        const run = this.queue.then(fn, fn);
+        this.queue = run.catch(() => undefined);
+        return run;
+    }
+
+    private async performGesture(udid: string, actions: PointerAction[], tolerancePt: number): Promise<void> {
+        this.assertTarget(udid);
+        await this.screenSize(udid);
+        await this.exclusive(() => this.play(actions, { tolerancePt }));
+    }
+
+    /** Play pointer actions stroke by stroke; each stroke is retried on a recovered link hiccup. */
+    private async play(actions: readonly PointerAction[], options: { tolerancePt: number }): Promise<void> {
+        if (!this.screen) await this.getScreenInfo(this.deviceUdid);
+        await this.withLink(async (link) => {
+            for (const stroke of splitStrokes(actions)) {
+                let attempt = 0;
+                await link.runGesture(async () => {
+                    if (attempt++ > 0) this.stats.retries += 1;
+                    await this.playStroke(link, stroke, options.tolerancePt);
+                });
+            }
+        });
+        this.scheduleIdleClose();
+    }
+
+    private async playStroke(link: BleLink, stroke: Stroke, tolerancePt: number): Promise<void> {
+        this.stats.strokes += 1;
+        let target: Point | undefined;
+        for (const action of stroke.lead) {
+            if (action.type === 'pointerMove') {
+                target = this.reachable(action);
+                await this.glideTo(link, target);
+            } else if (action.type === 'pause' && action.duration > 0) {
+                await this.sleep(action.duration);
+            }
+        }
+        if (!stroke.down) return;
+        if (!target) {
+            await this.ensureKnown(link);
+            target = this.tracker.position!;
+        }
+        await this.preparePress(link, target, tolerancePt);
+        await this.dragAndRelease(link, stroke.down);
+    }
+
+    /** Verify (per the policy), settle 80-140 ms, health check, press. */
+    private async preparePress(link: BleLink, target: Point, tolerancePt: number): Promise<void> {
+        if (this.verifyDue(link, tolerancePt)) await this.verify(link, target);
+        await this.sleep(uniform(80, 140, this.random));
+        if (!(await link.preClickCheck())) {
+            throw new BleLinkError('link health check failed before the press (pointer position unknown)');
+        }
+        await link.buttonDown();
+        this.stats.presses += 1;
+    }
+
+    /** Hold (already pressed) then release twice (idempotent) so a press never outlives the tap. */
+    private async pressHold(link: BleLink, holdMs: number): Promise<void> {
+        try {
+            await this.sleep(holdMs);
+        } finally {
+            await link.buttonUp();
+        }
+    }
+
+    private verifyDue(link: BleLink, tolerancePt: number): boolean {
+        return this.policy.verifyEveryPress
+            || link.positionLost
+            || this.tracker.lost
+            || this.uncertaintyPt > tolerancePt
+            || this.movesSinceSync >= this.policy.maxMovesWithoutSync;
+    }
+
+    /** Grab a pointer frame, re-sync, correct toward `target` when > correctionThresholdPt off. */
+    private async verify(link: BleLink, target: Point): Promise<void> {
+        if (this.now() - this.lastReportAt > this.policy.wakeIdleMs) {
+            await this.wakeNudge(link);
+            await this.sleep(this.policy.wakeSettleMs);
+        } else {
+            await this.sleep(this.policy.grabSettleMs);
+        }
+        let observation = await this.observeFrame();
+        if (!observation.resynced) {
+            await this.wakeNudge(link);
+            await this.sleep(this.policy.wakeSettleMs);
+            observation = await this.observeFrame();
+        }
+        if (observation.resynced && !link.positionLost) {
+            const correction = this.tracker.correctionTo(target, {
+                tolerancePt: this.policy.correctionThresholdPt,
+                calibration: this.calibration,
+                moveOptions: this.moveOptions(link),
+            });
+            if (correction.needed && correction.plan) {
+                this.tracker.predict(await executePointerPlan(link, correction.plan, { sleep: this.sleep }));
+                this.lastReportAt = this.now();
+                this.uncertaintyPt = this.policy.syncedUncertaintyPt + 0.5;
+                this.stats.corrections += 1;
+            }
+            return;
+        }
+        if (link.positionLost || this.tracker.lost) {
+            throw new BleRemoteError('cursor-lost', 'The pointer position is unknown and the pointer was not found on screen; not pressing blind (no homing inside apps)');
+        }
+        if (this.uncertaintyPt <= this.policy.blindPressLimitPt) {
+            this.stats.blindPresses += 1;
+            this.log(`pointer not visible; pressing on dead reckoning (uncertainty ${this.uncertaintyPt.toFixed(1)} pt)`);
+            return;
+        }
+        throw new BleRemoteError('cursor-lost', `The pointer was not found on screen and dead reckoning is too uncertain (${this.uncertaintyPt.toFixed(1)} pt) to press`);
+    }
+
+    private async observeFrame(): Promise<CursorObservation> {
+        const frame = await this.pointerCapture.grab();
+        this.stats.grabs += 1;
+        const observation = await this.tracker.observe(frame);
+        if (observation.resynced) this.markSynced();
+        return observation;
+    }
+
+    private markSynced(): void {
+        this.uncertaintyPt = this.policy.syncedUncertaintyPt;
+        this.movesSinceSync = 0;
+        this.stats.syncs += 1;
+    }
+
+    /**
+     * Tiny out-and-back move that makes iOS show a hidden pointer: (6, 6) then (-4, -4) units, signs per axis
+     * toward the screen centre (net ~2 pt). Raw reports, so it works while the position is lost.
+     */
+    private async wakeNudge(link: BleLink): Promise<void> {
+        const pos = this.tracker.position;
+        const size = this.bounds();
+        const sx = pos ? (pos.x > size.width / 2 ? -1 : 1) : (this.random() < 0.5 ? -1 : 1);
+        const sy = pos ? (pos.y > size.height / 2 ? -1 : 1) : (this.random() < 0.5 ? -1 : 1);
+        const out = { dx: 6 * sx, dy: 6 * sy };
+        const back = { dx: -4 * sx, dy: -4 * sy };
+        await link.move(out.dx, out.dy);
+        await link.move(back.dx, back.dy);
+        this.lastReportAt = this.now();
+        this.stats.nudges += 1;
+        if (pos) {
+            const a = reportDisplacement(this.calibration, out.dx, out.dy);
+            const b = reportDisplacement(this.calibration, back.dx, back.dy);
+            this.tracker.predict({ x: pos.x + a.x + b.x, y: pos.y + a.y + b.y });
+        }
+    }
+
+    /** Relocate visually when the position is lost (never homes: that needs relocate({ onSpringBoard })). */
+    private async ensureKnown(link: BleLink): Promise<void> {
+        if (link.positionLost || this.tracker.lost) await this.relocateOn(link, false);
+    }
+
+    private async relocateOn(link: BleLink, onSpringBoard: boolean): Promise<void> {
+        this.stats.relocations += 1;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            await this.wakeNudge(link);
+            await this.sleep(this.policy.wakeSettleMs);
+            const observation = await this.observeFrame();
+            if (observation.resynced && !link.positionLost) return;
+        }
+        if (onSpringBoard) {
+            if (link.buttonState === 'down') await link.buttonUp();
+            const plan = planSpringBoardHoming(this.calibration, { random: this.random, reportIntervalMs: link.reportIntervalMs });
+            this.tracker.predict(await executePointerPlan(link, plan, { onSpringBoard: true, sleep: this.sleep }));
+            this.lastReportAt = this.now();
+            this.uncertaintyPt = 3;
+            this.movesSinceSync = 0;
+            this.stats.homings += 1;
+            this.log('pointer not found on screen: homed once into the top-left corner (Home screen)');
+            return;
+        }
+        throw new BleRemoteError('cursor-lost', 'Could not find the AssistiveTouch pointer on screen (woken twice). Check Pointer Control settings (devices.json blePointer), that the Developer Disk Image is mounted (CoreDevice frames), and that AssistiveTouch is on');
+    }
+
+    private async glideTo(link: BleLink, target: Point): Promise<void> {
+        await this.ensureKnown(link);
+        const from = this.tracker.position!;
+        const distance = Math.hypot(target.x - from.x, target.y - from.y);
+        if (distance <= 0.5) return;
+        const plan = planPointerMove(this.reachable(from), target, this.calibration, this.moveOptions(link));
+        this.tracker.predict(await executePointerPlan(link, plan, { sleep: this.sleep }));
+        this.lastReportAt = this.now();
+        this.uncertaintyPt += this.policy.driftBasePt + this.policy.driftPerPt * distance;
+        this.movesSinceSync += 1;
+    }
+
+    /** The button is down: replay the down phase on the report clock, then release and settle. */
+    private async dragAndRelease(link: BleLink, down: readonly PointerAction[]): Promise<void> {
+        const start = this.tracker.position!;
+        const frames = downPhaseKeyframes(down, start).map((f) => ({ ...this.reachable(f), t: f.t }));
+        frames[0] = { ...start, t: 0 };
+        const total = frames.at(-1)!.t;
+        const length = pathLength(frames);
+        let pred = { ...start };
+        try {
+            if (length < 0.5) {
+                if (total > 0) await this.sleep(total);
+            } else {
+                const maxStep = Math.min(127, this.policy.dragMaxStep ?? this.calibration.maxStep);
+                const perTickPt = Math.max(1, maxStep - this.calibration.offsetPt);
+                const interval = Math.max(1, link.reportIntervalMs);
+                const ticks = Math.max(1, Math.ceil(total / interval), Math.ceil(length / perTickPt));
+                const history: Array<{ dx: number; dy: number }> = [];
+                const send = async (want: Point): Promise<boolean> => {
+                    let report = quantizeDragReport(this.calibration, want, maxStep);
+                    if (!report) return false;
+                    report = this.varyDragReport(report, want, history, maxStep);
+                    await link.move(report.dx, report.dy);
+                    history.push(report);
+                    const d = reportDisplacement(this.calibration, report.dx, report.dy);
+                    pred = { x: pred.x + d.x, y: pred.y + d.y };
+                    return true;
+                };
+                for (let k = 1; k <= ticks; k += 1) {
+                    const ideal = keyframeAt(frames, (k * total) / ticks);
+                    const sent = await send({ x: ideal.x - pred.x, y: ideal.y - pred.y });
+                    if (!sent) await this.sleep(interval);
+                }
+                // Catch up the tail when reports were capped (a fast swipe) or rounded.
+                const end = frames.at(-1)!;
+                for (let extra = 0; extra < 6 && Math.hypot(end.x - pred.x, end.y - pred.y) > 2.5; extra += 1) {
+                    if (!(await send({ x: end.x - pred.x, y: end.y - pred.y }))) break;
+                }
+                this.tracker.predict(pred);
+                this.lastReportAt = this.now();
+                this.uncertaintyPt += this.policy.dragDriftPerPt * length;
+                this.movesSinceSync += 1;
+            }
+        } finally {
+            await link.buttonUp();
+        }
+        await this.sleep(uniform(60, 100, this.random));
+    }
+
+    /** Stealth rules for drag reports: never 3 identical in a row, never 3 axis-only in a row. */
+    private varyDragReport(report: { dx: number; dy: number }, want: Point, history: ReadonlyArray<{ dx: number; dy: number }>, maxStep: number): { dx: number; dy: number } {
+        const [a, b] = [history.at(-1), history.at(-2)];
+        let { dx, dy } = report;
+        const majorX = Math.abs(dx) >= Math.abs(dy);
+        if (this.calibration.gainModel === 'vector' && a && b && (a.dx === 0 || a.dy === 0) && (b.dx === 0 || b.dy === 0) && (dx === 0 || dy === 0)) {
+            const minorWant = majorX ? want.y : want.x;
+            const sign = minorWant !== 0 ? Math.sign(minorWant) : (this.random() < 0.5 ? -1 : 1);
+            if (majorX) dy = sign; else dx = sign;
+        }
+        if (a && b && a.dx === dx && a.dy === dy && b.dx === dx && b.dy === dy) {
+            const bump = this.random() < 0.5 ? -1 : 1;
+            if (majorX) dx += Math.sign(dx) * bump; else dy += Math.sign(dy) * bump;
+        }
+        if (Math.hypot(dx, dy) > maxStep) {
+            if (majorX) dx -= Math.sign(dx); else dy -= Math.sign(dy);
+        }
+        return { dx, dy };
+    }
+
+    private async ensureLink(): Promise<BleLink> {
+        if (this.link) return this.link;
+        this.opening ??= this.openLinkImpl().then((link) => {
+            this.link = link;
+            this.opening = undefined;
+            // A (re)opened link: iOS may have hidden the pointer and nothing is known about it.
+            this.uncertaintyPt = Number.POSITIVE_INFINITY;
+            return link;
+        }, (error: unknown) => {
+            this.opening = undefined;
+            throw error;
+        });
+        return this.opening;
+    }
+
+    private async dropLink(): Promise<void> {
+        const link = this.link;
+        this.link = undefined;
+        if (link) await link.close().catch(() => undefined);
+    }
+
+    private scheduleIdleClose(): void {
+        if (this.idleCloseMs <= 0) return;
+        if (this.idleTimer) clearTimeout(this.idleTimer);
+        this.idleTimer = setTimeout(() => {
+            this.idleTimer = undefined;
+            void this.exclusive(() => this.dropLink());
+        }, this.idleCloseMs);
+        this.idleTimer.unref?.();
+    }
+
+    /** Run with the link, mapping serial-link errors to BleRemoteError. */
+    private async withLink<T>(fn: (link: BleLink) => Promise<T>): Promise<T> {
+        if (this.idleTimer) {
+            clearTimeout(this.idleTimer);
+            this.idleTimer = undefined;
+        }
+        let link: BleLink;
+        try {
+            link = await this.ensureLink();
+        } catch (error) {
+            throw new BleRemoteError('link-down', `Could not open the BLE mouse on ${this.serialPort ?? '(no port: set bleSerialPort in devices.json)'}: ${errorMessage(error)}. Check npm run ble:ping`, { cause: error });
+        }
+        try {
+            return await fn(link);
+        } catch (error) {
+            if (error instanceof BleRemoteError) throw error;
+            if (error instanceof BlePressUncertainError) {
+                throw new BleRemoteError('press-uncertain', `The BLE link reset while the button was down, so that press may or may not have landed; not redoing it (check the screen before going on): ${error.message}`, { cause: error });
+            }
+            if (error instanceof BleLinkDownError) {
+                await this.dropLink();
+                throw new BleRemoteError('link-down', `The BLE mouse link is down: ${error.message}. Check the ESP32 is plugged in and the phone is paired (npm run ble:ping)`, { cause: error });
+            }
+            if (error instanceof BleLinkError) {
+                throw new BleRemoteError('link-unstable', `The BLE link kept failing; gave up after retries: ${error.message}`, { cause: error });
+            }
+            if (error instanceof RemoteDeviceError) throw error;
+            throw new RemoteDeviceError(errorMessage(error), { cause: error });
+        }
+    }
+}

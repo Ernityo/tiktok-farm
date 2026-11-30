@@ -174,6 +174,12 @@ function displacement(cal: ResolvedBleCalibration, dx: number, dy: number): Poin
     return { x: dx * gain, y: dy * gain };
 }
 
+/** The (fractional, unclamped) report that would move exactly `delta` points under the model. Used for drags,
+ * where the BLE remote quantizes it itself. */
+export function idealReportFor(calibration: BleCalibration, delta: Point): Point {
+    return idealReport(resolveCalibration(calibration), delta);
+}
+
 /** The (fractional) report that would move exactly `delta` points under the model. */
 function idealReport(cal: ResolvedBleCalibration, delta: Point): Point {
     if (cal.gainModel === 'axis') {
