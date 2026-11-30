@@ -80,3 +80,16 @@ test('pointer style flags', () => {
     assert.throws(() => pointerStyleFromArgs(['--border', '1,2,3']), /needs --radius/);
     assert.throws(() => pointerStyleFromArgs(['--radius', '10', '--border', '1,2']), /r,g,b/);
 });
+
+test('ble:tap-check targets: 24 distinct points, 6 per quadrant, consecutive ones in different quadrants', async () => {
+    const { defaultTapTargets, parseTargets } = await import('../src/devices/ble/cli-args.js');
+    const targets = defaultTapTargets(414, 896);
+    assert.equal(targets.length, 24);
+    assert.equal(new Set(targets.map((p) => `${p.x},${p.y}`)).size, 24);
+    const quadrant = (p: { x: number; y: number }) => `${p.x < 207 ? 'L' : 'R'}${p.y < 448 ? 'T' : 'B'}`;
+    for (const q of ['LT', 'RT', 'LB', 'RB']) assert.equal(targets.filter((p) => quadrant(p) === q).length, 6);
+    for (let i = 1; i < targets.length; i += 1) assert.notEqual(quadrant(targets[i]!), quadrant(targets[i - 1]!));
+    assert.ok(targets.every((p) => p.x >= 40 && p.x <= 374 && p.y >= 100 && p.y <= 800), 'away from the edges');
+    assert.deepEqual(parseTargets('10,20;30.5,40'), [{ x: 10, y: 20 }, { x: 30.5, y: 40 }]);
+    assert.throws(() => parseTargets('10;x,1'), /--targets/);
+});

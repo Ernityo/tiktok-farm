@@ -353,3 +353,14 @@ test('RegistryRemoteControl: WDA phones go to WdaRemoteControl unchanged, BLE ph
     assert.equal(await remote.control(UDID), ble.remote);
     assert.deepEqual(created, [UDID, UDID], 'rebuilt after forget()');
 });
+
+test('aimAt (ble:tap-check dry run) glides, verifies and corrects but never presses', async () => {
+    const { remote, log, tracker } = rig({ policy: { verifyEveryPress: true, correctionThresholdPt: 1.5 } });
+    tracker.drift = { x: -4, y: 2 };
+    const result = await remote.aimAt(UDID, { x: 100, y: 800 });
+    assert.ok(!log.includes('down') && !log.includes('up') && !log.includes('check'), 'no button report, no pre-click check');
+    assert.equal(remote.lastVerify?.corrected, true);
+    assert.ok(Math.abs(remote.lastVerify!.missPt - Math.hypot(4, 2)) < 0.6);
+    assert.deepEqual(result.verify, remote.lastVerify);
+    assert.ok(Math.hypot(tracker.position!.x - 100, tracker.position!.y - 800) <= 0.6);
+});

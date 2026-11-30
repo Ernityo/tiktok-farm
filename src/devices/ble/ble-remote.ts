@@ -188,6 +188,18 @@ export interface BleRemoteStats {
     retries: number;
 }
 
+export interface BleVerifyRecord {
+    target: Point;
+    /** Dead-reckoned position when the frame was taken. */
+    predicted: Point | null;
+    /** Where the frame showed the pointer. */
+    detected: Point | null;
+    /** Distance detected -> target before any correction, points. */
+    missPt: number;
+    /** A corrective move was made. */
+    corrected: boolean;
+}
+
 export interface BleRemoteControlOptions {
     udid: string;
     /** ESP32 serial port (devices.json bleSerialPort, else env BLE_SERIAL_PORT). */
@@ -345,6 +357,8 @@ export class BleRemoteControl implements RemoteControl {
     readonly stats: BleRemoteStats = {
         strokes: 0, presses: 0, grabs: 0, syncs: 0, corrections: 0, nudges: 0, blindPresses: 0, relocations: 0, homings: 0, retries: 0,
     };
+    /** The last verify frame before a press (what dead reckoning said, what the frame showed, the miss). */
+    lastVerify: BleVerifyRecord | undefined;
     /** Pointer uncertainty, points (see the header). */
     uncertaintyPt = Number.POSITIVE_INFINITY;
     movesSinceSync = 0;
@@ -575,21 +589,24 @@ export class BleRemoteControl implements RemoteControl {
         }));
     }
 
-    /** Glide the pointer to `target` and check it there (no press). For ble:tap-check's dry run. */
-    async moveTo(udid: string, target: Point, options: { verify?: boolean } = {}): Promise<{ predicted: Point; observation?: CursorObservation }> {
+    /**
+     * Everything a tap does except the press: glide to `target`, then the verify/correct step when the policy
+     * says a frame is due. For ble:tap-check's dry run. Returns the dead-reckoned position and lastVerify.
+     */
+    async aimAt(udid: string, target: Point, options: { tolerancePt?: number } = {}): Promise<{ predicted: Point; verify?: BleVerifyRecord }> {
         this.assertTarget(udid);
         await this.screenSize(udid);
         const point = this.reachable(target);
         return this.exclusive(() => this.withLink(async (link) => {
-            await link.runGesture(() => this.glideTo(link, point));
-            const predicted = this.tracker.position!;
-            let observation: CursorObservation | undefined;
-            if (options.verify ?? true) {
-                await this.sleep(this.policy.grabSettleMs);
-                observation = await this.observeFrame();
-            }
+            let predicted = point;
+            this.lastVerify = undefined;
+            await link.runGesture(async () => {
+                await this.glideTo(link, point);
+                predicted = this.tracker.position!;
+                if (this.verifyDue(link, options.tolerancePt ?? this.policy.pressTolerancePt)) await this.verify(link, point);
+            });
             this.scheduleIdleClose();
-            return { predicted, observation };
+            return { predicted, ...(this.lastVerify ? { verify: this.lastVerify } : {}) };
         }));
     }
 
@@ -726,6 +743,8 @@ export class BleRemoteControl implements RemoteControl {
 
     /** Grab a pointer frame, re-sync, correct toward `target` when > correctionThresholdPt off. */
     private async verify(link: BleLink, target: Point): Promise<void> {
+        const predicted = this.tracker.position;
+        this.lastVerify = undefined;
         if (this.now() - this.lastReportAt > this.policy.wakeIdleMs) {
             await this.wakeNudge(link);
             await this.sleep(this.policy.wakeSettleMs);
@@ -744,12 +763,14 @@ export class BleRemoteControl implements RemoteControl {
                 calibration: this.calibration,
                 moveOptions: this.moveOptions(link),
             });
+            const corrected = Boolean(correction.needed && correction.plan);
             if (correction.needed && correction.plan) {
                 this.tracker.predict(await executePointerPlan(link, correction.plan, { sleep: this.sleep }));
                 this.lastReportAt = this.now();
                 this.uncertaintyPt = this.policy.syncedUncertaintyPt + 0.5;
                 this.stats.corrections += 1;
             }
+            this.lastVerify = { target: { ...target }, predicted, detected: observation.detection ? { x: observation.detection.x, y: observation.detection.y } : null, missPt: correction.errorPt, corrected };
             return;
         }
         if (link.positionLost || this.tracker.lost) {
