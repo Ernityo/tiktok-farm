@@ -60,7 +60,7 @@ To turn a pixel position on the image into points, divide it by 2.
 | `controls` | The buttons, by name, each with a `box` (`[x, y, width, height]` in points) and, for buttons that turn on and off (a red heart, a yellow bookmark), `on`. |
 | `expect` | What the farm's checks must say about the screen. Every field is optional: leave out what doesn't apply. |
 | `next` | For replay mode: which screen to show after an action. The action is a control name or a gesture: `swipeUp`, `swipeDown`, `doubleTap`, `back`. See [bench-replay.md](bench-replay.md). |
-| `source` | Where the image came from: `{ "fixture": "test/fixtures/..." }`, or `{ "run": ".agent-runs/...", "video": 12 }` for a frame from an agent run (with `file` when it is not the video's own frame). |
+| `source` | Where the image came from: `{ "fixture": "test/fixtures/..." }`, `{ "run": ".agent-runs/...", "video": 12 }` for a frame from an agent run (with `file` when it is not the video's own frame), or `{ "file": ".wda/..." }` for any other screenshot (path from the repo's top folder). |
 | `note` | Free text for people. |
 | `verified` | Who confirmed the labels and when (`YYYY-MM-DD`). **Absent = not checked yet**, and then the screen is not used. |
 
@@ -119,6 +119,26 @@ again on the screens that are not confirmed yet.
   kept), so a detector that reads the blacked-out part finds nothing there.
 
 All seeded screens are **not confirmed**. Check each one on the review page.
+
+### Any other screenshot: `npm run bench:seed -- --files <list.json>`
+
+Adds screenshots that are not test fixtures, prefilled by the detectors in exactly the same way.
+The list is a JSON file like this (paths from the repo's top folder):
+
+```json
+[
+  { "id": "tiktok-full-ad-booking", "file": ".wda/detect-check-1795595309822-raw.png", "screen": "ad",
+    "note": "Uncut original. Full version of: tiktok-ads-ad-booking, tiktok-feed-ad-shifted-down." }
+]
+```
+
+- `id` must start with the app (`tiktok-`, `instagram-`, `facebook-`). The image is **copied** (never
+  moved) to `<app>/<id without the app>.png`, so `tiktok-full-ad-booking` becomes
+  `tiktok/full-ad-booking.png`.
+- `screen` (optional) is the kind of screen; without it the detectors name it.
+- `note` (optional) is shown on the review page.
+- `source` becomes `{ "file": "<the file you gave>" }`. The screen is **not confirmed**.
+- An id that is already in the manifest is left alone (add `--refresh` to prefill an unconfirmed one again).
 
 ### From an agent run: `npm run bench:promote -- .agent-runs/<run> <video>`
 
@@ -189,6 +209,13 @@ tap nothing there:
   All 25 are ticked **Computer test only**: they still run in the computer test, but a mostly black
   screen is useless on the phone, so replay mode leaves them out. (They were found by a simple
   rule: a phone-size TikTok image where more than a quarter of the pixels are pure black.)
+- **Their uncut originals** (`tiktok-full-*`, 18 screens) are the same screenshots before they were
+  blacked out, found in `.wda/` and added with `bench:seed -- --files`. Here the button column is
+  visible, so their labels are different from the cut versions (a video now has its like, comment,
+  save and follow buttons). Each one's note says which cut screens it is the full version of; when two
+  cut screens came from the same screenshot, it was added only once. They start **not confirmed**:
+  check them on the Screens page like any new screen. These are the ones to use for replay on the
+  phone.
 - **Ads with a form card**: the creator's name is never taken from the form card's text under the
   "Publicité" tag (`pickCreatorName` in `src/tiktok/creator-profile.ts`), so these have no
   `profile` button.

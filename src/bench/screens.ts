@@ -69,6 +69,8 @@ const expectSchema = z.strictObject({
 const sourceSchema = z.union([
     z.strictObject({ fixture: z.string().min(1) }),
     z.strictObject({ run: z.string().min(1), video: z.number().int().positive(), file: z.string().min(1).optional() }),
+    /** Any other screenshot file (e.g. the uncut original of a blacked-out fixture), relative to the repo. */
+    z.strictObject({ file: z.string().min(1) }),
 ]);
 
 const entrySchema = z.strictObject({

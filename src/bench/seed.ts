@@ -1,4 +1,5 @@
 // npm run bench:seed [-- --refresh]
+// npm run bench:seed -- --files <list.json>
 //
 // Copies the screenshots in test/fixtures/ into test/bench-screens/ as
 // unverified entries, with labels prefilled by the current detectors
@@ -7,6 +8,11 @@
 // Entries already in the manifest are kept as they are (a person may have
 // fixed or confirmed them). --refresh re-runs the detectors on the
 // unverified ones; confirmed entries are never touched.
+//
+// --files adds other screenshots instead (e.g. the uncut originals of the
+// blacked-out TikTok fixtures): a JSON list of { id, file, screen?, note? },
+// `file` relative to the repo. Each is copied (never moved) and prefilled the
+// same way, and is not verified.
 
 import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -125,8 +131,83 @@ export async function seed(options: { fixtures?: string; directory?: string; ref
     return result;
 }
 
+/** One screenshot for seedFiles. */
+export interface FileSeed {
+    /** The new screen's id, starting with its app ("tiktok-full-ad-booking"). */
+    id: string;
+    /** The screenshot, relative to the repo (or absolute). Copied, never moved. */
+    file: string;
+    /** The kind of screen ("ad", "live-preview"…); the detectors name it when absent. */
+    screen?: string;
+    note?: string;
+}
+
+/**
+ * Adds screenshots that aren't test fixtures as unverified screens, prefilled
+ * like the fixtures. The image goes to "<app>/<id without the app>.png".
+ * An id already in the manifest is kept as it is (--refresh: re-run on it
+ * when it isn't confirmed yet).
+ */
+export async function seedFiles(items: FileSeed[], options: { directory?: string; root?: string; refresh?: boolean; log?: (line: string) => void } = {}): Promise<SeedResult> {
+    const directory = options.directory ?? BENCH_SCREENS_DIR;
+    const root = path.resolve(options.root ?? '.');
+    const log = options.log ?? (() => {});
+    const manifest = await loadManifest(directory);
+    const result: SeedResult = { added: [], refreshed: [], kept: [] };
+    for (const item of items) {
+        const app = (['tiktok', 'instagram', 'facebook'] as const).find((name) => item.id.startsWith(`${name}-`));
+        if (!app) throw new Error(`${item.id}: the id must start with the app (tiktok-, instagram- or facebook-)`);
+        const existing = manifest.screens.find((entry) => entry.id === item.id);
+        if (existing && (existing.verified || !options.refresh)) {
+            result.kept.push(existing.id);
+            continue;
+        }
+        const source = path.resolve(root, item.file);
+        const image = await readFile(source);
+        const size = await imageSize(source);
+        const labels = await prefillLabels({ app, kind: screenKind(item.screen ?? 'feed'), image, ...(item.screen ? { screen: item.screen } : {}) });
+        const entry: BenchScreen = {
+            id: item.id,
+            app,
+            device: 'iphone-xr',
+            screen: labels.screen,
+            image: existing?.image ?? `${app}/${item.id.slice(app.length + 1)}${path.extname(source).toLowerCase() || '.png'}`,
+            size,
+            ...(fitsPhone('iphone-xr', size) ? {} : { offlineOnly: true as const }),
+            controls: labels.controls,
+            expect: labels.expect,
+            ...(existing?.next ? { next: existing.next } : {}),
+            source: { file: path.isAbsolute(item.file) ? path.relative(root, source) : item.file },
+            ...(item.note ?? existing?.note ? { note: item.note ?? existing?.note } : {}),
+        };
+        await mkdir(path.join(directory, app), { recursive: true });
+        await copyFile(source, path.join(directory, entry.image));
+        if (existing) {
+            manifest.screens[manifest.screens.indexOf(existing)] = entry;
+            result.refreshed.push(entry.id);
+        } else {
+            manifest.screens.push(entry);
+            result.added.push(entry.id);
+        }
+        log(`${existing ? 'refreshed' : 'added'} ${entry.id} (${entry.screen}${entry.offlineOnly ? ', offline only' : ''})`);
+    }
+    await saveManifest(manifest, directory);
+    return result;
+}
+
 async function main(): Promise<void> {
     const refresh = process.argv.includes('--refresh');
+    const filesAt = process.argv.indexOf('--files');
+    if (filesAt >= 0) {
+        const list = process.argv[filesAt + 1];
+        if (!list) throw new Error('--files needs a JSON file: a list of { id, file, screen?, note? }');
+        const items = JSON.parse(await readFile(list, 'utf8')) as FileSeed[];
+        if (!Array.isArray(items)) throw new Error(`${list}: expected a JSON list`);
+        const result = await seedFiles(items, { refresh, log: (line) => console.log(`[bench:seed] ${line}`) });
+        console.log(`[bench:seed] ${result.added.length} added, ${result.refreshed.length} refreshed, ${result.kept.length} kept as they were. `
+            + 'All new entries are unverified: check them on the dashboard\'s Screens page.');
+        return;
+    }
     const result = await seed({ refresh, log: (line) => console.log(`[bench:seed] ${line}`) });
     console.log(`[bench:seed] ${result.added.length} added, ${result.refreshed.length} refreshed, ${result.kept.length} kept as they were. `
         + 'All new entries are unverified: check them on the dashboard\'s Screens page.');

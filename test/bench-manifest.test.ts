@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import { seedName } from '../src/bench/seed.js';
+import { seedFiles, seedName } from '../src/bench/seed.js';
 import {
     boxAround, boxFromPixels, canReplay, entryScale, loadManifest, ManifestError, parseManifest, saveManifest, validateManifest,
     type BenchManifest, type BenchScreen,
@@ -129,4 +129,23 @@ test('fixture names become ids and image paths, with the app taken from shared f
 test('the committed test/bench-screens manifest is valid', async () => {
     const loaded = await loadManifest(path.resolve('test/bench-screens'));
     assert.ok(loaded.screens.length > 0);
+});
+
+test('seedFiles copies a screenshot in as an unverified screen, with the file as its source', async () => {
+    const root = await folderWith({ 'shots/original.png': [828, 1792] });
+    const directory = path.join(root, 'bench');
+    const result = await seedFiles([{ id: 'tiktok-full-ad-x', file: 'shots/original.png', screen: 'ad', note: 'Full version of tiktok-ads-ad-x.' }], { directory, root });
+    assert.deepEqual(result.added, ['tiktok-full-ad-x']);
+    const [screen] = (await loadManifest(directory)).screens;
+    assert.equal(screen!.image, 'tiktok/full-ad-x.png');
+    assert.equal(screen!.screen, 'ad');
+    assert.deepEqual(screen!.source, { file: 'shots/original.png' });
+    assert.equal(screen!.note, 'Full version of tiktok-ads-ad-x.');
+    assert.equal(screen!.verified, undefined);
+    assert.equal(screen!.offlineOnly, undefined);
+    // The original stays where it was.
+    assert.ok(await readFile(path.join(root, 'shots/original.png')));
+    // Seeding it again keeps the screen as it is.
+    assert.deepEqual((await seedFiles([{ id: 'tiktok-full-ad-x', file: 'shots/original.png' }], { directory, root })).kept, ['tiktok-full-ad-x']);
+    await assert.rejects(seedFiles([{ id: 'full-ad-x', file: 'shots/original.png' }], { directory, root }), /must start with the app/);
 });
