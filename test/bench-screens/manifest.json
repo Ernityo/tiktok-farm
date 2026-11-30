@@ -3637,7 +3637,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-ad-amazon.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 12-v4). Amazon ad (\"Ad\" pill, \"Shop now\" at 535-571 pt, \"Are you interested in this ad?\" bar). The rail icons are drawn over a busy picture: the farm's rail detection did not find them on this frame."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 12-v4). Amazon ad (\"Ad\" pill, \"Shop now\" at 535-571 pt, \"Are you interested in this ad?\" bar). The rail icons are drawn over a busy picture: the farm's rail detection did not find them on this frame.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-ad-muse",
@@ -3702,7 +3706,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-ad-muse.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 16-v7). Muse ad (\"Ad\" pill, \"Learn more\" at 570-606 pt): the rail sits 14 pt lower than on a normal post and the comment has no count."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 16-v7). Muse ad (\"Ad\" pill, \"Learn more\" at 570-606 pt): the rail sits 14 pt lower than on a normal post and the comment has no count.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-comment-sheet-monster",
@@ -3732,7 +3740,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-comment-sheet-monster.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 03c-v1-comments). Opened with the comment bubble of tiktok-se3-feed-monster. A \"Try adding a photo\" tip covers part of the last comment. No textBox control yet: the comment box (\"Add comment...\", about [54, 620, 190, 39]) is left out because the TikTok adapter on this branch cannot comment, and a textBox makes bench:e2e plan a comment."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 03c-v1-comments). Opened with the comment bubble of tiktok-se3-feed-monster. A \"Try adding a photo\" tip covers part of the last comment. No textBox control yet: the comment box (\"Add comment...\", about [54, 620, 190, 39]) is left out because the TikTok adapter on this branch cannot comment, and a textBox makes bench:e2e plan a comment.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-creator-profile-travel",
@@ -3772,7 +3784,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-creator-profile-travel.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 07-v2-creator-profile). Opened by tapping the creator's name on tiktok-se3-feed-booking-anchor. The video grid starts at the bottom edge (long bio), so no video tiles."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 07-v2-creator-profile). Opened by tapping the creator's name on tiktok-se3-feed-booking-anchor. The video grid starts at the bottom edge (long bio), so no video tiles.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-feed-ai-popcorn",
@@ -3837,7 +3853,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-feed-ai-popcorn.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 14-v5). AI-generated video (\"Contains AI-generated media\"), search strip at the bottom."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 14-v5). AI-generated video (\"Contains AI-generated media\"), search strip at the bottom.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-feed-black-friday",
@@ -3902,7 +3922,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-feed-black-friday.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 15-v6). Search strip at the bottom."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 15-v6). Search strip at the bottom.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-feed-booking-anchor",
@@ -3969,7 +3993,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-feed-booking-anchor.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 06-v2-clean). A creator post with a booking anchor (\"The Grove At Reunion · Book\") and \"Creator earns commission\": shop left unset for you to decide. The tab bar is see-through on the SE: the video goes on under it."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 06-v2-clean). A creator post with a booking anchor (\"The Grove At Reunion · Book\") and \"Creator earns commission\": shop left unset for you to decide. The tab bar is see-through on the SE: the video goes on under it.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-feed-monster",
@@ -4036,7 +4064,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-feed-monster.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 01-v1-feed). Normal rail height. The red \"1 comment, 67 likes\" bubble over the caption is TikTok's activity pop-up for this account, not part of the video."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 01-v1-feed). Normal rail height. The red \"1 comment, 67 likes\" bubble over the caption is TikTok's activity pop-up for this account, not part of the video.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-feed-search-strip",
@@ -4100,7 +4132,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-feed-search-strip.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 11-v3). A \"Search · ...\" strip above the tab bar moves the rail and caption up 36 pt."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 11-v3). A \"Search · ...\" strip above the tab bar moves the rail and caption up 36 pt.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     },
     {
       "id": "tiktok-se3-own-profile",
@@ -4128,7 +4164,11 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-own-profile.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 09-own-profile). The Profile tab of the account logged in on the SE3."
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 09-own-profile). The Profile tab of the account logged in on the SE3.",
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
+      }
     }
   ]
 }
