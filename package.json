@@ -59,6 +59,7 @@
     "ble:cursor-check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/cursor-check.ts",
     "ble:calibrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/calibrate.ts",
     "ble:tap-check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/tap-check.ts",
+    "ble:gain-probe": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/ble/gain-probe.ts",
     "detect:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/tiktok/detect-controls-check.ts"
   },
   "engines": {

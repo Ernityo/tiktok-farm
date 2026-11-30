@@ -85,6 +85,10 @@ npm run ble:tap-check -- --udid <UDID> --devices devices.json
 npm run ble:tap-check -- --udid <UDID> --devices devices.json --press
 ```
 
+Diagnostics: `npm run ble:gain-probe -- --udid <UDID> --devices devices.json --out gain-probe.json` (moves
+only, ~3-4 min) measures the per-report gain at different report gaps, for mixed-angle reports, for whole
+planner moves against their plan, and for short bursts after the pointer was still (start loss).
+
 `ble:calibrate` homes the pointer into the top-left corner twice to measure `homeX` / `homeY` (Home screen
 only; pass `--no-home` to keep the current values). `ble:tap-check` passes with 20+ consecutive targets within
 2 pt and no homing during the run.
