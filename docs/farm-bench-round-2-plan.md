@@ -102,3 +102,23 @@ User on the phone afterwards: rebuild/install Farm Bench, run `bench:finger` and
    `--app facebook`, each with `--update-baseline` once they pass.
 5. Coordinator: rebuild the swipe profiles from the finger recording, re-check swipe speed and
    curvature with `--rescore`, and update the TikTok baseline.
+
+## Todo (open after round 2)
+
+Numbers from the last TikTok bench run (`.bench-runs/2026-11-30T13-50-06-812`) against the finger
+reference (41 feed swipes, two `bench:finger` recordings):
+
+- [ ] **Swipe speed below the finger's median.** Farm median 0.80 pt/ms, finger 0.89 (middle half
+      0.72–0.96). It passes, but runs vary (540 ms measured 0.88 in one run, 0.80 in the next; 610 ms
+      gave 0.72). Look at the spread over several runs before changing TikTok's 540 ms feed swipe
+      (`src/tiktok/coordinates.ts`), and why the swipe model in `test/swipe-speed.test.ts` reads
+      ~1.0 pt/ms for what the phone measures at 0.80–0.88.
+- [ ] **Peak swipe speed: keep watching.** It was the known gap (farm ~1.6 vs finger ~2.2 pt/ms) and
+      matched after the swipe fixes (farm median 2.04, finger 2.11), but on 12 swipes only, and the
+      farm's spread is wider (1.08–2.75 vs 1.31–2.83). Add a peak-speed check to the scorecard
+      (`BENCH_THRESHOLDS`) so a regression shows up.
+- [ ] **Other swipe styles** (left thumb, left index, right index) still come from the swipe
+      trainer (blank pad), not the feed: record them with `bench:finger` (one hand each, the
+      `"hands"` field / `--replay-profile`) and rebuild with `build_swipe_profiles.py`.
+- [ ] **Instagram and Facebook baselines** were saved before the default curve change
+      (0.05–0.11): rerun `bench:e2e --app instagram|facebook --update-baseline`.
