@@ -23,7 +23,8 @@ export const runFarmSession: AgentRunner = async (params) => {
     // The app's bundle ID points at Farm Bench, for this process only. The adapters read
     // theirs when first imported, so the adapter used here also gets it directly.
     for (const name of Object.values(ENV_BY_APP)) process.env[name] = params.bundleId;
-    if (params.comments) process.env.AGENT_COMMENT_WARMUP_MIN = '0'; // a 6-video run never reaches the 5-minute warm-up
+    // A short run never reaches the 5-minute comment warm-up (the scripted plan's exactPlan skips it anyway).
+    if (params.comments) process.env.AGENT_COMMENT_WARMUP_MIN = '0';
     const adapter = { ...AGENT_ADAPTERS[params.app], bundleId: params.bundleId };
     const { session, observation } = await AgentSession.start({
         adapter,
@@ -32,8 +33,11 @@ export const runFarmSession: AgentRunner = async (params) => {
         udid: params.udid,
         niche: BENCH_NICHE,
         noComments: !params.comments,
+        // TikTok only comments when asked (its adapter's commentsOptIn).
+        ...(params.comments ? { comments: true } : {}),
+        ...(params.follows > 0 ? { follows: params.follows } : {}),
         source: 'bench',
-        bench: { logDirectory: params.logDirectory, wrapContext: params.wrapContext },
+        bench: { logDirectory: params.logDirectory, wrapContext: params.wrapContext, exactPlan: params.exactPlan },
     });
     let decider: Decider;
     let model: string;

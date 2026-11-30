@@ -222,3 +222,14 @@ test('feed order: liked versions stay off the order, few breaks are spread out, 
     assert.equal(feedRole({ id: 'x', screen: 'feed', decision: 'skip-shop' }), 'break');
     assert.throws(() => planScenario(manifest(entry('tiktok-p', { screen: 'own-profile' })), { order: 'feed', now }), /No screen to swipe to/);
 });
+
+test('feed order: a profile or comment sheet linking back to its video keeps that video in the order', () => {
+    const order = feedOrder([
+        { id: 'v1', screen: 'feed', next: { comment: 'sheet', profile: 'profile' } }, { id: 'v2', screen: 'feed' },
+        { id: 'sheet', screen: 'comment-sheet', next: { swipeDown: 'v1' } },
+        { id: 'profile', screen: 'creator-profile', next: { follow: 'following', back: 'v1' } },
+        { id: 'following', screen: 'creator-profile', next: { back: 'v1' } },
+    ], 1);
+    assert.deepEqual([...order.order].sort(), ['v1', 'v2']);
+    assert.deepEqual([...order.linked].sort(), ['following', 'profile', 'sheet']);
+});

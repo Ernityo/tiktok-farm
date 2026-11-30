@@ -19,6 +19,7 @@ import {
     actionLatencies, BENCH_THRESHOLDS, buildScorecard, exactCadenceShare, farmDecision, inFingerRange, quantile, scoreDecisions,
     scoreSwipes, scoreTaps, scoreTyping, touchStats, typingSessions, type FarmRow,
 } from '../src/bench/scorecard.js';
+import { planScriptedRun } from '../src/bench/action-plan.js';
 import { canCommentOn, SCRIPTED_COMMENT, ScriptedDecider, scriptedPlan } from '../src/bench/scripted-decider.js';
 
 // ---------------------------------------------------------------------------
@@ -361,20 +362,22 @@ const scenarioScreen = (id: string, overrides: Partial<ScenarioScreen> = {}): Sc
     id, app: 'tiktok', screen: 'feed', image: `images/${id}.png`, controls: { like: { box: [363, 452, 40, 40], on: false } }, next: {}, tapPast: false, ...overrides,
 });
 
-test('the scripted plan follows the label, then a fixed engagement script by position', () => {
+test('the scripted plan follows the label, then the run plan: one action per kind, the rest watched or skipped in turn', () => {
     const screens = [
         scenarioScreen('a'), scenarioScreen('b'), scenarioScreen('c'), scenarioScreen('d', { controls: { like: { box: [1, 1, 1, 1], on: true } } }),
         scenarioScreen('ad', { decision: 'skip-ad' }),
     ];
     const scenario = { screens, order: screens.map((screen) => screen.id) };
-    const at = (id: string) => scriptedPlan(screens.find((screen) => screen.id === id), scenario);
+    const run = planScriptedRun(scenario, { app: 'tiktok', videos: 5 });
+    const at = (id: string) => scriptedPlan(screens.find((screen) => screen.id === id), run);
     assert.equal(at('a').likeAtMs, 900);
     assert.equal(at('a').watch, 'short');
     assert.equal(at('b').likeAtMs, null);
+    assert.equal(at('b').watch, 'short');
     assert.equal(at('c').watch, 'skip');
     assert.equal(at('d').likeAtMs, null); // already liked
     assert.equal(at('ad').watch, 'skip');
-    assert.equal(scriptedPlan(undefined, scenario).watch, 'short');
+    assert.equal(scriptedPlan(undefined, run).watch, 'short');
 });
 
 test('the scripted decider comments once, on the first screen whose comment button opens a text box', () => {
@@ -383,10 +386,10 @@ test('the scripted decider comments once, on the first screen whose comment butt
         scenarioScreen('b', { controls: { comment: { box: [1, 1, 10, 10] } }, next: { comment: 'sheet' } }),
         scenarioScreen('sheet', { screen: 'comment-sheet', controls: { textBox: { box: [20, 840, 280, 30] } }, textInput: { box: [20, 840, 280, 30] } }),
     ];
-    const scenario = { screens, order: screens.map((screen) => screen.id) };
+    const scenario = { screens, order: ['a', 'b'] };
     assert.equal(canCommentOn(screens[1]!, scenario), true);
     assert.equal(canCommentOn(screens[0]!, scenario), false);
-    const plan = scriptedPlan(screens[1], scenario, { comment: SCRIPTED_COMMENT });
+    const plan = scriptedPlan(screens[1], planScriptedRun(scenario, { app: 'tiktok', videos: 2, comment: SCRIPTED_COMMENT }));
     assert.deepEqual([plan.watch, plan.comment], ['full', SCRIPTED_COMMENT]);
 });
 
@@ -407,7 +410,7 @@ test('fingerprints tell screens apart; the decider names the screen it saw', asy
     const small = await sharp(blue).resize({ width: 384 }).jpeg({ quality: 60 }).toBuffer();
     assert.equal(matchFingerprint(await fingerprint(small), prints)?.id, 'b');
     assert.ok(fingerprintDistance(prints[0]!.print, prints[1]!.print) > 0.2);
-    const decider = new ScriptedDecider({ screens, order: ['a', 'b'] }, prints);
+    const decider = ScriptedDecider.forScenario({ screens, order: ['a', 'b'] }, prints);
     const decision = await decider.decide({
         video: 1, image: small, isAd: false, engagement: { likes: 0, likesAllowed: 1, saves: 0, savesAllowed: 0 },
     });

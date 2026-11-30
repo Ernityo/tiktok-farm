@@ -307,7 +307,8 @@ npm run bench:e2e -- --udid <phone-udid>
 ```
 
 1. Farm Bench opens by itself on the phone and shows the first screen full screen. Don't touch the
-   phone; the farm taps and swipes on it (about 6 screens, a minute or two).
+   phone; the farm taps, swipes and types on it (about 10 videos, two or three minutes). At the start
+   the terminal prints the plan: which video gets which action.
 2. When the terminal says `PASS` or `FAIL`, it prints where the report is. Open that
    `report.html` in your browser (double-click it in Finder, under `.bench-runs/<time>/`).
 3. To leave replay mode on the phone, hold three fingers on the screen for 2 seconds.
@@ -319,7 +320,7 @@ npm run bench:e2e -- --udid <phone-udid>
 | `--app tiktok\|instagram\|facebook` | Which app's screens to play (default `tiktok`). |
 | `--ids a,b,c` | Only these screens, in this order. |
 | `--allow-unverified` | Also unconfirmed screens: a dry run (never saved as the baseline). |
-| `--videos N` | How many videos the farm carries out (default 6). Keep it small. |
+| `--videos N` | How many videos the farm carries out (default 10, at most 50). The plan only uses these videos, so fewer videos can mean fewer actions. |
 | `--model-decisions` | Ask the real model (OpenRouter, costs a little, needs `OPENROUTER_API_KEY`) instead of the script. |
 | `--backend wda\|ble` | Which pass thresholds to use (below). Today the farm controls the phone through WDA; `ble` is for when the BLE finger exists. |
 | `--drawings off\|hidden\|visible` | The tap drawings on the phone (default `hidden`). |
@@ -366,13 +367,38 @@ carried over. The baseline is compared with, never updated. No phone, WDA or dev
 
 ### How the farm decides on the bench
 
-By default a **scripted decider** (`src/bench/scripted-decider.ts`) stands in for the model, so runs
-are free and every run decides the same way. It recognises which screen it is shown and follows its
-label: a screen labelled `skip-…` is skipped. Other screens follow a fixed pattern by their place in
-the swipe order: like and watch briefly, watch briefly, skip, and again. When a screen's comment
-button leads to a comment sheet with a text box, it comments once (`trop bien cette video`). The
-farm's own humanising still applies (timings vary, and now and then a like or comment is dropped, as
-in a real session), so the number of likes can change between runs; the decisions don't.
+By default a **scripted decider** (`src/bench/scripted-decider.ts`, plan in
+`src/bench/action-plan.ts`) stands in for the model, so runs are free and every run decides the
+same way. Before the run it plans, over the videos the farm carries out (the first `--videos`
+screens of the swipe order), **each kind of action once** where the screens allow it:
+
+| Action | Needs on a video in the first `--videos` | The farm does |
+|---|---|---|
+| Like | a `like` button that is off | watches briefly and likes |
+| Save | a `save` button that is off (TikTok only) | watches briefly and saves |
+| Follow with the + | a `follow` button | watches fully, then taps the + |
+| Follow from the profile | a `profile` button (the creator's name) whose `next.profile` is a creator profile with a `follow` button (TikTok only) | watches fully, opens the profile, taps Suivre, comes back |
+| Comment (typing) | a `comment` button whose `next.comment` is a comment sheet with a `textBox` | watches fully, opens the sheet, types `trop bien cette video` |
+
+Each action gets its own video: the earliest one that can take it, the most demanding actions
+choosing first (comment, follow from profile, follow +, save, like). When no video is left for the
+like, it goes on the saved video (like, then save). The other videos are watched briefly or skipped,
+in turn, and screens labelled `skip-…` (and the one-time prompts) are always skipped. The same
+screens, `--seed` and `--videos` give the same plan. It is printed at the start of the run, saved as
+`plan.json`, and shown in the report as **Actions planned / done**. An action the screens can't
+support is shown as **not possible: why** (for example "a TikTok comment sheet screen is missing"):
+information only, it never fails the run. A planned action that wasn't done fails the run
+(*Planned actions done*). A comment counts as done once its text reached the text box: the bench
+shows a still image, so the send button that appears after typing in the real app can't appear on
+the bench; the report says "typed; not sent".
+
+With the scripted decider the session carries the plan out exactly (`exactPlan` in
+`StartOptions.bench`): no random drops of a like or comment, no comment rate or 5-minute warm-up,
+follows not spread over the session, and the follow way (+ or profile) from the plan. Timings still
+vary like in a real session. TikTok only comments when the session is started with
+`comments: true` (`commentsOptIn` on the adapter); bench:e2e does that when a comment is planned, a
+normal `agent:scroll` on TikTok never comments. With `--model-decisions` the model decides and the
+session's normal humanising applies (no plan, no planned / done table).
 
 What the session does differently on Farm Bench (only with the bench option, `StartOptions.bench`;
 a normal run is unchanged): it attaches to Farm Bench as it is instead of relaunching it (a relaunch
@@ -384,6 +410,8 @@ account check either.
 
 - **PASS / FAIL** with every reason, and the tags: git commit, a hash of the WDA patches
   (`Patches/*.patch`), phone model, iOS version, backend.
+- **Actions planned / done**: each action of the scripted plan, the video it was planned on, done
+  or not (with why: not confirmed, the error), or *not possible* and why.
 - **Every screen shown**, with the farm's taps (green inside the button, red outside with the
   distance in points), swipe paths (red dashed when the swipe didn't move to the next screen), grey
   dots for touches not from the farm, and the button boxes.
@@ -433,6 +461,7 @@ in one place: `BENCH_THRESHOLDS` in `src/bench/scorecard.ts`.
     report.html            the report
     scorecard.json         everything the report shows, as data
     timings.json           the capture and touch timings the bench took on the Mac (for --rescore)
+    plan.json              the scripted plan (each action once); --rescore shows planned / done from it
     report-rescored.html, scorecard-rescored.json   written by --rescore
     scenario/<name>/       the scenario that was pushed
     results/results-….json the replay results pulled from the phone

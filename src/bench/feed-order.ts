@@ -74,8 +74,10 @@ export function feedOrder(screens: readonly FeedScreen[], seed = DEFAULT_FEED_SE
     const random = seededRandom(seed);
     const ids = new Set(screens.map((screen) => screen.id));
     // A screen another screen links to by a button (a liked version, a comment sheet) is a state of that screen, not a feed item.
+    // Links out of a profile, comment sheet or keyboard lead back to the video they were opened from: that stays a feed item.
     const linkTargets = new Set<string>();
     for (const screen of screens) {
+        if (feedRole(screen) === 'linked-only') continue;
         for (const [action, target] of Object.entries(screen.next ?? {})) {
             if (!FEED_LINKS.has(action) && ids.has(target) && target !== screen.id) linkTargets.add(target);
         }
