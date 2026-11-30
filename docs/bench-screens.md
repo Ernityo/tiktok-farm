@@ -140,6 +140,38 @@ is refused. Example:
 npm run bench:promote -- .agent-runs/2026-11-29T12-56-02-908Z-tiktok-francois2k 3
 ```
 
+## The offline tests: `npm test` and `npm run bench:offline`
+
+`test/bench-screens.test.ts` runs the farm's detectors on every **confirmed** screen (the same
+detectors `bench:seed` uses, `src/bench/prefill.ts`) and compares their answers with the labels
+(`src/bench/compare.ts`), one subtest per screen:
+
+- each button a detector reads: its centre must be within **6 points** of the box's centre
+  (`CENTRE_TOLERANCE_PT`), and its on/off state must match when the label has one. A button the
+  detector finds that isn't labelled fails too. Buttons no detector reads (TikTok's `share`, say)
+  are only for replay mode and aren't compared;
+- each `expect` field the label has (`progress` within **0.03**, `PROGRESS_TOLERANCE`);
+- the decision, always: it comes from the session's own rules (`frameAutoSkip` in
+  `src/agent/plan.ts`, with the app adapter's `inspect`, and the app's one-off screens for
+  `tap-past`). No `decision` in the label (or `watch`) means the model decides, so a skip made in
+  code fails.
+
+Which detectors run comes from the screen's name: `ads-choice`, `own-profile`, `creator-profile`,
+`comment-sheet` and `keyboard` have their own; every other name is something seen in the feed and
+gets the feed's detectors (a comment sheet left open in the feed is `comment-sheet-in-feed`, and must
+read as a card).
+
+A failure names the screen, the field, the detector, and what was expected and found:
+
+```
+tiktok-feed-normal-1: controls.like.centre [engagement-controls]: expected (383.0, 472.0), got (383.0, 480.0) (8.0 pt off (tolerance 6))
+```
+
+`npm run bench:offline` runs the same comparison over **all** screens (or `-- --verified-only`,
+`-- --app tiktok`), prints a table per app (pass / fail per field) and every mismatch, and with
+`-- --json <file>` writes the results. It exits with 1 only when a confirmed screen fails. Each
+screen takes 1 to 2 seconds of OCR; the 66 seeded screens take about 40 seconds.
+
 ## Checking screens on the dashboard (Screens page)
 
 Open the dashboard and click **Screens** in the top bar (or go to `/screens`).
