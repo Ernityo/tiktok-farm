@@ -145,6 +145,16 @@ const canonical = (text: string) => text.toLowerCase().replace(/[^a-zà-ÿ1|!]/g
 const STAT_LABELS = [['followers', 'abonnés', 'abonnes'], ['suivis', 'suivi', 'following'], ['jaime', 'likes']].map((names) => names.map(canonical));
 
 /**
+ * A TikTok @handle as OCR read it, cleaned: handles only hold letters, digits,
+ * "." and "_", so anything else is a misread and is dropped. Tesseract adds an
+ * "é" on the XR (@vtc2nuit63 read as @vtc2nuité63) or reads a 6 as one
+ * (@nadimf16 as @nadimf1é), so a cleaned handle can still be a character off.
+ */
+export function cleanHandle(text: string): string {
+    return text.trim().replace(/[^@\w.]/g, '');
+}
+
+/**
  * What the header's OCR words say. A profile shows its @handle and the stats
  * row ("Suivis · Followers · J'aime"): the handle plus two of the three
  * labels. Low-confidence words are fine here: they're matched against this list.
@@ -155,7 +165,7 @@ export function profileHeaderFromWords(words: readonly OcrWord[]): { profile: bo
     const handleWord = words.find((word) => /^@[\w.]{2,}/.test(word.text.trim()));
     return {
         profile: Boolean(handleWord) && labels >= 2,
-        ...(handleWord ? { handle: handleWord.text.trim() } : {}),
+        ...(handleWord ? { handle: cleanHandle(handleWord.text) } : {}),
         following: texts.some((text) => text === 'message'),
     };
 }
