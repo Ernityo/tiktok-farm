@@ -130,7 +130,11 @@ export class SwipeGenerator {
     /** Draws thrown away for being too close, and times no draw was far enough (for tests and logs). */
     readonly stats = { rejected: 0, fallbacks: 0 };
 
-    constructor(readonly profile: SwipeProfile, private readonly random: Random = Math.random, private readonly minTravel?: number) {
+    /**
+     * `maxStartY` (points): a draw that would start lower is moved up (shape and length kept) to start 0-25 pt above
+     * it. BLE phones: a press low in TikTok's caption block can land on a location / music pill and open it.
+     */
+    constructor(readonly profile: SwipeProfile, private readonly random: Random = Math.random, private readonly minTravel?: number, private readonly maxStartY?: number) {
         if (!SWIPE_PROFILE_DATA[profile]?.length || !SWIPE_PROFILE_RULES[profile]) throw new Error(`No swipe data for profile "${profile}"`);
     }
 
@@ -151,7 +155,9 @@ export class SwipeGenerator {
         }
         if (best!.distance < MIN_SWIPE_DISTANCE) this.stats.fallbacks += 1;
         this.previous = best!.draw;
-        return toSwipe(this.profile, best!.draw, this.random);
+        let draw = best!.draw;
+        if (this.maxStartY !== undefined && draw.startY > this.maxStartY) draw = { ...draw, startY: this.maxStartY - this.random() * 25 };
+        return toSwipe(this.profile, draw, this.random);
     }
 }
 

@@ -376,6 +376,13 @@ export function quantizeDragReport(cal: ResolvedBleCalibration, want: Point, max
  */
 export const BLE_MIN_SWIPE_TRAVEL_PT = 200;
 
+/**
+ * Lowest feed-swipe start on a BLE phone, points (414 x 896 screens). The right-thumb profile starts at y 568-677;
+ * the lower starts pressed TikTok's caption block, where a location pill ("Paris") opened instead of the feed moving
+ * (seen 2026-11-30). With 200+ pt of travel a start at <= 600 still ends well inside the video.
+ */
+export const BLE_MAX_SWIPE_START_Y_PT = 600;
+
 /** iOS accelerates the pointer from about 28 units per report (11 Pro Max: 28u moved 32.4 pt, 30u 37.9 pt). */
 export const BLE_ACCELERATION_ONSET_UNITS = 26;
 

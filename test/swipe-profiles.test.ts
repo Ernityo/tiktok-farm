@@ -151,3 +151,13 @@ test('a minimum travel above the recorded range (BLE phones) keeps the spread an
     assert.ok(Math.max(...travels) - Math.min(...travels) >= 25, 'still varied');
     assert.ok(Math.max(...travels) <= 270, `longest ${Math.max(...travels).toFixed(0)} pt`);
 });
+
+test('maxStartY moves low starts up and keeps the length (BLE phones: no press on the caption block)', () => {
+    const generator = new SwipeGenerator('right-thumb', seededRandom(5), 200, 600);
+    for (let i = 0; i < 100; i += 1) {
+        const swipe = generator.next();
+        assert.ok(swipe.start.y <= 600.5, `start y ${swipe.start.y}`);
+        assert.ok(Math.hypot(swipe.end.x - swipe.start.x, swipe.end.y - swipe.start.y) >= 195);
+        assert.ok(swipe.end.y >= 300, `ends inside the video (y ${swipe.end.y})`);
+    }
+});
