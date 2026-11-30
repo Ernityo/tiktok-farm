@@ -83,7 +83,7 @@ export function validateBleSettings(device: RegisteredDevice): void {
         try {
             resolveCalibration(device.bleCalibration);
         } catch {
-            throw new Error(`${who}: bleCalibration ${JSON.stringify(device.bleCalibration)} is invalid (needs offsetPt >= 0, integer minStep < maxStep <= 127, minStep > offsetPt, numeric homeX/homeY, gainModel "vector" or "axis"); re-run npm run ble:calibrate`);
+            throw new Error(`${who}: bleCalibration ${JSON.stringify(device.bleCalibration)} is invalid (needs offsetPt >= 0, gainPerUnit 0.5..2, integer minStep < maxStep <= 127, gainPerUnit * minStep > offsetPt, numeric homeX/homeY, gainModel "vector" or "axis"); re-run npm run ble:calibrate`);
         }
     }
     const pointer = device.blePointer;

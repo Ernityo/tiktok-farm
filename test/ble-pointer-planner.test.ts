@@ -46,7 +46,9 @@ const identical = (a: HidReport, b: HidReport) => a.dx === b.dx && a.dy === b.dy
 const axisOnly = (r: HidReport) => r.dx === 0 || r.dy === 0;
 
 /** Checks every invariant a move plan must keep. */
-function checkMove(plan: PointerPlan, calibration: BleCalibration = CAL, floorMs = 17, maxErrorPt = 0.5): void {
+// With minStep 8 (hardware, 2026-11-30) the finisher's reachable sub-point corrections are coarser: the landing
+// is within ~0.55 pt instead of 0.5.
+function checkMove(plan: PointerPlan, calibration: BleCalibration = CAL, floorMs = 17, maxErrorPt = 0.6): void {
     assert.equal(plan.kind, 'move');
     for (const r of plan.reports) {
         assert.ok(isLinearReport(calibration, r.dx, r.dy), `report (${r.dx}, ${r.dy}) outside the linear range`);
@@ -69,26 +71,34 @@ function checkMove(plan: PointerPlan, calibration: BleCalibration = CAL, floorMs
 }
 
 test('calibration model: linear range, vector gain, axis gain', () => {
-    // One axis: s units move s - 2.07 pt in both models.
-    assert.deepEqual(reportDisplacement(CAL, 10, 0), { x: 10 - 2.07, y: 0 });
-    assert.deepEqual(reportDisplacement({ ...CAL, gainModel: 'axis' }, 0, -10), { x: 0, y: -(10 - 2.07) });
-    // Diagonal (16, 16): vector model ~14.55 per component, axis model 13.93.
-    assert.ok(Math.abs(reportDisplacement(CAL, 16, 16).x - 14.536) < 0.01);
-    assert.ok(Math.abs(reportDisplacement({ ...CAL, gainModel: 'axis' }, 16, 16).x - 13.93) < 1e-9);
-    assert.ok(isLinearReport(CAL, 4, 0));
+    // One axis: s units move 1.09 s - 2.8 pt in both models (default slope / offset).
+    const near = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9;
+    assert.ok(near(reportDisplacement(CAL, 10, 0), { x: 10.9 - 2.8, y: 0 }));
+    assert.ok(near(reportDisplacement({ ...CAL, gainModel: 'axis' }, 0, -10), { x: 0, y: -(10.9 - 2.8) }));
+    // Diagonal (12, 12): vector (1.09 L - 2.8) / L per unit, axis 1.09 x 12 - 2.8 per component.
+    assert.ok(Math.abs(reportDisplacement(CAL, 12, 12).x - (1.09 * Math.hypot(12, 12) - 2.8) / Math.SQRT2) < 1e-9);
+    assert.ok(Math.abs(reportDisplacement({ ...CAL, gainModel: 'axis' }, 12, 12).x - (13.08 - 2.8)) < 1e-9);
+    // A calibration without gainPerUnit keeps the original slope-1 model.
+    assert.ok(near(reportDisplacement({ offsetPt: 2.07, maxStep: 22, minStep: 4, homeX: 0, homeY: 0 }, 10, 0), { x: 7.93, y: 0 }));
+    assert.ok(isLinearReport(CAL, 8, 0));
+    assert.ok(!isLinearReport(CAL, 6, 0), 'below minStep 8: erratic on hardware');
+    assert.ok(!isLinearReport(CAL, 10, 4), 'a non-zero component under minStep');
     assert.ok(isLinearReport(CAL, 15, -15)); // L = 21.2
     assert.ok(!isLinearReport(CAL, 16, 16)); // L = 22.6 > maxStep
     assert.ok(!isLinearReport(CAL, 3, 10)); // 3 is in the non-linear tiny range
+    assert.throws(() => resolveCalibration({ ...CAL, gainPerUnit: 3 }), RangeError);
     assert.ok(!isLinearReport(CAL, 0, 0));
     assert.ok(!isLinearReport(CAL, 24, 0));
     assert.ok(!isLinearReport(CAL, 5.5, 5));
-    assert.throws(() => resolveCalibration({ ...CAL, minStep: 2, offsetPt: 2.07 }), RangeError);
+    assert.throws(() => resolveCalibration({ ...CAL, minStep: 2, offsetPt: 2.5 }), RangeError);
     assert.throws(() => resolveCalibration({ ...CAL, maxStep: 200 }), RangeError);
 });
 
 test('random moves over a 414x896 screen: in range, curved, varied, land within 0.5 pt', () => {
     const random = seededRandom(20261130);
     let diagonalMoves = 0;
+    let bigFinishes = 0;
+    let longMoves = 0;
     for (let i = 0; i < 600; i += 1) {
         const from = randomPoint(random);
         const to = randomPoint(random);
@@ -101,7 +111,8 @@ test('random moves over a 414x896 screen: in range, curved, varied, land within 
             // Diagonal: both axes move together in (almost) every report, no X-then-Y legs.
             diagonalMoves += 1;
             const both = plan.reports.filter((r) => r.dx !== 0 && r.dy !== 0).length;
-            assert.ok(both / plan.reports.length >= 0.55, `only ${both}/${plan.reports.length} reports move both axes`);
+            // A shallow diagonal (minor/major < 8/20.5) needs some axis-only reports, as each non-zero component is >= 8.
+            assert.ok(both / plan.reports.length >= 0.3, `only ${both}/${plan.reports.length} reports move both axes`);
             const firstHalf = plan.reports.slice(0, Math.floor(plan.reports.length / 2));
             assert.ok(firstHalf.some((r) => r.dx !== 0) && firstHalf.some((r) => r.dy !== 0), 'L-shaped move');
         }
@@ -109,7 +120,12 @@ test('random moves over a 414x896 screen: in range, curved, varied, land within 
             // Speed curve: starts and ends slow, cruises faster in between.
             const size = (r: HidReport) => Math.hypot(r.dx, r.dy);
             const peak = Math.max(...plan.reports.map(size));
-            assert.ok(size(plan.reports[0]) < peak && size(plan.reports[plan.reports.length - 1]) < peak);
+            assert.ok(size(plan.reports[0]) < peak, 'starts slow');
+            // Ends slow, or with a small overshoot-and-return (minStep 8: legs up to (11, 11)); a bigger final leg
+            // is only allowed as a rare exception.
+            const last = size(plan.reports[plan.reports.length - 1]);
+            if (last >= peak && last > Math.hypot(11, 11) + 1e-9) bigFinishes += 1;
+            longMoves += 1;
             // No step size dominates (blue-v3 quantizedDeltas looks at the top vectors).
             const counts = new Map<string, number>();
             for (const r of plan.reports) counts.set(`${r.dx},${r.dy}`, (counts.get(`${r.dx},${r.dy}`) ?? 0) + 1);
@@ -118,6 +134,7 @@ test('random moves over a 414x896 screen: in range, curved, varied, land within 
         }
     }
     assert.ok(diagonalMoves > 100);
+    assert.ok(bigFinishes <= 0.03 * longMoves, `${bigFinishes}/${longMoves} moves end on a report bigger than the cruise`);
 });
 
 test('long horizontal and vertical moves still move the other axis (bow + wobble)', () => {
@@ -143,7 +160,7 @@ test('short moves (1-6 pt) land within 0.5 pt without leaving the linear range',
         const to = { x: from.x + length * Math.cos(angle), y: from.y + length * Math.sin(angle) };
         const plan = planPointerMove(from, to, CAL, { random });
         checkMove(plan);
-        assert.ok(plan.reports.length >= 1 && plan.reports.length <= 4, `${plan.reports.length} reports for ${length.toFixed(1)} pt`);
+        assert.ok(plan.reports.length >= 1 && plan.reports.length <= 6, `${plan.reports.length} reports for ${length.toFixed(1)} pt`);
     }
     // Below the tolerance: already there, no nudge.
     const tiny = planPointerMove({ x: 100, y: 100 }, { x: 100.3, y: 100.2 }, CAL, { random });

@@ -141,7 +141,7 @@ test('first tap: wake nudge + frame to relocate, glide, frame (due), correction,
 
     const grabs = log.flatMap((e, i) => (e === 'grab' ? [i] : []));
     assert.equal(grabs.length, 2, 'one frame to relocate after the link opened, one before the press');
-    assert.deepEqual(log.slice(0, 2).map((e) => e.split(' ').slice(1).map((n) => Math.abs(Number(n)))), [[6, 6], [4, 4]], 'wake nudge first');
+    assert.deepEqual(log.slice(0, 2).map((e) => e.split(' ').slice(1).map((n) => Math.abs(Number(n)))), [[10, 10], [8, 8]], 'wake nudge first, legs >= minStep 8');
     const down = log.indexOf('down');
     const check = log.indexOf('check');
     const firstGlide = log.findIndex((e, i) => i > grabs[0]! && e.startsWith('m '));
@@ -188,11 +188,13 @@ test('swipe: glide to the start, press, drag on the report clock in linear-range
         y += reportDisplacement(cal, dx, dy).y;
     }
     assert.ok(Math.abs(y + 450) < 3, `dragged ${y.toFixed(1)} pt of -450`);
-    assert.ok(drag.length >= 23, 'a 450 pt drag at <= 19.9 pt per report takes >= 23 reports');
+    assert.ok(drag.length >= 21, 'a 450 pt drag at <= 21.2 pt per report takes >= 21 reports');
+    for (const [dx, dy] of drag) {
+        assert.ok([dx, dy].every((c) => c === 0 || Math.abs(c) >= cal.minStep), `report (${dx}, ${dy}) has a component under minStep`);
+    }
     for (let i = 2; i < drag.length; i += 1) {
         const [a, b, c] = [drag[i - 2]!, drag[i - 1]!, drag[i]!];
         assert.ok(!(a[0] === b[0] && b[0] === c[0] && a[1] === b[1] && b[1] === c[1]), 'never 3 identical reports in a row');
-        assert.ok(!(a[0] === 0 && b[0] === 0 && c[0] === 0), 'never 3 axis-only reports in a row');
     }
     assert.equal(log[up + 1]?.startsWith('z'), true);
     assert.equal(moves(log.slice(up)).length, 0, 'nothing after the release');
@@ -262,7 +264,7 @@ test('a pointer that cannot be found: no blind press when the position is lost, 
     await assert.rejects(remote.tap(UDID, { x: 100, y: 100 }), (caught: unknown) => caught instanceof BleRemoteError && caught.kind === 'cursor-lost');
     assert.ok(!log.includes('down'));
     assert.ok(!moves(log).some((m) => m.includes('-127')), 'no homing without onSpringBoard');
-    assert.equal(log.filter((e) => e === 'grab').length, 2, 'woken and looked for twice');
+    assert.equal(log.filter((e) => e === 'grab').length, 3, 'woken and looked for wakeAttempts (3) times');
 
     log.length = 0;
     const at = await remote.relocate(UDID, { onSpringBoard: true });
@@ -291,9 +293,11 @@ test('splitStrokes, drag quantization and screen size from pixels', () => {
     const cal = resolveCalibration(DEFAULT_BLE_CALIBRATION);
     assert.equal(quantizeDragReport(cal, { x: 0.5, y: 0.5 }, 22), null, 'below the smallest linear report');
     const fast = quantizeDragReport(cal, { x: 0, y: -60 }, 22)!;
-    assert.ok(Math.hypot(fast.dx, fast.dy) <= 22, 'capped at maxStep');
-    assert.deepEqual(quantizeDragReport(cal, { x: 1.2, y: 15 }, 22), { dx: 1, dy: 17 }, 'small sideways component kept (vector model)');
-    assert.deepEqual(quantizeDragReport({ ...cal, gainModel: 'axis' }, { x: 1.2, y: 15 }, 22), { dx: 0, dy: 17 });
+    assert.deepEqual(fast, { dx: 0, dy: -22 }, 'capped at maxStep');
+    assert.equal(quantizeDragReport(cal, { x: 3, y: 3 }, 22), null, 'under one minStep report');
+    assert.deepEqual(quantizeDragReport(cal, { x: 1.2, y: 15 }, 22), { dx: 0, dy: 16 }, 'a small sideways want is carried, not sent');
+    assert.deepEqual(quantizeDragReport(cal, { x: 4, y: 15 }, 22), { dx: 8, dy: 16 }, 'half a minStep sideways: a minStep component');
+    assert.deepEqual(quantizeDragReport(cal, { x: 12, y: 18 }, 22), { dx: 12, dy: 18 }, '(12, 19) would be 22.5 units: the major axis shrinks to fit maxStep');
     assert.deepEqual(screenInfoFromPixels(1242, 2688), SCREEN);
     assert.deepEqual(screenInfoFromPixels(828, 1792), { screenSize: { width: 414, height: 896 }, scale: 2 });
 });

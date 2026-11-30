@@ -136,12 +136,15 @@ export interface BleVerifyPolicy {
     grabSettleMs: number;
     /** Wait after a wake nudge before a frame, ms (iOS fades the pointer back in). */
     wakeSettleMs: number;
+    /** Nudge-and-look attempts before the pointer counts as not found (iOS can ignore the first nudge). */
+    wakeAttempts: number;
     /** No report for this long: the pointer may be hidden, nudge it before a frame. */
     wakeIdleMs: number;
     /** Grab a frame before every press (slow; ble:tap-check). */
     verifyEveryPress: boolean;
-    /** Largest drag report (vector length, units). Default: the calibration's maxStep (linear range, ~1170 pt/s
-     * at 17 ms per report). Higher = faster flicks but iOS's gain is then unmeasured: re-sync after. */
+    /** Largest drag report (vector length, units). Default: the calibration's maxStep (linear range, ~1240 pt/s
+     * at 17 ms per report with the default 1.09 x 22 - 2.8 pt). Clamped to BLE_ACCELERATION_ONSET_UNITS (26):
+     * iOS accelerates from ~28 units, where the model no longer predicts the drag. */
     dragMaxStep?: number;
 }
 
@@ -157,7 +160,8 @@ export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
     syncedUncertaintyPt: 1,
     blindPressLimitPt: 10,
     grabSettleMs: 250,
-    wakeSettleMs: 400,
+    wakeSettleMs: 800,
+    wakeAttempts: 3,
     wakeIdleMs: 1500,
     verifyEveryPress: false,
 };
@@ -300,28 +304,42 @@ function pathLength(frames: ReadonlyArray<Point>): number {
 }
 
 /**
- * Integer report for one drag tick that moves about `want` points. Unlike glides (pointer-planner.ts), the minor
- * component may be 1-3 units under the vector model (iOS scales the whole report by the vector-length gain), so
- * a near-vertical swipe still carries small sideways components instead of axis-only reports. Null when the
- * wanted move is below the smallest linear report.
+ * Integer report for one drag tick that moves about `want` points, honouring cal.minStep like glides do: every
+ * non-zero component is >= minStep (reports under 8 units are erratic on hardware). A minor component that
+ * would be under minStep becomes 0, or +-minStep once the wanted one reaches half of it, so a bowed swipe
+ * carries an occasional sideways report and the error is carried to the next tick. The vector length is kept
+ * <= maxStep. Null when the wanted move is below the smallest linear report.
  */
 export function quantizeDragReport(cal: ResolvedBleCalibration, want: Point, maxStep: number): { dx: number; dy: number } | null {
     const ideal = idealReportFor(cal, want);
-    let dx = Math.round(ideal.x);
-    let dy = Math.round(ideal.y);
-    const length = Math.hypot(dx, dy);
-    if (length > maxStep) {
-        const scale = maxStep / length;
-        dx = Math.trunc(ideal.x * scale);
-        dy = Math.trunc(ideal.y * scale);
-    }
+    const snap = (c: number) => {
+        const r = Math.round(c);
+        if (Math.abs(r) >= cal.minStep) return r;
+        return Math.abs(c) >= cal.minStep / 2 ? Math.sign(c) * cal.minStep : 0;
+    };
+    let dx = snap(ideal.x);
+    let dy = snap(ideal.y);
     if (Math.max(Math.abs(dx), Math.abs(dy)) < cal.minStep) return null;
-    if (cal.gainModel === 'axis') {
-        if (Math.abs(dx) < cal.minStep) dx = 0;
-        if (Math.abs(dy) < cal.minStep) dy = 0;
+    // Shrink the major component (never below minStep) until the report is back inside the linear range.
+    while (Math.hypot(dx, dy) > maxStep) {
+        const majorX = Math.abs(dx) >= Math.abs(dy);
+        const major = majorX ? dx : dy;
+        if (Math.abs(major) <= cal.minStep) {
+            // Both components at minStep and still too long (tiny maxStep): drop the minor one.
+            if (majorX) dy = 0; else dx = 0;
+            continue;
+        }
+        if (majorX) dx -= Math.sign(dx); else dy -= Math.sign(dy);
     }
-    return dx === 0 && dy === 0 ? null : { dx, dy };
+    if (dx === 0 && dy === 0) return null;
+    // Sending it must get closer than skipping the tick (no overshooting a small want with a minStep report).
+    const d = reportDisplacement(cal, dx, dy);
+    if (Math.hypot(want.x - d.x, want.y - d.y) >= Math.hypot(want.x, want.y)) return null;
+    return { dx, dy };
 }
+
+/** iOS accelerates the pointer from about 28 units per report (11 Pro Max: 28u moved 32.4 pt, 30u 37.9 pt). */
+export const BLE_ACCELERATION_ONSET_UNITS = 26;
 
 function uniform(min: number, max: number, random: Random): number {
     return min + random() * (max - min);
@@ -752,7 +770,8 @@ export class BleRemoteControl implements RemoteControl {
             await this.sleep(this.policy.grabSettleMs);
         }
         let observation = await this.observeFrame();
-        if (!observation.resynced) {
+        // iOS sometimes keeps the pointer hidden after one nudge: nudge again (wakeAttempts in all).
+        for (let attempt = 1; !observation.resynced && attempt < this.policy.wakeAttempts; attempt += 1) {
             await this.wakeNudge(link);
             await this.sleep(this.policy.wakeSettleMs);
             observation = await this.observeFrame();
@@ -799,7 +818,7 @@ export class BleRemoteControl implements RemoteControl {
     }
 
     /**
-     * Tiny out-and-back move that makes iOS show a hidden pointer: (6, 6) then (-4, -4) units, signs per axis
+     * Small out-and-back move that makes iOS show a hidden pointer: (minStep+2, minStep+2) then (-minStep, -minStep), signs per axis
      * toward the screen centre (net ~2 pt). Raw reports, so it works while the position is lost.
      */
     private async wakeNudge(link: BleLink): Promise<void> {
@@ -807,8 +826,10 @@ export class BleRemoteControl implements RemoteControl {
         const size = this.bounds();
         const sx = pos ? (pos.x > size.width / 2 ? -1 : 1) : (this.random() < 0.5 ? -1 : 1);
         const sy = pos ? (pos.y > size.height / 2 ? -1 : 1) : (this.random() < 0.5 ? -1 : 1);
-        const out = { dx: 6 * sx, dy: 6 * sy };
-        const back = { dx: -4 * sx, dy: -4 * sy };
+        // Both legs >= minStep (smaller reports are erratic): (10, 10) out, (-8, -8) back, ~2 pt net.
+        const m = this.calibration.minStep;
+        const out = { dx: (m + 2) * sx, dy: (m + 2) * sy };
+        const back = { dx: -m * sx, dy: -m * sy };
         await link.move(out.dx, out.dy);
         await link.move(back.dx, back.dy);
         this.lastReportAt = this.now();
@@ -827,7 +848,7 @@ export class BleRemoteControl implements RemoteControl {
 
     private async relocateOn(link: BleLink, onSpringBoard: boolean): Promise<void> {
         this.stats.relocations += 1;
-        for (let attempt = 0; attempt < 2; attempt += 1) {
+        for (let attempt = 0; attempt < this.policy.wakeAttempts; attempt += 1) {
             await this.wakeNudge(link);
             await this.sleep(this.policy.wakeSettleMs);
             const observation = await this.observeFrame();
@@ -871,8 +892,8 @@ export class BleRemoteControl implements RemoteControl {
             if (length < 0.5) {
                 if (total > 0) await this.sleep(total);
             } else {
-                const maxStep = Math.min(127, this.policy.dragMaxStep ?? this.calibration.maxStep);
-                const perTickPt = Math.max(1, maxStep - this.calibration.offsetPt);
+                const maxStep = Math.min(BLE_ACCELERATION_ONSET_UNITS, this.policy.dragMaxStep ?? this.calibration.maxStep);
+                const perTickPt = Math.max(1, reportDisplacement(this.calibration, maxStep, 0).x);
                 const interval = Math.max(1, link.reportIntervalMs);
                 const ticks = Math.max(1, Math.ceil(total / interval), Math.ceil(length / perTickPt));
                 const history: Array<{ dx: number; dy: number }> = [];
@@ -911,18 +932,22 @@ export class BleRemoteControl implements RemoteControl {
     private varyDragReport(report: { dx: number; dy: number }, want: Point, history: ReadonlyArray<{ dx: number; dy: number }>, maxStep: number): { dx: number; dy: number } {
         const [a, b] = [history.at(-1), history.at(-2)];
         let { dx, dy } = report;
+        void want;
         const majorX = Math.abs(dx) >= Math.abs(dy);
-        if (this.calibration.gainModel === 'vector' && a && b && (a.dx === 0 || a.dy === 0) && (b.dx === 0 || b.dy === 0) && (dx === 0 || dy === 0)) {
-            const minorWant = majorX ? want.y : want.x;
-            const sign = minorWant !== 0 ? Math.sign(minorWant) : (this.random() < 0.5 ? -1 : 1);
-            if (majorX) dy = sign; else dx = sign;
-        }
+        // Axis-only runs are allowed in drags: with minStep 8 a forced sideways component would be a ~6 pt zigzag.
+        // Sideways reports come from the bowed path itself (quantizeDragReport).
         if (a && b && a.dx === dx && a.dy === dy && b.dx === dx && b.dy === dy) {
-            const bump = this.random() < 0.5 ? -1 : 1;
-            if (majorX) dx += Math.sign(dx) * bump; else dy += Math.sign(dy) * bump;
-        }
-        if (Math.hypot(dx, dy) > maxStep) {
-            if (majorX) dx -= Math.sign(dx); else dy -= Math.sign(dy);
+            const major = majorX ? dx : dy;
+            // +-1 on the major component, staying >= minStep and inside maxStep.
+            let bump = this.random() < 0.5 ? -1 : 1;
+            if (Math.abs(major) + bump < this.calibration.minStep) bump = 1;
+            const next = { dx: majorX ? dx + Math.sign(dx) * bump : dx, dy: majorX ? dy : dy + Math.sign(dy) * bump };
+            if (Math.hypot(next.dx, next.dy) > maxStep) {
+                const down = { dx: majorX ? dx - Math.sign(dx) : dx, dy: majorX ? dy : dy - Math.sign(dy) };
+                if (Math.abs(majorX ? down.dx : down.dy) >= this.calibration.minStep) return down;
+                return { dx, dy };
+            }
+            return next;
         }
         return { dx, dy };
     }

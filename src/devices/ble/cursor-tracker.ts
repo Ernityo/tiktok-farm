@@ -833,7 +833,9 @@ export class CursorTracker {
     }
 
     /**
-     * Correction needed to put the pointer on `target` before a press. Uses the latest estimate (re-synced by the
+     * Correction needed to put the pointer on `target` before a press. The corrective plan comes from
+     * planPointerMove, so it honours calibration.minStep (8 on hardware): a few-point correction is an
+     * out-and-back pair or triple of >= 8-unit reports, never a 1..7-unit nudge. Uses the latest estimate (re-synced by the
      * last observe()); call verifyBeforePress() to look at a fresh frame first.
      */
     correctionTo(target: Point, options: VerifyOptions = {}): PressCorrection {

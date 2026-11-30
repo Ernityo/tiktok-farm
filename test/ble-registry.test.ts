@@ -20,7 +20,7 @@ const ble: Device = {
     udid: '00008030-00096C380238802E',
     controlBackend: 'ble',
     bleSerialPort: '/dev/cu.usbserial-0001',
-    bleCalibration: { offsetPt: 2.07, maxStep: 22, homeX: 38.85, homeY: -0.35, gainModel: 'vector' },
+    bleCalibration: { offsetPt: 2.8, gainPerUnit: 1.09, minStep: 8, maxStep: 22, homeX: 38.85, homeY: -0.35, gainModel: 'vector' },
     blePointer: { radiusPt: 36.7, border: { color: [175, 34, 14], widthPt: 7.7 } },
     pluginData: {},
 };
@@ -39,6 +39,7 @@ test('validateBleSettings accepts the measured 11 Pro Max entry and refuses malf
     assert.throws(() => validateBleSettings({ ...ble, controlBackend: 'usb' as never }), /controlBackend must be "wda" or "ble"/);
     assert.throws(() => validateBleSettings({ ...ble, bleSerialPort: ' ' }), /bleSerialPort/);
     assert.throws(() => validateBleSettings({ ...ble, bleCalibration: { offsetPt: 2, maxStep: 3, homeX: 0, homeY: 0 } }), /bleCalibration .* is invalid/);
+    assert.throws(() => validateBleSettings({ ...ble, bleCalibration: { ...ble.bleCalibration!, gainPerUnit: 5 } }), /invalid/);
     assert.throws(() => validateBleSettings({ ...ble, bleCalibration: { ...ble.bleCalibration!, gainModel: 'diagonal' as never } }), /invalid/);
     assert.throws(() => validateBleSettings({ ...ble, blePointer: { radiusPt: 0 } }), /radiusPt/);
     assert.throws(() => validateBleSettings({ ...ble, blePointer: { radiusPt: 10, border: { color: [300, 0, 0] as never } } }), /border.color/);

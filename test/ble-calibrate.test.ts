@@ -2,72 +2,87 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { seededRandom } from '../src/bench/feed-order.js';
-import { buildCalibration, fitAxis, fitGainModel, perReport, type AxisSample, type DiagonalSample } from '../src/devices/ble/calibration-fit.js';
+import { buildCalibration, diagonalSizes, fitAxis, fitGainModel, perReport, type AxisSample, type DiagonalSample } from '../src/devices/ble/calibration-fit.js';
 import { pointerStyleFromArgs } from '../src/devices/ble/cli-args.js';
 import { reportDisplacement, resolveCalibration, type BleGainModel } from '../src/devices/ble/pointer-planner.js';
 
 const SIZES = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30];
+const DIRECTIONS = [[1, 'x'], [-1, 'x'], [1, 'y'], [-1, 'y']] as const;
 
-/** A phone that moves s - offset per report up to `linearTo`, then falls behind (the 11 Pro Max: (24,24) moved 29 not 31.9). */
-function axisSweeps(offset: number, linearTo: number, noisePt: number, seed = 1): AxisSample[] {
+/**
+ * A phone like the 11 Pro Max on 2026-11-30: erratic under 8 units (the measured 4/5/6-unit values, per
+ * direction), slope `slope` and offset `offset` from 8 to `linearTo`, accelerating above it.
+ */
+function axisSweeps(slope: number, offset: number, linearTo: number, noisePt: number, seed = 1): AxisSample[] {
     const random = seededRandom(seed);
+    const erratic: Record<number, number[]> = { 4: [1.9, 1.85, 1.93, 1.48], 5: [1.98, 1.35, 2.52, 1.95], 6: [3.19, 1.71, 2.31, 0.88] };
     const samples: AxisSample[] = [];
     for (const s of SIZES) {
         const count = Math.max(3, Math.round(110 / (s - 2)));
-        const per = s <= linearTo ? s - offset : s - offset - 0.6 * (s - linearTo);
-        for (const sign of [1, -1, 1, -1]) samples.push({ s: sign * s, count, movedPt: per * count + (random() - 0.5) * 2 * noisePt });
+        DIRECTIONS.forEach(([sign, axis], i) => {
+            const per = erratic[s]?.[i] ?? (s <= linearTo ? slope * s - offset : slope * s - offset + 0.4 * (s - linearTo) ** 1.5);
+            samples.push({ s: sign * s, axis, count, movedPt: per * count + (random() - 0.5) * 2 * noisePt });
+        });
     }
     return samples;
 }
 
-function diagonalSweeps(offset: number, model: BleGainModel, noisePt: number, seed = 2): DiagonalSample[] {
+function diagonalSweeps(slope: number, offset: number, model: BleGainModel, noisePt: number, seed = 2): DiagonalSample[] {
     const random = seededRandom(seed);
-    const cal = { offsetPt: offset, maxStep: 22, homeX: 0, homeY: 0, gainModel: model };
-    return [4, 6, 8, 11, 14].flatMap((s) => [[s, s], [-s, -s], [s, -s], [-s, s]].map(([dx, dy]) => {
+    const cal = { offsetPt: offset, gainPerUnit: slope, maxStep: 24, minStep: 8, homeX: 0, homeY: 0, gainModel: model };
+    return diagonalSizes({ minStep: 8, maxStep: 24 }).flatMap((s) => [[s, s], [-s, -s], [s, -s], [-s, s]].map(([dx, dy]) => {
         const count = 6;
         const d = reportDisplacement(cal, dx!, dy!);
         return { dx: dx!, dy: dy!, count, moved: { x: d.x * count + (random() - 0.5) * noisePt, y: d.y * count + (random() - 0.5) * noisePt } };
     }));
 }
 
-test('fitAxis recovers the 11 Pro Max model: offset 2.07, linear to 24, maxStep 22, minStep 4', () => {
-    const fit = fitAxis(axisSweeps(2.07, 24, 0.4));
-    assert.ok(Math.abs(fit.offsetPt - 2.07) < 0.03, `offset ${fit.offsetPt}`);
+test('fitAxis on 11 Pro Max-like sweeps: erratic small sizes skipped, minStep 8, slope + offset, maxStep at the linear top', () => {
+    const fit = fitAxis(axisSweeps(1.09, 2.8, 24, 0.4));
+    assert.equal(fit.minStep, 8);
+    assert.ok(Math.abs(fit.slope - 1.09) < 0.005, `slope ${fit.slope}`);
+    assert.ok(Math.abs(fit.offsetPt - 2.8) < 0.06, `offset ${fit.offsetPt}`);
     assert.equal(fit.linearMax, 24);
-    assert.equal(fit.maxStep, 22);
-    assert.equal(fit.minStep, 4);
-    assert.ok(Math.abs(fit.slope - 1) < 0.01);
+    assert.equal(fit.maxStep, 24);
     assert.ok(fit.rmsPt < 0.05);
-    assert.deepEqual(fit.table.filter((row) => !row.linear).map((row) => row.s), [26, 28, 30]);
+    assert.deepEqual(fit.table.filter((row) => !row.reliable).map((row) => row.s), [4, 5, 6, 26, 28, 30]);
+    assert.deepEqual(fit.table.filter((row) => row.linear).map((row) => row.s), [8, 10, 12, 14, 16, 18, 20, 22, 24]);
+    assert.ok(fit.table.find((row) => row.s === 6)!.spreadPt > 2, 'the per-direction spread is reported');
 });
 
-test('fitAxis follows a different phone and refuses data with no linear range', () => {
-    const fit = fitAxis(axisSweeps(1.5, 18, 0.2, 9));
-    assert.ok(Math.abs(fit.offsetPt - 1.5) < 0.03);
-    assert.equal(fit.linearMax, 18);
-    assert.equal(fit.maxStep, 16);
+test('fitAxis: a phone reliable from 4 units, a cap at 24, and failure only when 8..20 is not linear', () => {
+    const clean = SIZES.flatMap((s) => DIRECTIONS.map(([sign, axis]) => ({ s: sign * s, axis, count: 10, movedPt: (1.02 * s - 2.1) * 10 })));
+    const fit = fitAxis(clean);
+    assert.equal(fit.minStep, 4, 'every measured size sits on the line, so the smallest one');
+    assert.equal(fit.linearMax, 30);
+    assert.equal(fit.maxStep, 24, 'capped');
     // Pointer acceleration on: every size moves more per unit than the last.
     const accelerated = SIZES.map((s) => ({ s, count: 4, movedPt: 4 * s * s * 0.08 }));
     assert.throws(() => fitAxis(accelerated), /no linear range/);
-    assert.throws(() => fitAxis([{ s: 4, count: 3, movedPt: 6 }]), /at least 3/);
-    assert.deepEqual(perReport([{ s: 4, count: 2, movedPt: 4 }, { s: -4, count: 2, movedPt: -4.4 }]), [{ s: 4, perReportPt: 2.1 }]);
+    // One direction disagrees inside the core.
+    const lopsided = clean.map((sample) => (Math.abs(sample.s) === 12 && sample.axis === 'y' && sample.s < 0 ? { ...sample, movedPt: sample.movedPt + 8 } : sample));
+    assert.throws(() => fitAxis(lopsided), /12u \(spread 0.80/);
+    assert.throws(() => fitAxis([{ s: 8, count: 3, movedPt: 18 }]), /at least 3/);
+    assert.deepEqual(perReport([{ s: 8, count: 2, movedPt: 12 }, { s: -8, count: 2, movedPt: -12.4 }]), [{ s: 8, perReportPt: 6.1, directions: { '+x': 6, '-x': 6.2 } }]);
 });
 
-test('fitGainModel keeps whichever diagonal model the measurements follow', () => {
+test('fitGainModel keeps whichever diagonal model the measurements follow; diagonals have components >= minStep', () => {
+    assert.deepEqual(diagonalSizes({ minStep: 8, maxStep: 24 }), [8, 10, 12, 14, 16]);
+    assert.deepEqual(diagonalSizes({ minStep: 8, maxStep: 22 }), [8, 10, 12, 14]);
     for (const model of ['vector', 'axis'] as const) {
-        const gain = fitGainModel(2.07, diagonalSweeps(2.07, model, 0.3), { minStep: 4, maxStep: 22 });
+        const gain = fitGainModel({ offsetPt: 2.8, slope: 1.09 }, diagonalSweeps(1.09, 2.8, model, 0.3), { minStep: 8, maxStep: 24 });
         assert.equal(gain.gainModel, model);
         assert.ok(gain.rmsPt[model] < 0.05);
     }
-    assert.throws(() => fitGainModel(2.07, [], { minStep: 4, maxStep: 22 }), /diagonal/);
+    assert.throws(() => fitGainModel({ offsetPt: 2.8 }, [], { minStep: 8, maxStep: 22 }), /diagonal/);
 });
 
 test('buildCalibration produces a calibration the planner accepts', () => {
-    const axis = fitAxis(axisSweeps(2.07, 24, 0.4));
-    const gain = fitGainModel(axis.offsetPt, diagonalSweeps(2.07, 'vector', 0.3), axis);
+    const axis = fitAxis(axisSweeps(1.09, 2.8, 24, 0.4));
+    const gain = fitGainModel(axis, diagonalSweeps(1.09, 2.8, 'vector', 0.3), axis);
     const cal = buildCalibration(axis, gain, { x: 38.8512, y: -0.3471 });
-    assert.ok(Math.abs(cal.offsetPt - 2.07) <= 0.03);
-    assert.deepEqual({ ...cal, offsetPt: 2.07 }, { offsetPt: 2.07, maxStep: 22, minStep: 4, homeX: 38.85, homeY: -0.35, gainModel: 'vector' });
+    assert.ok(Math.abs(cal.offsetPt - 2.8) <= 0.06 && Math.abs(cal.gainPerUnit - 1.09) <= 0.005);
+    assert.deepEqual({ ...cal, offsetPt: 0, gainPerUnit: 0 }, { offsetPt: 0, gainPerUnit: 0, maxStep: 24, minStep: 8, homeX: 38.85, homeY: -0.35, gainModel: 'vector' });
     resolveCalibration(cal);
 });
 

@@ -48,6 +48,19 @@
 // press is a tell of its own.
 // Under the 'axis' model the landing is only guaranteed to ~0.65 pt: there each report moves a whole number of
 // points minus 2.07 per axis, so with 1-2 reports the reachable fractions are .00/.07/.14/.86/.93 pt per axis.
+//
+// Hardware update (ble:calibrate on the same phone, 2026-11-30, red-ring pointer, CoreDevice frames)
+// -------------------------------------------------------------------------------------------------
+// - Reports below 8 units are NOT reliable: per-report moves of 4..6 units varied by direction and run
+//   (4u: 1.48..1.93 pt, 6u: 0.88..3.19 pt; iOS seems to apply a speed-dependent gain to slow tiny movement).
+//   From 8 units up they agree to ~0.1 pt in all four directions. So minStep is 8: every non-zero component is
+//   >= 8 (axis-only reports, with a zero component, are still fine), and the finisher's sub-report corrections
+//   are out-and-back pairs such as (10, 10) then (-8, -8).
+// - The slope is not exactly 1 point per unit: least squares over 8..22 units gives 1.097 pt/unit, offset 2.87 pt
+//   (residuals <= 0.17 pt); 8..12 alone gives 1.05 / 2.41. Above ~26 units the pointer accelerates (28u: 32.4 pt).
+//   The model is now: one report of length s moves gainPerUnit * s - offsetPt points (vector / axis as above).
+//   Defaults: gainPerUnit 1.09, offsetPt 2.8, minStep 8, maxStep 22 (inside 8..24, the stable range). A
+//   calibration without gainPerUnit means the old slope-1 model (gainPerUnit 1).
 
 import type { Point, Random } from '../humanize.js';
 
@@ -55,30 +68,39 @@ export type BleGainModel = 'vector' | 'axis';
 
 /** Per-phone pointer calibration (devices.json "bleCalibration"; filled by the calibrate CLI in step 2.5). */
 export interface BleCalibration {
-    /** Points lost per report: one linear report of length s units moves s - offsetPt points. */
+    /** Points lost per report: one linear report of length s units moves gainPerUnit * s - offsetPt points. */
     offsetPt: number;
     /** Largest report (vector length, units) still in the linear, non-accelerated range. */
     maxStep: number;
     /** Where the pointer rests after planSpringBoardHoming() (points). */
     homeX: number;
     homeY: number;
-    /** Smallest non-zero component (units) still in the linear range. Default 4. */
+    /** Smallest non-zero component (units) still in the linear range. Default 8 (smaller reports are erratic). */
     minStep?: number;
+    /** Points per unit of report length in the linear range (the slope). Default 1 (the original model). */
+    gainPerUnit?: number;
     /** How the offset applies to diagonal reports (see the header). Default 'vector'. */
     gainModel?: BleGainModel;
 }
 
 export type ResolvedBleCalibration = Required<BleCalibration>;
 
-/** iPhone 11 Pro Max, measured 2026-11-29 (calibration.json "linear", maxStep 24 -> 22 for margin). */
+/** iPhone 11 Pro Max: slope/offset fitted on ble:calibrate sweeps 8..22 units (2026-11-30, see the header);
+ * home corner from calibration.json. */
 export const DEFAULT_BLE_CALIBRATION: ResolvedBleCalibration = {
-    offsetPt: 2.07,
+    offsetPt: 2.8,
+    gainPerUnit: 1.09,
     maxStep: 22,
     homeX: 38.85,
     homeY: -0.35,
-    minStep: 4,
+    minStep: 8,
     gainModel: 'vector',
 };
+
+/** Points one linear report of length (or component) `s` units moves. */
+function linearPt(cal: ResolvedBleCalibration, s: number): number {
+    return Math.max(0, cal.gainPerUnit * s - cal.offsetPt);
+}
 
 /** The area the pointer can reach: the screen in points, with rounded corners (the pointer slides along them). */
 export interface ScreenBounds {
@@ -143,14 +165,16 @@ const RECENT_COMPONENT_PENALTY = 0.12;
 
 export function resolveCalibration(calibration: BleCalibration): ResolvedBleCalibration {
     const cal: ResolvedBleCalibration = {
-        minStep: 4,
+        minStep: 8,
         gainModel: 'vector',
+        gainPerUnit: 1,
         ...calibration,
     };
     const ok =
         Number.isFinite(cal.offsetPt) && cal.offsetPt >= 0 &&
+        Number.isFinite(cal.gainPerUnit) && cal.gainPerUnit >= 0.5 && cal.gainPerUnit <= 2 &&
         Number.isInteger(cal.minStep) && Number.isInteger(cal.maxStep) &&
-        cal.minStep > cal.offsetPt && cal.minStep < cal.maxStep && cal.maxStep <= 127 &&
+        cal.gainPerUnit * cal.minStep > cal.offsetPt && cal.minStep < cal.maxStep && cal.maxStep <= 127 &&
         Number.isFinite(cal.homeX) && Number.isFinite(cal.homeY) &&
         (cal.gainModel === 'vector' || cal.gainModel === 'axis');
     if (!ok) throw new RangeError(`invalid BLE calibration ${JSON.stringify(calibration)}`);
@@ -165,12 +189,12 @@ export function reportDisplacement(calibration: BleCalibration, dx: number, dy: 
 
 function displacement(cal: ResolvedBleCalibration, dx: number, dy: number): Point {
     if (cal.gainModel === 'axis') {
-        const axis = (s: number) => (s === 0 ? 0 : Math.sign(s) * Math.max(0, Math.abs(s) - cal.offsetPt));
+        const axis = (s: number) => (s === 0 ? 0 : Math.sign(s) * linearPt(cal, Math.abs(s)));
         return { x: axis(dx), y: axis(dy) };
     }
     const length = Math.hypot(dx, dy);
     if (length === 0) return { x: 0, y: 0 };
-    const gain = Math.max(0, length - cal.offsetPt) / length;
+    const gain = linearPt(cal, length) / length;
     return { x: dx * gain, y: dy * gain };
 }
 
@@ -183,12 +207,12 @@ export function idealReportFor(calibration: BleCalibration, delta: Point): Point
 /** The (fractional) report that would move exactly `delta` points under the model. */
 function idealReport(cal: ResolvedBleCalibration, delta: Point): Point {
     if (cal.gainModel === 'axis') {
-        const axis = (d: number) => (Math.abs(d) < 1e-9 ? 0 : Math.sign(d) * (Math.abs(d) + cal.offsetPt));
+        const axis = (d: number) => (Math.abs(d) < 1e-9 ? 0 : Math.sign(d) * ((Math.abs(d) + cal.offsetPt) / cal.gainPerUnit));
         return { x: axis(delta.x), y: axis(delta.y) };
     }
     const distance = Math.hypot(delta.x, delta.y);
     if (distance < 1e-9) return { x: 0, y: 0 };
-    const scale = (distance + cal.offsetPt) / distance;
+    const scale = (distance + cal.offsetPt) / cal.gainPerUnit / distance;
     return { x: delta.x * scale, y: delta.y * scale };
 }
 
@@ -339,10 +363,10 @@ function candidatesNear(cal: ResolvedBleCalibration, ideal: Point): HidReport[] 
     return out;
 }
 
-/** All small legal reports (components 0 or minStep..minStep+3): the building blocks for sub-report corrections. */
-function smallReports(cal: ResolvedBleCalibration): HidReport[] {
+/** All small legal reports (components 0 or minStep..minStep+span): the building blocks for sub-report corrections. */
+function smallReports(cal: ResolvedBleCalibration, span = 3): HidReport[] {
     const values = [0];
-    for (let v = cal.minStep; v <= Math.min(cal.maxStep, cal.minStep + 3); v += 1) values.push(v, -v);
+    for (let v = cal.minStep; v <= Math.min(cal.maxStep, cal.minStep + span); v += 1) values.push(v, -v);
     const out: HidReport[] = [];
     for (const dx of values) for (const dy of values) if (legal(cal, dx, dy)) out.push({ dx, dy });
     return out;
@@ -421,14 +445,54 @@ function finish(cal: ResolvedBleCalibration, track: Track, to: Point, bounds: Sc
                     if (!isReachable(pos, bounds)) continue;
                     // Prefer one report, a smaller second report (ease-out) when two are needed, and the least
                     // back-and-forth travel (a wiggle should be as small as the residual allows).
-                    const easeOut = Math.hypot(second.dx, second.dy) > Math.hypot(first.dx, first.dy) ? 0.05 : 0;
+                    // With minStep 8 the pair is a visible overshoot-and-return, so a second report bigger than the first
+                    // (a fast last report after the ease-out) costs in proportion to how much bigger it is.
+                    const grow = Math.hypot(second.dx, second.dy) - Math.hypot(first.dx, first.dy);
+                    const easeOut = grow > 0 ? 0.1 + 0.05 * grow : 0;
                     const travel = distance(track.pos, mid) + distance(mid, pos) - Math.hypot(residual.x, residual.y);
-                    consider([first, second], distance(pos, to), firstPenalty + historyPenalty(history, second) + 0.08 + easeOut + 0.04 * travel);
+                    consider([first, second], distance(pos, to), firstPenalty + historyPenalty(history, second) + 0.08 + easeOut + 0.06 * travel);
                 }
             }
         }
+        // With minStep 8 a few-point residual is often only reachable by a pair with a big second leg (a fast
+        // report after the ease-out), and a sub-point one sometimes by no pair at all. Then try triples of
+        // small reports (out, out, back), keeping every leg at most `cap` units long.
+        const cap = Math.hypot(cal.minStep + 3, cal.minStep + 3);
+        const pairLegs = (bestAccepted as Combo | null)?.reports.map((r) => Math.hypot(r.dx, r.dy)) ?? [];
+        const pairTooBig = pairLegs.length > 1 && Math.max(...pairLegs) > cap;
+        if ((!bestAccepted && Math.hypot(residual.x, residual.y) < 4) || pairTooBig) {
+            const wide = pairTooBig ? small : smallReports(cal, 6);
+            const legOk = (r: HidReport) => !pairTooBig || Math.hypot(r.dx, r.dy) <= cap;
+            let bestTriple: Combo | null = null;
+            const keep = (reports: HidReport[], error: number, penalty: number) => {
+                const combo = { reports, error, score: error + penalty + random() * 0.06 };
+                if (error <= tolerance && (!bestTriple || combo.score < bestTriple.score)) bestTriple = combo;
+                if (!pairTooBig) consider(reports, error, penalty);
+            };
+            for (const first of small) {
+                if (breaksRun(track.reports, first)) continue;
+                const mid = stepFrom(track.pos, first);
+                if (!isReachable(mid, bounds)) continue;
+                const history1 = [...track.reports, first];
+                for (const second of wide) {
+                    if (breaksRun(history1, second)) continue;
+                    const mid2 = stepFrom(mid, second);
+                    if (!isReachable(mid2, bounds) || distance(mid2, to) > 2 * (cal.maxStep - cal.minStep)) continue;
+                    const history2 = [...history1, second];
+                    for (const third of candidatesNear(cal, idealReport(cal, { x: to.x - mid2.x, y: to.y - mid2.y }))) {
+                        if (!legOk(third) || breaksRun(history2, third)) continue;
+                        const pos = stepFrom(mid2, third);
+                        if (!isReachable(pos, bounds)) continue;
+                        keep([first, second, third], distance(pos, to), 0.2 + historyPenalty(history2, third));
+                    }
+                }
+            }
+            if (pairTooBig && bestTriple) bestAccepted = bestTriple;
+        }
         const chosen = (bestAccepted ?? bestAny) as Combo | null;
         if (!chosen) break; // nothing reachable (cannot happen for reachable endpoints)
+        // Never wiggle for nothing: a combination that does not get closer is not sent.
+        if (chosen.error > distance(track.pos, to) - 0.05) break;
         for (const report of chosen.reports) push(track, cal, report);
     }
 }
@@ -477,14 +541,14 @@ function pointAtLength(table: ArcTable, s: number): Point {
 
 /** Distance covered per report along the path: ease-in, a noisy cruise plateau, a longer ease-out. */
 function speedProfile(cal: ResolvedBleCalibration, arc: number, random: Random): number[] {
-    const cruise = (cal.maxStep - cal.offsetPt) * uniform(0.62, 0.92, random); // points per report at full speed
+    const cruise = linearPt(cal, cal.maxStep) * uniform(0.62, 0.92, random); // points per report at full speed
     const p = uniform(0.9, 1.5, random);
     const q = uniform(1.3, 2.1, random); // q > p: deceleration is longer than acceleration, as with a hand
     const plateau = uniform(1.15, 1.6, random);
     const floor = uniform(0.12, 0.22, random);
     const peakT = p / (p + q);
     const peak = peakT ** p * (1 - peakT) ** q;
-    const minStepPt = cal.minStep - cal.offsetPt + 0.5;
+    const minStepPt = linearPt(cal, cal.minStep) + 0.5;
     for (let n = Math.max(3, Math.ceil(arc / (cruise * 0.65))); ; n += 1) {
         const noise = smoothNoise(n, random);
         const v = Array.from({ length: n }, (_, i) => {
@@ -555,7 +619,7 @@ export function planPointerMove(from: Point, to: Point, calibration: BleCalibrat
     const track: Track = { pos: { ...from }, reports: [], positions: [] };
     const total = distance(from, to);
     // Moves shorter than ~1.2 reports go straight to the finisher (1-2 reports, or an overshoot-and-return).
-    if (total > tolerance && total > 1.2 * (cal.maxStep - cal.offsetPt)) followPath(cal, track, from, to, bounds, options, random);
+    if (total > tolerance && total > 1.2 * linearPt(cal, cal.maxStep)) followPath(cal, track, from, to, bounds, options, random);
     if (total > tolerance) finish(cal, track, to, bounds, tolerance, random);
     return finalizePlan('move', { ...from }, { ...to }, track.reports, track.positions, track.pos, floorMs, random);
 }

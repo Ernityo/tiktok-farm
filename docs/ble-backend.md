@@ -44,7 +44,7 @@ Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600
   "udid": "00008030-00096C380238802E",
   "controlBackend": "ble",
   "bleSerialPort": "/dev/cu.usbserial-0001",
-  "bleCalibration": { "offsetPt": 2.07, "maxStep": 22, "minStep": 4, "homeX": 38.85, "homeY": -0.35, "gainModel": "vector" },
+  "bleCalibration": { "offsetPt": 2.8, "gainPerUnit": 1.09, "maxStep": 22, "minStep": 8, "homeX": 38.85, "homeY": -0.35, "gainModel": "vector" },
   "blePointer": { "radiusPt": 36.7, "border": { "color": [175, 34, 14], "widthPt": 7.7 } },
   "pluginData": {}
 }
@@ -54,7 +54,7 @@ Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600
 | --- | --- |
 | `controlBackend` | `"wda"` (default when missing) or `"ble"`. |
 | `bleSerialPort` | The ESP32's serial port on the Mac. Missing: env `BLE_SERIAL_PORT`. |
-| `bleCalibration` | Written by `npm run ble:calibrate`. Missing: the iPhone 11 Pro Max numbers above. |
+| `bleCalibration` | Written by `npm run ble:calibrate`. One report of s units moves `gainPerUnit * s - offsetPt` points for `minStep <= s <= maxStep` (each non-zero component >= `minStep`). Missing: the iPhone 11 Pro Max numbers above. A calibration without `gainPerUnit` uses slope 1; without `minStep`, 8. |
 | `blePointer` | The pointer look from step 1 (`radiusPt` = outer radius; `border.color`, `border.widthPt`, optional `border.tolerance`). Missing: the stock pointer. |
 
 The fields are checked when devices.json is loaded or saved. WDA ports are ignored for BLE phones.
@@ -89,6 +89,17 @@ npm run ble:tap-check -- --udid <UDID> --devices devices.json --press
 only; pass `--no-home` to keep the current values). `ble:tap-check` passes with 20+ consecutive targets within
 2 pt and no homing during the run.
 
+## Measured pointer model (11 Pro Max, 2026-11-30)
+
+- Reports under 8 units are erratic: the same size moves differently in each direction and between runs
+  (4 units: 1.48-1.93 pt, 6 units: 0.88-3.19 pt). So `minStep` is 8 and every non-zero component is >= 8; short
+  corrections are out-and-back pairs such as (10, 10) then (-8, -8), and wake nudges are (10, 10) / (-8, -8).
+- 8 to ~24 units are stable (directions agree within ~0.1 pt) with a slope of ~1.05-1.10 pt per unit; from
+  ~28 units the pointer accelerates.
+- `ble:calibrate` fits slope + offset over the stable range, reports erratic small sizes instead of failing, and
+  fails only if 8-20 units are not linear. With minStep 8 the planner lands within ~0.55 pt (was 0.5) and a
+  1-6 pt move can take up to 6 reports.
+
 ## How BleRemoteControl works
 
 `src/devices/ble/ble-remote.ts`, selected per phone by `RegistryRemoteControl` (`src/devices/registry-remote.ts`).
@@ -98,11 +109,12 @@ only; pass `--no-home` to keep the current values). `ble:tap-check` passes with 
   link health check, button down. Button down: the path is resampled on the link's report clock (~17 ms) and
   sent as relative reports. Release, settle 60-100 ms.
 - **Swipes are press-drags.** AssistiveTouch turns "button held + movement" into a finger drag, so lists and
-  the TikTok feed scroll with it. Drag reports stay in the linear range (<= maxStep, ~19.9 pt per report), so
-  a drag is at most ~1170 pt/s; a faster requested swipe is stretched to fit (`policy.dragMaxStep` raises the
-  cap, with unmeasured gain). The finger lifts while still moving, like a flick. Minor components of 1-3
-  units are allowed in drag reports (vector model), and the planner's rules (no 3 identical / 3 axis-only
-  reports in a row) are kept.
+  the TikTok feed scroll with it. Drag reports stay in the linear range (<= maxStep, ~21.2 pt per report with
+  the defaults), so a drag is at most ~1240 pt/s; a faster requested swipe is stretched to fit
+  (`policy.dragMaxStep` raises the cap, but never past 26 units: iOS accelerates the pointer from ~28 units).
+  The finger lifts while still moving, like a flick. Every non-zero component is >= minStep (8): sideways
+  components appear as occasional +-8-unit reports where the bowed path needs them, so near-vertical swipes
+  are mostly axis-only reports (no 3 identical reports in a row is still kept).
 - **Verify / press policy.** The pointer estimate carries an uncertainty: +2 pt + 1 % of the distance per
   glide, +5 % of the length per drag, back to 1 pt when the pointer is seen in a frame. A CoreDevice frame
   (0.5-1.5 s) is grabbed before a press only when the position is lost (link opened / reconnected / report

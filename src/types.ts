@@ -28,7 +28,7 @@ export interface RegisteredDevice extends DeviceIdentity {
     /** BLE phones: the ESP32 serial port on the Mac. */
     bleSerialPort?: string;
     /** BLE phones: pointer calibration (npm run ble:calibrate). */
-    bleCalibration?: { offsetPt: number; maxStep: number; homeX: number; homeY: number; minStep?: number; gainModel?: 'vector' | 'axis' };
+    bleCalibration?: { offsetPt: number; maxStep: number; homeX: number; homeY: number; minStep?: number; gainPerUnit?: number; gainModel?: 'vector' | 'axis' };
     /** BLE phones: AssistiveTouch pointer look (radius, optional coloured border). */
     blePointer?: { radiusPt: number; border?: { color: [number, number, number]; widthPt?: number; tolerance?: number } };
     pluginData: Record<string, JsonObject>;

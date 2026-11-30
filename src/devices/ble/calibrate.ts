@@ -13,9 +13,11 @@
 // 1. Wakes the pointer with a tiny nudge and finds it (full-frame search), then glides to the screen centre.
 // 2. Axis sweeps: for each report size s, `count` identical reports along +x, frame, the same back along -x,
 //    frame (and the same on y). Per-report displacement = measured distance / count. One frame per sweep.
-// 3. Diagonal sweeps (s, s) and (s, -s) inside the linear range.
-// 4. Fits offsetPt / linear range / minStep (calibration-fit.ts), picks the 'vector' or 'axis' diagonal model
-//    with the lower residual, maxStep = end of the linear range - 2.
+// 3. Diagonal sweeps (s, s) and (s, -s) with both components >= minStep, inside the linear range.
+// 4. Fits slope + offset over the stable range, minStep = smallest size whose four directions agree (sizes under
+//    ~8 units are erratic on hardware; that is reported, not fatal), maxStep = top of the linear range (<= 24);
+//    fails only if 8..20 units are not linear (calibration-fit.ts). Picks the 'vector' or 'axis' diagonal model
+//    with the lower residual.
 // 5. Unless --no-home: homes into the top-left corner twice (SpringBoard, this is the one place it is allowed)
 //    and reads homeX / homeY off the frame.
 // --dry-run prints the result without writing devices.json.
@@ -26,7 +28,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { DvtScreenCapture } from '../dvt-capture.js';
 import type { Point } from '../humanize.js';
 import { loadRegisteredDevices, saveRegisteredDevices } from '../registry.js';
-import { buildCalibration, fitAxis, fitGainModel, type AxisSample, type DiagonalSample } from './calibration-fit.js';
+import { buildCalibration, diagonalSizes, fitAxis, fitGainModel, type AxisSample, type DiagonalSample } from './calibration-fit.js';
 import { arg, pointerStyleFromArgs } from './cli-args.js';
 import { CursorTracker, type PointerBorder, type PointerDetection } from './cursor-tracker.js';
 import {
@@ -35,7 +37,6 @@ import {
 import { openBleSerialLink, type BleSerialLink } from './serial-link.js';
 
 const AXIS_SIZES = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30];
-const DIAGONAL_SIZES = [4, 6, 8, 11, 14];
 /** Distance one sweep covers, points (enough for sub-0.05 pt per-report precision with an exact detector). */
 const SWEEP_PT = 110;
 const SETTLE_MS = 400;
@@ -69,16 +70,23 @@ async function main(): Promise<void> {
             await delay(1000);
         }
 
-        const locate = async (label: string): Promise<PointerDetection> => {
+        // Wake nudge with reports >= 8 units (smaller ones are erratic): net ~+2 pt diagonal.
+        const nudge = async () => {
+            await link.move(10, 10);
+            await delay(link.reportIntervalMs);
+            await link.move(-8, -8);
+        };
+        /** Find the pointer; `nudged` says a wake nudge moved it in between (a sweep measured then is discarded). */
+        const locate = async (label: string): Promise<PointerDetection & { nudged: boolean }> => {
             await delay(SETTLE_MS);
+            let nudged = false;
             for (let attempt = 0; attempt < 4; attempt += 1) {
                 const observation = await tracker.observe(await capture.grab());
-                if (observation.detection && observation.detection.confidence >= 0.7) return observation.detection;
-                // iOS sometimes keeps an idle pointer hidden after the first nudge: nudge again (net +2 pt) and wait.
+                if (observation.detection && observation.detection.confidence >= 0.7) return { ...observation.detection, nudged };
+                // iOS sometimes keeps an idle pointer hidden after the first nudge: nudge again and wait.
                 if (attempt >= 1) {
-                    await link.move(6, 6);
-                    await delay(link.reportIntervalMs);
-                    await link.move(-4, -4);
+                    await nudge();
+                    nudged = true;
                     await delay(800);
                 }
             }
@@ -86,8 +94,7 @@ async function main(): Promise<void> {
         };
 
         // 1. Find the pointer, then put it in the middle of the screen.
-        await link.move(6, 6);
-        await link.move(-4, -4);
+        await nudge();
         let at: Point = await locate('start');
         tracker.predict(at);
         const centre = { x: 207, y: 448 };
@@ -96,11 +103,16 @@ async function main(): Promise<void> {
         at = await locate('centre');
         console.log(`pointer at (${at.x.toFixed(1)}, ${at.y.toFixed(1)})`);
 
-        const sweep = async (dx: number, dy: number, count: number): Promise<Point> => {
+        /** Moved distance, or null when a wake nudge had to run before the pointer was seen (sample discarded). */
+        const sweep = async (dx: number, dy: number, count: number): Promise<Point | null> => {
             for (let i = 0; i < count; i += 1) await link.move(dx, dy);
             const next = await locate(`sweep (${dx}, ${dy}) x ${count}`);
             const moved = { x: next.x - at.x, y: next.y - at.y };
             at = next;
+            if (next.nudged) {
+                console.log(`sweep (${dx}, ${dy}) x ${count}: pointer was hidden, woke it; sample discarded`);
+                return null;
+            }
             return moved;
         };
 
@@ -110,28 +122,31 @@ async function main(): Promise<void> {
             const count = Math.max(3, Math.round(SWEEP_PT / Math.max(1, s - 2)));
             for (const [dx, dy] of [[s, 0], [-s, 0], [0, s], [0, -s]] as const) {
                 const moved = await sweep(dx, dy, count);
+                if (!moved) continue;
                 const along = dx !== 0 ? moved.x * Math.sign(dx) : moved.y * Math.sign(dy);
-                axis.push({ s, count, movedPt: along });
+                axis.push({ s, count, movedPt: along, axis: dx !== 0 ? 'x' : 'y' });
                 console.log(`axis (${dx}, ${dy}) x ${count}: ${(along / count).toFixed(2)} pt per report`);
             }
         }
         const axisFit = fitAxis(axis);
-        console.log(`linear ${axisFit.minStep}..${axisFit.linearMax} units, offset ${axisFit.offsetPt.toFixed(2)} pt, slope ${axisFit.slope.toFixed(3)}, rms ${axisFit.rmsPt.toFixed(2)} pt`);
-        if (Math.abs(axisFit.slope - 1) > 0.03) {
-            console.warn(`WARNING: ${axisFit.slope.toFixed(3)} pt per unit instead of 1: the planner's s - offset model will be off on this phone`);
+        for (const row of axisFit.table) {
+            const dirs = Object.entries(row.directions).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(' ');
+            console.log(`  ${String(row.s).padStart(2)}u: ${row.perReportPt.toFixed(2)} pt (${dirs}; spread ${row.spreadPt.toFixed(2)}, off line ${row.residualPt.toFixed(2)})${row.linear ? '' : row.reliable ? '' : '  erratic'}${row.linear ? '' : '  outside the linear range'}`);
         }
+        console.log(`linear ${axisFit.minStep}..${axisFit.linearMax} units: ${axisFit.slope.toFixed(3)} pt/unit, offset ${axisFit.offsetPt.toFixed(2)} pt, rms ${axisFit.rmsPt.toFixed(2)} pt; maxStep ${axisFit.maxStep}, minStep ${axisFit.minStep}`);
 
         // 3. Diagonal sweeps inside the linear range.
         const diagonal: DiagonalSample[] = [];
-        for (const s of DIAGONAL_SIZES.filter((d) => Math.hypot(d, d) <= axisFit.maxStep)) {
-            const count = Math.max(3, Math.round(SWEEP_PT / Math.max(1, s * 1.41 - 2)));
+        for (const s of diagonalSizes(axisFit)) {
+            const count = Math.max(3, Math.round(SWEEP_PT / Math.max(1, axisFit.slope * s * Math.SQRT2 - axisFit.offsetPt)));
             for (const [dx, dy] of [[s, s], [-s, -s], [s, -s], [-s, s]] as const) {
                 const moved = await sweep(dx, dy, count);
+                if (!moved) continue;
                 diagonal.push({ dx, dy, count, moved });
                 console.log(`diagonal (${dx}, ${dy}) x ${count}: (${(moved.x / count).toFixed(2)}, ${(moved.y / count).toFixed(2)}) pt per report`);
             }
         }
-        const gain = fitGainModel(axisFit.offsetPt, diagonal, axisFit);
+        const gain = fitGainModel(axisFit, diagonal, axisFit);
         console.log(`diagonal model: vector rms ${gain.rmsPt.vector.toFixed(2)} pt, axis rms ${gain.rmsPt.axis.toFixed(2)} pt -> ${gain.gainModel}`);
 
         // 4. Home corner (Home screen only).
@@ -143,7 +158,7 @@ async function main(): Promise<void> {
                 const p = await locate(`home ${round + 1}`);
                 seen.push(p);
                 // Leave the corner before the next round so it really slides in again.
-                for (let i = 0; i < 6; i += 1) await link.move(14, 12);
+                for (let i = 0; i < 6; i += 1) await link.move(14, 12);  // >= 8 units on both axes
             }
             homePoint = { x: (seen[0]!.x + seen[1]!.x) / 2, y: (seen[0]!.y + seen[1]!.y) / 2 };
             console.log(`home corner (${homePoint.x.toFixed(2)}, ${homePoint.y.toFixed(2)}) (two rounds ${Math.hypot(seen[0]!.x - seen[1]!.x, seen[0]!.y - seen[1]!.y).toFixed(2)} pt apart)`);
