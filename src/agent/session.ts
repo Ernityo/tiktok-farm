@@ -7,7 +7,9 @@ import {
     activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
 import { imageExtension } from '../devices/screen-capture.js';
-import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
+import { WdaAppSession } from '../devices/wda-app-session.js';
+import { isBleRemote, openFlowApp, openFlowRemote, unlockPhone, type FlowApp } from '../devices/flow-control.js';
+import type { BleRemoteControl } from '../devices/ble/ble-remote.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -95,10 +97,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What the session hands an adapter to act on the phone. */
 export interface AppContext {
-    /** The WDA session on the app (closed by disconnectApp). */
-    app: WdaAppSession;
-    remoteControl: WdaRemoteControl;
-    /** Taps and swipes, straight through WDA. */
+    /** The app: a WDA session, or on a BLE phone the app opened over CoreDevice (closed by disconnectApp). */
+    app: FlowApp;
+    /** The phone's control: WDA, or the BLE mouse (devices.json controlBackend "ble"). */
+    remoteControl: WdaRemoteControl | BleRemoteControl;
+    /** Taps and swipes, through WDA or the BLE mouse. */
     touch: PhoneTouch;
     device: RegisteredDevice;
     coordinates: ReturnType<typeof resolveDeviceCoordinates>;
@@ -635,7 +638,7 @@ export function resolveDevice(devices: readonly RegisteredDevice[], udid: string
 export async function connectApp(device: RegisteredDevice, bundleId: string, { launch }: { launch: boolean }): Promise<AppContext> {
     const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
     const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
-    const remoteControl = new WdaRemoteControl({
+    const remoteControl = openFlowRemote(device, {
         deviceUdid: device.udid,
         wdaUrl,
         mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
@@ -645,13 +648,14 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
     });
     // Before anything reaches the phone: the WDA on this port must be the one
     // wda-service launched on this device (not another project's forward).
-    await verifyWdaTarget(device.udid, wdaUrl);
+    // A BLE phone has no WDA at all.
+    if (!isBleRemote(remoteControl)) await verifyWdaTarget(device.udid, wdaUrl);
     console.log(`[agent] unlocking ${device.udid}`);
-    await remoteControl.unlock(device.udid);
-    const app = await openAppSession(remoteControl, device.udid, bundleId, { launch });
+    await unlockPhone(remoteControl, device.udid, (message) => console.log(`[agent] ${message}`));
+    const app = await openFlowApp(remoteControl, device.udid, bundleId, { launch });
     let mjpegRestore: Record<string, unknown> | undefined;
     try {
-        if (remoteControl.captureSource !== 'dvt') {
+        if (!isBleRemote(remoteControl) && remoteControl.captureSource !== 'dvt' && app instanceof WdaAppSession) {
             mjpegRestore = await currentMjpegSettings(app);
             // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
             // (captureScreen checks every frame's size anyway, and falls back to lossless screenshot.)
@@ -670,7 +674,7 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
             ...(mjpegRestore ? { mjpegRestore } : {}),
         };
     } catch (error) {
-        await disconnectApp({ app, mjpegRestore });
+        await disconnectApp({ app, remoteControl, mjpegRestore });
         throw error;
     }
 }
@@ -696,15 +700,15 @@ async function currentMjpegSettings(app: WdaAppSession): Promise<Record<string, 
  * first: otherwise the dashboard's live view would keep streaming full-res
  * frames at 30 fps after the run.
  */
-export async function disconnectApp(context: Pick<AppContext, 'app' | 'mjpegRestore'>): Promise<void> {
+export async function disconnectApp(context: Pick<AppContext, 'app' | 'remoteControl' | 'mjpegRestore'>): Promise<void> {
     const { app } = context;
-    if (context.mjpegRestore) {
+    if (context.mjpegRestore && app instanceof WdaAppSession) {
         await app.remote.setSessionSettings(app.sessionId, context.mjpegRestore).catch((error: unknown) => {
             console.warn(`[agent] could not restore WDA's MJPEG settings: ${error instanceof Error ? error.message : String(error)}`);
         });
     }
     await app.close().catch(() => undefined);
-    app.remote.close();
+    await context.remoteControl.close();
 }
 
 export class AgentSession {

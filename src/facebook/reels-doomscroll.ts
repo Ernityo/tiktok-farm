@@ -2,10 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates } from '@git-agni/phone-farm-core';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
-import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
+import { isBleRemote, openFlowApp, openFlowRemote, unlockPhone, type FlowApp } from '../devices/flow-control.js';
+import type { BleRemoteControl } from '../devices/ble/ble-remote.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
@@ -109,7 +110,9 @@ const interactionPauseMs = () => Math.round(200 + Math.random() * 400);
 // for the caption to render and to look like a person reading it.
 const glanceMs = () => Math.round(700 + Math.random() * 800);
 
-let app: WdaAppSession | undefined;
+let app: FlowApp | undefined;
+// A BLE phone's control holds the serial port and capture helpers: closed at the end (WDA phones: as before).
+let bleRemote: BleRemoteControl | undefined;
 let reelsViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -126,12 +129,13 @@ const runStartedAt = Date.now();
 console.log(`Starting Facebook Reels doomscroll: profile=${personality} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} fullWatchPercent=${fullWatchPercent}`);
 
 try {
-    const remoteControl = new WdaRemoteControl({ deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
+    const remoteControl = openFlowRemote(registeredDevice, { deviceUdid: udid, wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad });
     console.log('Checking device lock state');
-    await remoteControl.unlock(udid);
+    if (isBleRemote(remoteControl)) bleRemote = remoteControl;
+    await unlockPhone(remoteControl, udid);
 
     console.log(`Opening Facebook on ${udid}`);
-    app = await openAppSession(remoteControl, udid, facebookBundleId, { launch: true });
+    app = await openFlowApp(remoteControl, udid, facebookBundleId, { launch: true });
     const touch = remoteControl.touch(udid);
     await delay(4000);
     const { scale } = await remoteControl.getScreenInfo(udid);
@@ -343,4 +347,5 @@ try {
     console.log(`Finished Facebook Reels doomscroll: reelsViewed=${reelsViewed} swipes=${swipes} likes=${likes} alreadyLiked=${alreadyLiked} translatedSkipped=${translatedSkipped} elapsedMs=${Date.now() - runStartedAt} reason=${reason}`);
 } finally {
     if (app) await app.close();
+    await bleRemote?.close();
 }

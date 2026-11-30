@@ -2,12 +2,13 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type PhoneTouch } from '@git-agni/phone-farm-core';
+import { loadRegisteredDevices, resolveDeviceCoordinates, type PhoneTouch } from '@git-agni/phone-farm-core';
+import { controlBackend } from '../devices/registry.js';
 import { SOUND_POSTING_UNSUPPORTED, type PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { switchTikTokAccount, tapCoordinate } from './actions.js';
-import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
+import { openFlowApp, openFlowRemote, unlockPhone, type FlowApp, type FlowRemote } from '../devices/flow-control.js';
 import { recentPickerTargets } from './post-layout.js';
 import { isRedCheckboxChecked } from './pixel.js';
 
@@ -40,7 +41,7 @@ async function importMedia(manifest: PostManifest): Promise<number> {
 }
 
 async function openComposer(
-    app: WdaAppSession,
+    app: FlowApp,
     touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
@@ -81,7 +82,7 @@ const CHECKBOX_RETRY_ATTEMPTS = 3;
 // mode). Check the actual on-screen color before deciding whether to tap.
 async function ensureCheckboxState(
     touch: PhoneTouch,
-    remote: WdaRemoteControl,
+    remote: FlowRemote,
     udid: string,
     point: { x: number; y: number },
     label: string,
@@ -101,7 +102,7 @@ async function ensureCheckboxState(
 }
 
 async function chooseRecentMedia(
-    touch: PhoneTouch, remote: WdaRemoteControl, udid: string, count: number, assetCount: number,
+    touch: PhoneTouch, remote: FlowRemote, udid: string, count: number, assetCount: number,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
     const latestIndex = assetCount - 1;
@@ -138,7 +139,7 @@ async function chooseRecentMedia(
 }
 
 async function addCaption(
-    remote: WdaRemoteControl,
+    remote: FlowRemote,
     udid: string,
     touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
@@ -180,13 +181,18 @@ if (switchAccountName && !allowedAccounts.includes(switchAccountName)) {
     throw new Error(`TikTok account "${switchAccountName}" is not listed in devices.json for device ${manifest.device.udid}`);
 }
 
-const deviceRemote = new WdaRemoteControl({
+// Media goes into Photos through WDA's /wda/import-media: a BLE phone (no WDA) can't post yet.
+if (registeredDevice && controlBackend(registeredDevice) === 'ble') {
+    throw new Error(`Posting imports the media through WDA; ${manifest.device.udid} is a BLE phone (no WDA), so it can't post yet`);
+}
+
+const deviceRemote = openFlowRemote(registeredDevice, {
     deviceUdid: manifest.device.udid,
     passcodeKeypadLayout: coordinates.passcodeKeypad,
     captureSource: registeredDevice?.captureSource,
 });
 console.log('Checking device lock state');
-await deviceRemote.unlock(manifest.device.udid);
+await unlockPhone(deviceRemote, manifest.device.udid);
 
 const assetCount = await importMedia(manifest);
 
@@ -198,7 +204,7 @@ const bundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
 // Post/Drafts tap are NOT retried: retrying after that risks a duplicate
 // post or draft, which is worse than a single clean failure.
 const REACH_CAPTION_SCREEN_ATTEMPTS = 3;
-let app: WdaAppSession | undefined;
+let app: FlowApp | undefined;
 let reachedCaptionScreen = false;
 let lastAttemptError: unknown;
 
@@ -207,7 +213,7 @@ for (let attempt = 1; attempt <= REACH_CAPTION_SCREEN_ATTEMPTS && !reachedCaptio
         console.log(`Retrying up to the caption screen (attempt ${attempt}/${REACH_CAPTION_SCREEN_ATTEMPTS})`);
     }
     try {
-        app = await openAppSession(deviceRemote, manifest.device.udid, bundleId, { launch: true });
+        app = await openFlowApp(deviceRemote, manifest.device.udid, bundleId, { launch: true });
         const touch = deviceRemote.touch(manifest.device.udid);
         if (switchAccountName) {
             console.log(`Switching to TikTok account "${switchAccountName}"`);
@@ -249,5 +255,5 @@ try {
     }
 } finally {
     await app.close();
-    deviceRemote.close();
+    await deviceRemote.close();
 }

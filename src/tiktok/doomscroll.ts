@@ -2,10 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates } from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
-import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
+import { isBleRemote, openFlowApp, openFlowRemote, unlockPhone, type FlowApp } from '../devices/flow-control.js';
+import type { BleRemoteControl } from '../devices/ble/ble-remote.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
@@ -128,7 +129,9 @@ function interactionPauseMs(): number {
     return Math.round(200 + Math.random() * 400);
 }
 
-let app: WdaAppSession | undefined;
+let app: FlowApp | undefined;
+// A BLE phone's control holds the serial port and capture helpers: closed at the end (WDA phones: as before).
+let bleRemote: BleRemoteControl | undefined;
 let videosViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -138,16 +141,17 @@ const runStartedAt = Date.now();
 console.log(`Starting doomscroll: profile=${personality} swipeStyle=${swipeStyle ?? 'fixed'} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} saveEnabled=${saveEnabled}`);
 
 try {
-    const remoteControl = new WdaRemoteControl({
+    const remoteControl = openFlowRemote(registeredDevice, {
         deviceUdid: udid,
         wdaUrl,
         passcodeKeypadLayout: coordinates.passcodeKeypad,
     });
     console.log('Checking device lock state');
-    await remoteControl.unlock(udid);
+    if (isBleRemote(remoteControl)) bleRemote = remoteControl;
+    await unlockPhone(remoteControl, udid);
 
     console.log(`Opening TikTok on ${udid}`);
-    app = await openAppSession(remoteControl, udid, tiktokBundleId, { launch: true });
+    app = await openFlowApp(remoteControl, udid, tiktokBundleId, { launch: true });
     const touch = remoteControl.touch(udid);
     await delay(appLaunchSettleMs()); // let a launch ad settle
 
@@ -288,4 +292,5 @@ try {
     console.log(`Finished doomscroll: videosViewed=${videosViewed} swipes=${swipes} likes=${likes} saves=${saves} elapsedMs=${elapsedMs} reason=${reason}`);
 } finally {
     if (app) await app.close();
+    await bleRemote?.close();
 }
