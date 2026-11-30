@@ -49,6 +49,7 @@
     "agent:mcp": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/agent/mcp.ts",
     "keyboard:calibrate": "node --import tsx src/devices/keyboard-calibrate.ts",
     "bench:seed": "node --import tsx src/bench/seed.ts",
+    "bench:promote": "node --import tsx src/bench/promote.ts",
     "detect:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/tiktok/detect-controls-check.ts"
   },
   "engines": {

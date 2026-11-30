@@ -119,3 +119,23 @@ again on the screens that are not confirmed yet.
   kept), so a detector that reads the blacked-out part finds nothing there.
 
 All seeded screens are **not confirmed**. Check each one on the review page.
+
+### From an agent run: `npm run bench:promote -- .agent-runs/<run> <video>`
+
+Takes one video of a doomscroll run (`.agent-runs/<run>/`, see [dataset.md](dataset.md)) and adds
+the frame the decision was made on as a new, unconfirmed screen. The labels come from that video's
+line in `decisions.jsonl`:
+
+- the buttons found right before each tap (`actions.taps`), with their on/off state then;
+- the button column icons the template matches found (`templates`, only the ones that passed), and
+  their on/off state from the pixel checks (`pixels`);
+- the session's checks: ad, shop post, no button column, Instagram's Reel name, and the rule that
+  skipped the video (`decision`, `checks.autoSkip`).
+
+When TikTok's ads-choice prompt was tapped past before that video, the prompt's screenshot is added
+too, with its "Pubs génériques" button and a `next` link to the video. Promoting the same video twice
+is refused. Example:
+
+```sh
+npm run bench:promote -- .agent-runs/2026-11-29T12-56-02-908Z-tiktok-francois2k 3
+```
