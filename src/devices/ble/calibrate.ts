@@ -71,9 +71,16 @@ async function main(): Promise<void> {
 
         const locate = async (label: string): Promise<PointerDetection> => {
             await delay(SETTLE_MS);
-            for (let attempt = 0; attempt < 2; attempt += 1) {
+            for (let attempt = 0; attempt < 4; attempt += 1) {
                 const observation = await tracker.observe(await capture.grab());
                 if (observation.detection && observation.detection.confidence >= 0.7) return observation.detection;
+                // iOS sometimes keeps an idle pointer hidden after the first nudge: nudge again (net +2 pt) and wait.
+                if (attempt >= 1) {
+                    await link.move(6, 6);
+                    await delay(link.reportIntervalMs);
+                    await link.move(-4, -4);
+                    await delay(800);
+                }
             }
             throw new Error(`${label}: pointer not found (check --radius/--border, the DDI mount, and that the pointer is over the Home screen)`);
         };
