@@ -264,7 +264,8 @@ struct ReplayResults: Codable {
     var updatedAt: Date
     var endedAt: Date?
     var finished = false
-    var endReason: String?
+    var endReason: String?      // human-exit (three fingers), finger-time-up (a finger recording's time ran out)
+    var recordedBy: String?     // "finger": a person's finger reference recording (bench:finger); nil: the farm
     let screen: ReplayScreenInfo
     let drawings: String        // off, hidden, visible
     var secureLayer: Bool       // the hide-from-capture layer was set up

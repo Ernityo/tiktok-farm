@@ -151,7 +151,27 @@ xcrun devicectl device process launch --device <phone-udid> --terminate-existing
   -- -replayAutostart YES -replayDrawings off -replayBoxes NO
 ```
 
-`-replayDrawings` is `off`, `hidden` or `visible`.
+`-replayDrawings` is `off`, `hidden` or `visible`. Add `-replayFingerSeconds 60` for a finger recording (below).
+
+### Record my finger
+
+The farm's touches are compared with your own finger scrolling these screens. The easy way is from
+the Mac: `npm run bench:finger -- --udid <phone-udid>` pushes the screens, opens Farm Bench and tells
+you what to do (full steps in [docs/bench-replay.md](../docs/bench-replay.md#recording-your-finger-npm-run-benchfinger)).
+
+On the phone alone:
+
+1. Open **Farm Bench** → **Replay**.
+2. Tap **Record my finger (60 s)**. The first screen opens with a small grey box at the top.
+3. Hold the phone like you normally do and touch the screen: the box counts down from 1:00.
+4. Scroll, like and tap the buttons like you normally would, until 0:00. Farm Bench goes back to the
+   Replay screen by itself (three fingers for 2 seconds stops early). **Last run** says *Recorded by:
+   your finger*.
+5. Tap **Share results**, AirDrop the file to the Mac, put it in `bench-app/recordings/` and rename
+   it `finger-tiktok-<udid>-<time>.json`.
+
+No tap drawings are shown during a finger recording, and the countdown is in the layer iOS leaves out
+of screenshots.
 
 ## What is in the file
 

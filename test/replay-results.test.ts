@@ -47,3 +47,12 @@ test('a run still going (not finished, no end time) parses', async () => {
     const { endedAt: _endedAt, endReason: _endReason, ...running } = results;
     assert.equal(parseReplayResults({ ...running, finished: false }).finished, false);
 });
+
+test('a finger recording (recordedBy "finger", ended when its time ran out) parses; any other recordedBy is refused', async () => {
+    const results = await readReplayResults(SAMPLE);
+    const finger = parseReplayResults({ ...results, recordedBy: 'finger', endReason: 'finger-time-up' });
+    assert.equal(finger.recordedBy, 'finger');
+    assert.equal(finger.endReason, 'finger-time-up');
+    assert.equal(results.recordedBy, undefined, 'absent: the farm');
+    assert.throws(() => parseReplayResults({ ...results, recordedBy: 'robot' }), /recordedBy/);
+});

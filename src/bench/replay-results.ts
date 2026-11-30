@@ -149,7 +149,10 @@ export const replayResultsSchema = z.strictObject({
     updatedAt: z.string(),
     endedAt: z.string().optional(),
     finished: z.boolean(),
+    /** human-exit (three fingers), finger-time-up (a finger recording's time ran out). */
     endReason: z.string().optional(),
+    /** "finger": a person's finger reference recording (npm run bench:finger); absent: the farm. */
+    recordedBy: z.literal('finger').optional(),
     screen: z.strictObject({ width: z.number(), height: z.number(), scale: z.number(), nativeScale: z.number() }),
     drawings: z.enum(['off', 'hidden', 'visible']),
     /** The hide-from-screenshots layer was set up (drawings: hidden). */

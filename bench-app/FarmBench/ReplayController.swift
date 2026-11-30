@@ -92,6 +92,12 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
     private var lastAccessibilityLog: TimeInterval = 0
     private var ended = false
 
+    // A finger reference recording (bench:finger): the run ends by itself this long after the first touch.
+    private let fingerSeconds: Double?
+    private var fingerStartUptime: TimeInterval?
+    private var countdownLabel: UILabel?
+    private var countdownTimer: Timer?
+
     // The gesture being recorded (first finger down → last finger up).
     private struct LiveGesture {
         let screenId: String
@@ -117,11 +123,16 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
     private var live: LiveGesture?
     private var lastTap: PendingTap?
 
+    /// `fingerSeconds`: a finger reference recording of that many seconds (drawings are turned off,
+    /// a countdown shows in the secure layer, and the results say `recordedBy: "finger"`).
     init(loaded: LoadedScenario, udid: String, drawingMode: DrawingMode, showBoxes: Bool, autostart: Bool,
-         onFinish: @escaping (ReplayResults, URL) -> Void) {
+         fingerSeconds: Double? = nil, onFinish: @escaping (ReplayResults, URL) -> Void) {
         self.loaded = loaded
-        self.drawingMode = drawingMode
-        self.showBoxes = showBoxes
+        let finger = fingerSeconds.flatMap { $0 > 0 ? $0 : nil }
+        self.fingerSeconds = finger
+        // Nothing drawn on a finger recording: the person scrolls the screens as they are.
+        self.drawingMode = finger == nil ? drawingMode : .off
+        self.showBoxes = finger == nil ? showBoxes : false
         self.onFinish = onFinish
         let now = Date()
         startUptime = ProcessInfo.processInfo.systemUptime
@@ -138,11 +149,12 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
             updatedAt: now,
             screen: ReplayScreenInfo(width: Double(screen.bounds.width), height: Double(screen.bounds.height),
                                      scale: Double(screen.scale), nativeScale: Double(screen.nativeScale)),
-            drawings: drawingMode.rawValue,
+            drawings: (finger == nil ? drawingMode : .off).rawValue,
             secureLayer: false,
-            boxes: showBoxes,
+            boxes: finger == nil ? showBoxes : false,
             autostart: autostart
         )
+        if finger != nil { results.recordedBy = "finger" }
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
         modalPresentationCapturesStatusBarAppearance = true
@@ -188,6 +200,7 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
 
         root.onAccessibilityRead = { [weak self] in self?.accessibilityRead() }
         setUpDrawings()
+        setUpCountdown()
         startEnvironmentChecks()
         show(loaded.scenario.start, reason: "start", from: nil, gesture: nil)
         flushTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.flushIfDirty() }
@@ -315,6 +328,64 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
         root.addSubview(drawing)
     }
 
+    // MARK: Finger recording countdown
+
+    /// A small countdown at the top, inside the secure layer (left out of screenshots and recordings).
+    private func setUpCountdown() {
+        guard let seconds = fingerSeconds else { return }
+        let label = UILabel()
+        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        label.textColor = .white
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        label.textAlignment = .center
+        label.layer.cornerRadius = 8
+        label.layer.masksToBounds = true
+        label.isUserInteractionEnabled = false
+        countdownLabel = label
+        if overlayHost == nil {
+            let field = UITextField()
+            if let canvas = SecureLayer.make(field: field) {
+                secureField = field
+                canvas.frame = root.bounds
+                canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                root.addSubview(canvas)
+                overlayHost = canvas
+                results.secureLayer = true
+            } else {
+                // No farm capture runs during a finger recording, so a visible countdown does no harm.
+                recordEnvironment("secureLayerUnavailable", .bool(true))
+            }
+        }
+        (overlayHost ?? root).addSubview(label)
+        updateCountdown(remaining: seconds)
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tickCountdown() }
+    }
+
+    private func tickCountdown() {
+        guard let seconds = fingerSeconds, !ended else { return }
+        guard let started = fingerStartUptime else {
+            updateCountdown(remaining: seconds)
+            return
+        }
+        let remaining = seconds - (ProcessInfo.processInfo.systemUptime - started)
+        updateCountdown(remaining: max(0, remaining))
+        // Time is up: end as soon as no finger is down (a swipe in progress is kept whole).
+        if remaining <= 0 && live == nil { end(reason: "finger-time-up") }
+    }
+
+    private func updateCountdown(remaining: Double) {
+        guard let label = countdownLabel else { return }
+        if fingerStartUptime == nil {
+            label.text = "Recording your finger · starts at your first touch · \(Int(remaining.rounded())) s"
+        } else {
+            let left = Int(remaining.rounded(.up))
+            label.text = "Recording your finger · \(left / 60):\(String(format: "%02d", left % 60)) left"
+        }
+        label.sizeToFit()
+        let width = min(label.bounds.width + 20, root.bounds.width - 16)
+        label.frame = CGRect(x: (root.bounds.width - width) / 2, y: 48, width: width, height: 24)
+    }
+
     private func updateCounter() {
         drawing?.setCounter(hits: results.counts.hits, misses: results.counts.misses, screens: results.counts.screensShown)
     }
@@ -326,6 +397,10 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             if touch.phase == .began {
+                if fingerSeconds != nil && fingerStartUptime == nil {
+                    fingerStartUptime = touch.timestamp
+                    tickCountdown()
+                }
                 if live == nil {
                     let point = touch.location(in: root)
                     live = LiveGesture(screenId: currentId, downTime: touch.timestamp, primary: id, start: point, end: point, endTime: touch.timestamp)
@@ -680,6 +755,7 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
         frameTimer?.invalidate()
         flushTimer?.invalidate()
         envTimer?.invalidate()
+        countdownTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
         view.endEditing(true)
         results.finished = true

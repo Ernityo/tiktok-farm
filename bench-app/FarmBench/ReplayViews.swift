@@ -22,7 +22,16 @@ final class ReplayModel: ObservableObject {
     static let autostartKey = "replayAutostart"
     static let drawingsKey = "replayDrawings"
     static let boxesKey = "replayBoxes"
+    /// -replayFingerSeconds N: a finger reference recording of N seconds (with -replayAutostart YES, it starts by itself).
+    static let fingerSecondsKey = "replayFingerSeconds"
+    static let defaultFingerSeconds = 60
     private static var autostarted = false
+
+    /// The finger recording's length: the launch argument when given, else 60 s.
+    var fingerSeconds: Int {
+        let asked = UserDefaults.standard.integer(forKey: Self.fingerSecondsKey)
+        return asked > 0 ? asked : Self.defaultFingerSeconds
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -42,15 +51,18 @@ final class ReplayModel: ObservableObject {
         guard !Self.autostarted, UserDefaults.standard.bool(forKey: Self.autostartKey) else { return }
         Self.autostarted = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.reload()
-            self?.start(udid: udid, autostart: true)
+            guard let self else { return }
+            self.reload()
+            let finger = UserDefaults.standard.integer(forKey: Self.fingerSecondsKey) > 0
+            self.start(udid: udid, autostart: true, fingerSeconds: finger ? self.fingerSeconds : nil)
         }
     }
 
-    func start(udid: String, autostart: Bool = false) {
+    /// `fingerSeconds`: record the person's finger for that long instead of a farm run.
+    func start(udid: String, autostart: Bool = false, fingerSeconds: Int? = nil) {
         guard let loaded else { return }
         let controller = ReplayViewController(loaded: loaded, udid: udid, drawingMode: drawings, showBoxes: boxes,
-                                              autostart: autostart) { [weak self] results, url in
+                                              autostart: autostart, fingerSeconds: fingerSeconds.map(Double.init)) { [weak self] results, url in
             self?.lastResults = results
             self?.lastFile = url
             self?.lastScenario = loaded
@@ -108,12 +120,17 @@ struct ReplayView: View {
             Section {
                 Button("Start") { model.start(udid: udid) }
                     .disabled(model.loaded == nil)
+                Button("Record my finger (\(model.fingerSeconds) s)") { model.start(udid: udid, fingerSeconds: model.fingerSeconds) }
+                    .disabled(model.loaded == nil)
             } footer: {
-                Text("To leave replay, hold three fingers on the screen for 2 seconds.")
+                Text("Record my finger: scroll, like and tap the buttons like you normally would; it stops by itself \(model.fingerSeconds) s after your first touch (drawings off). To leave replay early, hold three fingers on the screen for 2 seconds.")
             }
 
             if let results = model.lastResults {
                 Section("Last run") {
+                    if results.recordedBy == "finger" {
+                        LabeledContent("Recorded by", value: "your finger")
+                    }
                     LabeledContent("Taps", value: "\(results.counts.taps)")
                     LabeledContent("Inside the button", value: "\(results.counts.hits)")
                     LabeledContent("Outside the button", value: "\(results.counts.misses)")
