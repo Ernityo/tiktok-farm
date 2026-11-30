@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { discoverConnectedDeviceUdids } from './discovery.js';
-import { activeDevices, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
+import { loadRegisteredDevices, wdaDevices, type RegisteredDevice } from './registry.js';
 
 export type DeviceConnectionPhase = 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
 
@@ -151,8 +151,9 @@ export class DeviceConnectionManager implements DeviceConnections {
         try {
             const [allDevices, connected] = await Promise.all([this.loadDevices(), this.connectedUdids()]);
             // Disabled devices are supervised exactly like unregistered ones:
-            // their WDA child is stopped and their runtime forgotten.
-            const devices = activeDevices(allDevices);
+            // their WDA child is stopped and their runtime forgotten. So are
+            // BLE phones (controlBackend "ble"): they run no WDA at all.
+            const devices = wdaDevices(allDevices);
             const registered = new Set(devices.map(({ udid }) => udid));
             for (const [udid, runtime] of this.runtimes) {
                 if (!registered.has(udid)) {

@@ -23,6 +23,14 @@ export interface RegisteredDevice extends DeviceIdentity {
     passcode?: string;
     coordinates?: Record<string, { x: number; y: number }>;
     disabled?: boolean;
+    /** 'wda' (default) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch, no WDA). */
+    controlBackend?: 'wda' | 'ble';
+    /** BLE phones: the ESP32 serial port on the Mac. */
+    bleSerialPort?: string;
+    /** BLE phones: pointer calibration (npm run ble:calibrate). */
+    bleCalibration?: { offsetPt: number; maxStep: number; homeX: number; homeY: number; minStep?: number; gainModel?: 'vector' | 'axis' };
+    /** BLE phones: AssistiveTouch pointer look (radius, optional coloured border). */
+    blePointer?: { radiusPt: number; border?: { color: [number, number, number]; widthPt?: number; tolerance?: number } };
     pluginData: Record<string, JsonObject>;
 }
 

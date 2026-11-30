@@ -2,7 +2,30 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { coordinatesForProfile, validateCoordinateOverrides, type DeviceCoordinateOverrides, type DeviceProfileName } from './coordinates.js';
+import { resolveCalibration, type BleCalibration } from './ble/pointer-planner.js';
 import type { JsonObject } from '../types.js';
+
+/** How the farm drives a phone: WebDriverAgent (default) or the ESP32 BLE HID mouse + AssistiveTouch. */
+export type ControlBackend = 'wda' | 'ble';
+
+/**
+ * How the AssistiveTouch pointer looks on a BLE phone (Accessibility > Pointer Control), so the cursor
+ * tracker can find it in CoreDevice frames. Same meaning as ble:cursor-check's --radius / --border /
+ * --border-width.
+ */
+export interface BlePointerStyle {
+    /** Outer radius of the pointer, points (stock pointer ~9.7; the 11 Pro Max's red ring is 36.7). */
+    radiusPt: number;
+    /** Coloured border set on the phone (Color + Border Width); enables the fast ring detector. */
+    border?: {
+        /** sRGB 0..255, e.g. [175, 34, 14]. */
+        color: [number, number, number];
+        /** Border width, points. */
+        widthPt?: number;
+        /** Max RGB distance still counted as the border colour (default 70). */
+        tolerance?: number;
+    };
+}
 
 export interface RegisteredDevice {
     name: string;
@@ -22,7 +45,61 @@ export interface RegisteredDevice {
     coordinates?: DeviceCoordinateOverrides;
     /** When true the farm keeps the entry but stops supervising it — no WDA, no worker, no discovery polling. */
     disabled?: boolean;
+    /** 'wda' (default) or 'ble': a BLE phone has no WDA at all (docs/ble-backend.md). */
+    controlBackend?: ControlBackend;
+    /** BLE phones: the ESP32's serial port on the Mac (e.g. /dev/cu.usbserial-0001); else env BLE_SERIAL_PORT. */
+    bleSerialPort?: string;
+    /** BLE phones: pointer calibration written by npm run ble:calibrate (default: the iPhone 11 Pro Max's). */
+    bleCalibration?: BleCalibration;
+    /** BLE phones: how the AssistiveTouch pointer looks (default: the stock pointer). */
+    blePointer?: BlePointerStyle;
     pluginData: Record<string, JsonObject>;
+}
+
+/** The backend that drives this phone ('wda' unless devices.json says 'ble'). */
+export function controlBackend(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
+    return device.controlBackend ?? 'wda';
+}
+
+/** Active devices that run WebDriverAgent (BLE phones have none: wda-service must leave them alone). */
+export function wdaDevices(devices: readonly RegisteredDevice[]): RegisteredDevice[] {
+    return activeDevices(devices).filter((device) => controlBackend(device) === 'wda');
+}
+
+const isRgb = (value: unknown): value is [number, number, number] => Array.isArray(value) && value.length === 3
+    && value.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255);
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+/** Throws unless the BLE fields (controlBackend, bleSerialPort, bleCalibration, blePointer) are well formed. */
+export function validateBleSettings(device: RegisteredDevice): void {
+    const who = device.name || device.udid;
+    if (device.controlBackend !== undefined && device.controlBackend !== 'wda' && device.controlBackend !== 'ble') {
+        throw new Error(`${who}: controlBackend must be "wda" or "ble", not ${JSON.stringify(device.controlBackend)}`);
+    }
+    if (device.bleSerialPort !== undefined && (typeof device.bleSerialPort !== 'string' || !device.bleSerialPort.trim())) {
+        throw new Error(`${who}: bleSerialPort must be a serial device path such as /dev/cu.usbserial-0001`);
+    }
+    if (device.bleCalibration !== undefined) {
+        try {
+            resolveCalibration(device.bleCalibration);
+        } catch {
+            throw new Error(`${who}: bleCalibration ${JSON.stringify(device.bleCalibration)} is invalid (needs offsetPt >= 0, integer minStep < maxStep <= 127, minStep > offsetPt, numeric homeX/homeY, gainModel "vector" or "axis"); re-run npm run ble:calibrate`);
+        }
+    }
+    const pointer = device.blePointer;
+    if (pointer !== undefined) {
+        if (typeof pointer !== 'object' || pointer === null || !positive(pointer.radiusPt)) {
+            throw new Error(`${who}: blePointer.radiusPt must be a positive number of points`);
+        }
+        const border = pointer.border;
+        if (border !== undefined) {
+            if (typeof border !== 'object' || border === null || !isRgb(border.color)) {
+                throw new Error(`${who}: blePointer.border.color must be [r, g, b] with whole numbers 0..255`);
+            }
+            if (border.widthPt !== undefined && !positive(border.widthPt)) throw new Error(`${who}: blePointer.border.widthPt must be a positive number`);
+            if (border.tolerance !== undefined && !positive(border.tolerance)) throw new Error(`${who}: blePointer.border.tolerance must be a positive number`);
+        }
+    }
 }
 
 /** Devices the farm should actively supervise (everything except the disabled ones). */
@@ -50,6 +127,8 @@ export function phonePorts(device: Pick<RegisteredDevice, 'wdaRemotePort' | 'mjp
 export function validatePhonePorts(devices: readonly RegisteredDevice[]): void {
     const owners = new Map<number, string>();
     for (const device of devices) {
+        // A BLE phone runs no WDA, so its (unused) in-phone ports can't clash with anything.
+        if (controlBackend(device) === 'ble') continue;
         const { wda, mjpeg } = phonePorts(device);
         for (const port of [wda, mjpeg]) {
             if (!Number.isInteger(port) || port < 1024 || port > 65535) {
@@ -116,6 +195,7 @@ export async function loadRegisteredDevices(registryPath = defaultRegistryPath):
     }
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
+        validateBleSettings(device);
         device.pluginData ??= {};
     }
     return devices;
@@ -133,6 +213,7 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
             if (Object.keys(device.coordinates).length === 0) delete device.coordinates;
         }
         if (device.disabled !== true) delete device.disabled;
+        validateBleSettings(device);
         if (unique.has(device.udid)) throw new Error(`Device ${device.udid} is already registered`);
         unique.add(device.udid);
     }
