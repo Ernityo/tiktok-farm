@@ -310,6 +310,29 @@ test('BenchRecorder times captures and touches and keeps where each touch went d
     assert.equal(recorder.captures.length, 1);
 });
 
+test('BenchRecorder times the comment flow\'s typing as one tap on the text box', async () => {
+    let now = 1000;
+    const recorder = new BenchRecorder(() => (now += 10));
+    const typed: string[] = [];
+    const remote = {
+        udid: 'u',
+        async typeText(_udid: string, text: string) {
+            typed.push(text);
+            return { text, keystrokes: text.length, typos: 0, durationMs: 1, wpm: 40 };
+        },
+        name() {
+            return this.udid;
+        },
+    };
+    const context = recorder.wrap({ screenshot: async () => Buffer.from('x'), touch: { udid: 'u', perform: async () => undefined }, remoteControl: remote } as unknown as AppContext);
+    const report = await context.remoteControl.typeText('u', 'trop bien', { field: { x: 160, y: 838 } });
+    assert.equal(report.text, 'trop bien');
+    assert.deepEqual(typed, ['trop bien']);
+    assert.deepEqual(recorder.touches, [{ startedAt: 1010, endedAt: 1020, typing: true, first: { x: 160, y: 838 }, points: [{ x: 160, y: 838 }], travelPt: 0 }]);
+    // Everything else on the remote control is the original, bound to it.
+    assert.equal((context.remoteControl as unknown as typeof remote).name(), 'u');
+});
+
 test('phone details, patch hash and agent:bench summary lines', async () => {
     assert.deepEqual(deviceDetailsFromListing({ result: { hardwareProperties: { productType: 'iPhone11,8' }, deviceProperties: { osVersionNumber: '18.1' } } }),
         { phoneModel: 'iPhone11,8', iosVersion: '18.1' });

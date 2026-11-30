@@ -102,8 +102,10 @@ function fits(action: BenchAction, screen: ScenarioScreen, scenario: Screens): b
     }
 }
 
+const APP_NAMES: Record<BenchApp, string> = { tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
+
 function appCannot(action: BenchAction, app: BenchApp, abilities: AppActions, comment: boolean): string | undefined {
-    const name = app === 'tiktok' ? 'TikTok' : app === 'instagram' ? 'Instagram' : 'Facebook';
+    const name = APP_NAMES[app];
     switch (action) {
         case 'save': return abilities.save ? undefined : `${name} can't save from the feed`;
         case 'follow-plus': return abilities.followModes.includes('plus') ? undefined : `${name} has no follow button on the video`;
@@ -115,14 +117,17 @@ function appCannot(action: BenchAction, app: BenchApp, abilities: AppActions, co
     }
 }
 
-function missingScreen(action: BenchAction, videos: number): string {
+function missingScreen(action: BenchAction, videos: number, app: BenchApp): string {
     const within = `in the first ${videos} videos`;
+    const name = APP_NAMES[app];
     switch (action) {
         case 'like': return `no video with a like button that is off ${within}`;
         case 'save': return `no video with a save button that is off ${within}`;
         case 'follow-plus': return `no video with a Follow + (\`follow\` button) ${within}`;
-        case 'follow-profile': return `no video ${within} whose creator name (\`profile\`) links to a creator profile with a Follow button: TikTok creator profile screens at phone size are missing (docs/bench-screens.md)`;
-        case 'comment': return `no video ${within} whose comment button links to a comment sheet with a text box: a TikTok comment sheet screen is missing (docs/bench-screens.md)`;
+        case 'follow-profile': return `no video ${within} whose creator name (\`profile\`) links to a creator profile with a Follow button: ${name} creator profile screens at phone size are missing (docs/bench-screens.md)`;
+        case 'comment': return app === 'tiktok'
+            ? `no video ${within} whose comment button links to a comment sheet with a text box: a TikTok comment sheet screen is missing (docs/bench-screens.md)`
+            : `no video ${within} whose comment button links to a comment sheet with a text box: link a video's comment to ${app}-comment-sheet-empty on the Screens page (docs/bench-replay.md, "Instagram and Facebook")`;
     }
 }
 
@@ -172,7 +177,7 @@ export function planScriptedRun(
         } else {
             byAction.set(action, {
                 action,
-                notPossible: fitting.length ? `every video that could take it already has another action (try more --videos)` : missingScreen(action, videos),
+                notPossible: fitting.length ? `every video that could take it already has another action (try more --videos)` : missingScreen(action, videos, options.app),
             });
         }
     }

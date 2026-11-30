@@ -84,6 +84,12 @@ test('without a comment sheet or a creator profile those two are "not possible",
     const instagram = planScriptedRun(scenario, { app: 'instagram', videos: 8, comment: SCRIPTED_COMMENT });
     assert.match(where(instagram).save!, /Instagram can't save/);
     assert.match(where(instagram)['follow-profile']!, /doesn't follow from profiles/);
+    // Instagram and Facebook have their comment sheets: the reason says which link is missing.
+    for (const app of ['instagram', 'facebook'] as const) {
+        const unlinked = planScriptedRun({ screens, order: scenario.order }, { app, videos: 8, comment: SCRIPTED_COMMENT });
+        assert.match(where(unlinked).comment!, new RegExp(`link a video's comment to ${app}-comment-sheet-empty`));
+        assert.doesNotMatch(where(unlinked).comment!, /TikTok/);
+    }
 });
 
 test('each app\'s abilities in the plan match its adapter', () => {

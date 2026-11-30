@@ -8,9 +8,9 @@ import sharp from 'sharp';
 
 import {
     buildScenario, formatCommand, launchReplayCommand, listDocumentsCommand, planScenario, pullNewestResults,
-    pullResultsCommand, pushScenarioCommand, resultFilesFromListing, type DevicectlCommand, type Scenario,
+    pullResultsCommand, pushScenarioCommand, resultFilesFromListing, inheritFeedSwipes, type DevicectlCommand, type Scenario, type ScenarioScreen,
 } from '../src/bench/scenario.js';
-import { feedOrder, feedRole } from '../src/bench/feed-order.js';
+import { feedOrder, feedRole, separateSameReel, type FeedScreen } from '../src/bench/feed-order.js';
 import { saveManifest, type BenchManifest, type BenchScreen } from '../src/bench/screens.js';
 
 const verified = { by: 'user', at: '2026-11-30' };
@@ -232,4 +232,59 @@ test('feed order: a profile or comment sheet linking back to its video keeps tha
     ], 1);
     assert.deepEqual([...order.order].sort(), ['v1', 'v2']);
     assert.deepEqual([...order.linked].sort(), ['following', 'profile', 'sheet']);
+});
+
+test('feed order: two screens of the same Instagram Reel are never next to each other', () => {
+    const reel = (id: string, reelId: string, screen = 'feed'): FeedScreen => ({ id, screen, reelId, ...(screen === 'ad' ? { isAd: true } : {}) });
+    const screens = [
+        reel('gino-17', 'Reel de gino'), reel('gino-25', 'Reel de gino'), reel('gino-liked', 'Reel de gino'),
+        reel('laurence-busy', 'Reel de laurence'), reel('laurence-white', 'Reel de laurence'), reel('bright', 'Reel de virginie'),
+        reel('ad-1', 'Reel de boba', 'ad'), reel('ad-2', 'Reel de evelyn', 'ad'),
+    ];
+    const byId = new Map(screens.map((screen) => [screen.id, screen]));
+    for (let seed = 1; seed <= 40; seed++) {
+        const { order } = feedOrder(screens, seed);
+        assert.equal(order.length, screens.length);
+        for (let i = 1; i < order.length; i++) {
+            assert.notEqual(byId.get(order[i]!)!.reelId, byId.get(order[i - 1]!)!.reelId, `seed ${seed}: ${order.join(' ')}`);
+        }
+        assert.equal(feedRole(byId.get(order[0]!)!), 'video');
+    }
+    // A swap keeps each screen's role in its place; when nothing fits, the order stays as it was.
+    const stuck = ['gino-17', 'gino-25'];
+    separateSameReel(stuck, byId);
+    assert.deepEqual(stuck, ['gino-17', 'gino-25']);
+    // Screens without a reelId (TikTok, Facebook) keep the plain feed order.
+    const plain = [{ id: 'a', screen: 'feed' }, { id: 'b', screen: 'feed' }, { id: 'c', screen: 'ad' }];
+    const before = feedOrder(plain, 3).order;
+    const after = [...before];
+    separateSameReel(after, new Map(plain.map((screen) => [screen.id, screen])));
+    assert.deepEqual(after, before);
+});
+
+test('a liked version reached from a video in the swipe order swipes on like that video', () => {
+    const plan = planScenario(manifest(
+        entry('instagram-a', { app: 'instagram', image: 'instagram/a.png', next: { like: 'instagram-a-liked', comment: 'instagram-sheet' } }),
+        entry('instagram-a-liked', { app: 'instagram', image: 'instagram/a-liked.png', controls: { like: { box: [363, 452, 40, 40], on: true } } }),
+        entry('instagram-b', { app: 'instagram', image: 'instagram/b.png' }),
+        entry('instagram-c', { app: 'instagram', image: 'instagram/c.png' }),
+        entry('instagram-sheet', { app: 'instagram', image: 'instagram/sheet.png', screen: 'comment-sheet', controls: { textBox: { box: [80, 830, 170, 14] } }, next: { swipeDown: 'instagram-a' } }),
+    ), { apps: ['instagram'], order: 'feed', seed: 1, now });
+    const { scenario } = plan;
+    const at = scenario.order.indexOf('instagram-a');
+    const liked = scenario.screens.find((screen) => screen.id === 'instagram-a-liked')!;
+    assert.ok(!scenario.order.includes('instagram-a-liked'));
+    assert.equal(liked.next.swipeUp, scenario.order[at + 1]);
+    assert.equal(liked.next.swipeDown, scenario.order[at - 1]);
+    assert.equal(liked.next.like, undefined);
+    // The comment sheet keeps only its own way out.
+    assert.deepEqual(scenario.screens.find((screen) => screen.id === 'instagram-sheet')!.next, { swipeDown: 'instagram-a' });
+    assert.equal(plan.added.length, 1);
+    assert.match(plan.added[0]!, /^instagram-a-liked: swipe/);
+
+    // Its own links win; a state of a state inherits too.
+    const screen = (id: string, next: Record<string, string> = {}, kind = 'feed'): ScenarioScreen => ({ id, app: 'tiktok', screen: kind, image: `images/${id}.png`, controls: {}, next, tapPast: false });
+    const screens = [screen('v1', { like: 'v1-liked' }), screen('v1-liked', { save: 'v1-both', swipeUp: 'v1' }), screen('v1-both'), screen('v2')];
+    assert.deepEqual(inheritFeedSwipes(screens, ['v1', 'v2']), [{ id: 'v1-both', next: { swipeUp: 'v1' } }]);
+    assert.deepEqual(screens[1]!.next, { save: 'v1-both', swipeUp: 'v1' });
 });

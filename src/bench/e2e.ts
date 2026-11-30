@@ -156,6 +156,7 @@ export class BenchRecorder {
 
     readonly wrap = (context: AppContext): AppContext => ({
         ...context,
+        remoteControl: this.wrapTyping(context.remoteControl),
         screenshot: async () => {
             const startedAt = this.clock();
             const image = await context.screenshot();
@@ -176,6 +177,32 @@ export class BenchRecorder {
             },
         },
     });
+
+    /**
+     * The comment flow types through the remote control (context.remoteControl.typeText),
+     * not context.touch: its tap on the text box (which opens the keyboard) reaches the
+     * replay screen, so it is timed as one tap at the box over the whole typing request.
+     * The key taps land on the iOS keyboard, which Farm Bench never sees.
+     */
+    private wrapTyping(remote: AppContext['remoteControl']): AppContext['remoteControl'] {
+        if (!remote) return remote;
+        const typeText: AppContext['remoteControl']['typeText'] = async (udid, text, options = {}) => {
+            const startedAt = this.clock();
+            try {
+                return await remote.typeText(udid, text, options);
+            } finally {
+                const field = options.field;
+                this.touches.push({ startedAt, endedAt: this.clock(), typing: true, ...(field ? { first: field, points: [field], travelPt: 0 } : {}) });
+            }
+        };
+        return new Proxy(remote, {
+            get(target, property) {
+                if (property === 'typeText') return typeText;
+                const value: unknown = Reflect.get(target, property, target);
+                return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -221,8 +248,8 @@ const gitHead = () => new Promise<string>((resolve) => {
 // ---------------------------------------------------------------------------
 // Reading the farm's run
 
-/** The farm's video rows, each matched to the scenario screen its frame shows. */
-export async function readFarmRows(logDirectory: string, prints: readonly ScreenPrint[]): Promise<FarmRow[]> {
+/** The farm's video rows, each matched to the scenario screen its frame shows (on a tie, one in `swiped`: the swipe order). */
+export async function readFarmRows(logDirectory: string, prints: readonly ScreenPrint[], swiped?: ReadonlySet<string>): Promise<FarmRow[]> {
     const raw = await readFile(path.join(logDirectory, 'decisions.jsonl'), 'utf8').catch(() => '');
     const rows: FarmRow[] = [];
     for (const line of raw.split('\n').filter(Boolean)) {
@@ -236,7 +263,7 @@ export async function readFarmRows(logDirectory: string, prints: readonly Screen
         let screenId: string | undefined;
         if (typeof frame.file === 'string' && /^[\w.-]+$/.test(frame.file)) {
             const image = await readFile(path.join(logDirectory, frame.file)).catch(() => undefined);
-            if (image) screenId = matchFingerprint(await fingerprint(image), prints)?.id;
+            if (image) screenId = matchFingerprint(await fingerprint(image), prints, undefined, swiped)?.id;
         }
         const commented = row.commented && typeof row.commented === 'object' ? row.commented as { text?: unknown } : undefined;
         const done = farmActions(row);
@@ -403,8 +430,11 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     const { scenario, folder } = built;
     log(`scenario ${scenario.name}: ${scenario.screens.length} screens${scenario.verifiedOnly ? '' : ' (includes unconfirmed screens: a dry run)'}`);
     if (built.skipped.length) log(`left out:\n  - ${built.skipped.join('\n  - ')}`);
-    const runVideos = Math.max(1, Math.min(videos, scenario.order.length));
-    if (runVideos < videos) log(`only ${scenario.order.length} screens: running ${runVideos} videos`);
+    if (built.added.length) log(`links added:\n  - ${built.added.join('\n  - ')}`);
+    // The last screen is the end of the feed: carrying it out would swipe past it into nothing
+    // (and the session would swipe again, thinking the feed didn't move), so it is only shown.
+    const runVideos = Math.max(1, Math.min(videos, scenario.order.length - 1));
+    if (runVideos < videos) log(`only ${scenario.order.length} screens: running ${runVideos} videos (the last one ends the feed)`);
     log(`swipe order (${options.ids?.length ? 'as given by --ids' : `feed order, seed ${options.seed ?? DEFAULT_FEED_SEED}`}; the farm carries out the first ${runVideos}):\n  ${describeOrder(scenario).join('\n  ')}`);
     const prints = await scenarioFingerprints(folder, scenario);
 
@@ -470,7 +500,7 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     // 5. Score.
     const leak = await checkCaptureLeaks({ results, captures: recorder.captures, scenario, scenarioFolder: folder, prints });
     log(`drawings hidden from captures: ${leak.drawings === 'off' ? 'not checked (drawings off)' : leak.verdict === 'unchecked' ? 'not checked' : leak.verdict === 'hidden' ? 'yes' : 'no'}`);
-    const rows = await readFarmRows(agent.logDirectory, prints);
+    const rows = await readFarmRows(agent.logDirectory, prints, new Set(scenario.order));
     const manifest = await loadManifest(screensDir);
     log('running the offline suite');
     const offline = await deps.runOffline(manifest.screens.filter((entry) => entry.app === options.app), screensDir);
@@ -574,7 +604,7 @@ export async function rescoreRun(runDir: string, options: { baselineFile?: strin
     const scenario = JSON.parse(await readFile(path.join(folder, SCENARIO_FILE), 'utf8')) as Scenario;
     const prints = await scenarioFingerprints(folder, scenario);
     const agentDir = path.join(runDir, 'agent');
-    const rows = await readFarmRows(agentDir, prints);
+    const rows = await readFarmRows(agentDir, prints, new Set(scenario.order));
     const summary = await readFile(path.join(agentDir, 'summary.json'), 'utf8').then((text) => JSON.parse(text) as Record<string, unknown>).catch(() => undefined);
     const plan = await readFile(path.join(runDir, PLAN_FILE), 'utf8').then((text) => JSON.parse(text) as ScriptedRunPlan).catch(() => undefined);
 

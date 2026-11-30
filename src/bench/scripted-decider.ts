@@ -46,12 +46,16 @@ export class ScriptedDecider implements Decider {
     readonly choices: ScriptedChoice[] = [];
     /** Screens whose action was already handed out: each action once, even when a screen comes back. */
     private readonly acted = new Set<string>();
+    /** The swipe order: a video is one of these, never a linked screen with the same picture. */
+    private readonly swiped: ReadonlySet<string>;
 
     constructor(
         private readonly scenario: Pick<Scenario, 'screens' | 'order'>,
         private readonly prints: readonly ScreenPrint[],
         readonly run: ScriptedRunPlan,
-    ) {}
+    ) {
+        this.swiped = new Set(scenario.order);
+    }
 
     /** A plan for a scenario on its own (tests): every screen, no comment. */
     static forScenario(scenario: Pick<Scenario, 'screens' | 'order'>, prints: readonly ScreenPrint[], options: { comment?: string } = {}): ScriptedDecider {
@@ -61,7 +65,7 @@ export class ScriptedDecider implements Decider {
 
     async decide(observation: DecisionInput): Promise<ModelDecision> {
         const started = Date.now();
-        const match = matchFingerprint(await fingerprint(observation.image), this.prints);
+        const match = matchFingerprint(await fingerprint(observation.image), this.prints, undefined, this.swiped);
         const screen = match ? this.scenario.screens.find((entry) => entry.id === match.id) : undefined;
         let plan = scriptedPlan(screen, this.run);
         if (screen) {

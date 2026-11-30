@@ -641,6 +641,7 @@ export function actionLatencies(results: ReplayResults, touches: readonly TouchT
     const byIndex = new Map(results.gestures.map((gesture) => [gesture.index, gesture]));
     const out: ActionLatency[] = [];
     touches.forEach((touch, touchIndex) => {
+        if (touch.typing) return;
         const gesture = match.pairs
             .filter((pair) => pair.touch === touchIndex)
             .map((pair) => byIndex.get(pair.gesture)!)

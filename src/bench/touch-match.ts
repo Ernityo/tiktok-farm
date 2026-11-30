@@ -36,6 +36,12 @@ export interface TouchRequest {
     points?: Array<{ x: number; y: number }>;
     /** Largest distance the finger moved while down, points. Absent in older timings: kind not checked. */
     travelPt?: number;
+    /**
+     * A typing request (the comment flow's remoteControl.typeText): its one tap on the
+     * text box comes somewhere inside it, after keyboard checks. Matched like a tap, never
+     * used for action latency.
+     */
+    typing?: boolean;
 }
 
 /** A recorded gesture no farm touch explains. */

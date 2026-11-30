@@ -107,6 +107,7 @@ export async function recordFinger(options: FingerOptions, deps: FingerDeps): Pr
     const { scenario, folder } = built;
     log(`scenario ${scenario.name}: ${scenario.screens.length} screens (${scenario.order.length} in the feed), feed order seed ${seed}`);
     if (built.skipped.length) log(`left out:\n  - ${built.skipped.join('\n  - ')}`);
+    if (built.added.length) log(`links added:\n  - ${built.added.join('\n  - ')}`);
 
     log('pushing the scenario to Farm Bench');
     await pushScenario(options.udid, folder, deps.devicectl, bundleId);

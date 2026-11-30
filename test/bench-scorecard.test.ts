@@ -242,6 +242,9 @@ test('latency: captures and action overhead, pairing touches with the gestures t
         { startedAt: started + 2900, endedAt: started + 3400, first: { x: 301, y: 651 } },
     ]);
     assert.deepEqual(latencies.map((entry) => [entry.overheadMs, entry.startLagMs]), [[320, 100], [340, 100]]);
+    // A typing request (the tap on the text box inside seconds of typing) is matched, never timed.
+    const typing = { startedAt: started + 800, endedAt: started + 6000, first: { x: 100, y: 200 }, points: [{ x: 100, y: 200 }], travelPt: 0, typing: true };
+    assert.deepEqual(actionLatencies(r, [typing]), []);
     const card = buildScorecard({
         backend: 'wda', results: r, rows: [], labels: new Map(), reference,
         captures: [{ startedAt: 0, endedAt: 3000 }, { startedAt: 0, endedAt: 100 }],
@@ -418,6 +421,16 @@ test('fingerprints tell screens apart; the decider names the screen it saw', asy
     assert.equal(JSON.parse(decision.raw!).screen, 'b');
     assert.equal(decision.plan.watch, 'short');
     assert.equal(decider.choices[0]!.screenId, 'b');
+});
+
+test('a tie between two screens with the same picture goes to the one in the swipe order', async () => {
+    const red = await fingerprint(await solid(220, 30, 30));
+    const prints = [{ id: 'comment-sheet-empty', print: red }, { id: 'comment-sheet-in-feed', print: red }];
+    assert.equal(matchFingerprint(red, prints)?.id, 'comment-sheet-empty');
+    assert.equal(matchFingerprint(red, prints, undefined, new Set(['comment-sheet-in-feed']))?.id, 'comment-sheet-in-feed');
+    // A clearly closer screen still wins over a preferred one.
+    const blue = await fingerprint(await solid(30, 30, 220));
+    assert.equal(matchFingerprint(red, [{ id: 'red', print: red }, { id: 'blue', print: blue }], undefined, new Set(['blue']))?.id, 'red');
 });
 
 // ---------------------------------------------------------------------------
