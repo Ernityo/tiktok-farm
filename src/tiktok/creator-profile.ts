@@ -33,11 +33,13 @@ const NAME_REGION = { left: 0, top: 0.68, width: 0.78, height: 0.26 } as const;
 const LEFT_MARGIN_SHARE = 0.08;
 /** Caption lines that are never the name. */
 const NOT_A_NAME = /^(#|@?contient|m[ée]dias|g[ée]n[ée]r[ée]|sponsoris|publicit|commission|voir|see\b)/i;
+/** The ad tag sits under the name and caption: lines below it (an ad's form card) are never the name. */
+const AD_TAG = /^(sponsoris|publicit)/i;
 
 /**
  * The creator's name among OCR words of the caption region (pixel
  * coordinates of the region image): the topmost line that starts at the left
- * margin and isn't a hashtag or label line. Returns its first word.
+ * margin and isn't a hashtag or label line, above any ad tag. Returns its first word.
  */
 export function pickCreatorName(words: readonly OcrWord[], regionWidthPx: number): OcrWord | undefined {
     // Stray glyphs from bright video content ("!", "I") are dropped: a name has at least 3 letters or digits.
@@ -53,6 +55,7 @@ export function pickCreatorName(words: readonly OcrWord[], regionWidthPx: number
         line.sort((a, b) => a.x - b.x);
         const first = line[0]!;
         if (first.x > regionWidthPx * LEFT_MARGIN_SHARE) continue;
+        if (AD_TAG.test(first.text.trim())) return undefined;
         if (NOT_A_NAME.test(first.text.trim())) continue;
         return first;
     }

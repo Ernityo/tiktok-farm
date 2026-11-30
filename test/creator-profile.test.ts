@@ -19,6 +19,14 @@ for (const [name, y] of Object.entries(NAME_LINES)) {
     });
 }
 
+// The name is above the ad tag; the form card's text below it is never taken for the name.
+for (const name of ['ad-paypal-with-form-card.png', 'ad-tiktok-with-form-card.png']) {
+    test(`no name is taken from an ad's form card under the ad tag: ${name}`, async () => {
+        const point = await findCreatorName(await readFile(new URL(`./fixtures/tiktok-ads/${name}`, import.meta.url)), 2);
+        assert.equal(point, undefined, `took a line at ${JSON.stringify(point)}`);
+    });
+}
+
 const word = (text: string): OcrWord => ({ text, x: 0, y: 0, width: 10, height: 10, confidence: 90 });
 
 test('the bottom bar tells the feed, the profile player and other screens apart', () => {
