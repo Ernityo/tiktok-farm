@@ -4,12 +4,21 @@
 // - swipe trainer sessions `trainer-<udid>-<time>.json` (bench-app/FarmBench/Trainer.swift):
 //   gestures with samples { tMs, x, y, nx, ny, radius, force?, radiusTolerance?, touchType? };
 // - contact size checks `touchcheck-<udid>-<time>.json` (TouchCheck.swift): taps with a
-//   `tapper` ("me" = a finger, "wda" = WDA), same samples.
+//   `tapper` ("me" = a finger, "wda" = WDA), same samples;
+// - replay finger recordings `finger-<app>-<udid>-<time>.json` (npm run bench:finger,
+//   docs/bench-replay.md "Recording your finger"): a replay results file with
+//   `recordedBy: "finger"`, made by scrolling the bench screens by hand.
+//
+// When at least one replay finger recording exists, only those are used (they
+// are a finger on a feed, not on the trainer's blank pad); the trainer and the
+// contact size checks are the fallback.
 //
 // The scorecard (src/bench/scorecard.ts) compares the farm's touches with these.
 
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+
+import { parseReplayResults, type ReplayGesture } from './replay-results.js';
 
 export const RECORDINGS_DIR = path.resolve('bench-app/recordings');
 
@@ -22,6 +31,8 @@ export interface RecordedSample {
     force?: number | null;
     radiusTolerance?: number | null;
     touchType?: string | null;
+    /** Replay recordings only: the UITouch phase. With it, "down" means began/moved/stationary; without it, every sample but the last (the lift). */
+    phase?: string;
 }
 
 export interface RecordedGesture {
@@ -31,10 +42,14 @@ export interface RecordedGesture {
     samples: RecordedSample[];
 }
 
+/** Where the reference came from: replay finger recordings, the trainer / contact size checks, or nothing. */
+export type FingerSource = 'replay-finger' | 'trainer' | 'none';
+
 /** Finger values, flattened for comparisons. Empty arrays: nothing recorded. */
 export interface FingerReference {
     /** The files read. */
     files: string[];
+    source: FingerSource;
     gestures: number;
     /** Contact radius (majorRadius) while the finger was down. */
     radius: number[];
@@ -51,6 +66,11 @@ export interface FingerReference {
     swipeCurvature: number[];
     /** Time between consecutive samples of a swipe. */
     sampleDtMs: number[];
+    /** Per touch (gesture): the distinct contact radii (0.01 pt) while down; touches with no radius are left out. */
+    touchRadiusSets: number[][];
+    /** Per swipe: duration (ms) and straight distance (pt). */
+    swipeDurationMs: number[];
+    swipeDistance: number[];
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -80,15 +100,51 @@ export function speed(points: ReadonlyArray<{ x: number; y: number }>, durationM
 
 const isSwipe = (kind: string) => kind.startsWith('swipe');
 
+const DOWN_PHASES = new Set(['began', 'moved', 'stationary']);
+
+/** A touch's distinct contact radii, rounded to 0.01 pt (zeros, the lift, left out). */
+export function radiusSet(radii: Iterable<number>): number[] {
+    const set = new Set<number>();
+    for (const radius of radii) if (Number.isFinite(radius) && radius > 0) set.add(Math.round(radius * 100) / 100);
+    return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * The share of touches whose contact radius ever differs from the most common
+ * radius of all the touches. A real finger on the XR stays on one quantized
+ * value (40.11 pt) almost always; this is compared between the farm and the finger.
+ * Undefined for no touches.
+ */
+export function radiusVariation(sets: readonly number[][]): { share: number; mode: number; touches: number; differing: number } | undefined {
+    const touches = sets.filter((set) => set.length > 0);
+    if (!touches.length) return undefined;
+    const counts = new Map<number, number>();
+    for (const set of touches) for (const value of set) counts.set(value, (counts.get(value) ?? 0) + 1);
+    let mode = 0;
+    let best = -1;
+    for (const [value, count] of counts) {
+        if (count > best || (count === best && value < mode)) {
+            mode = value;
+            best = count;
+        }
+    }
+    const differing = touches.filter((set) => set.some((value) => value !== mode)).length;
+    return { share: differing / touches.length, mode, touches: touches.length, differing };
+}
+
 /** Builds the reference from recorded gestures (pure). */
-export function buildFingerReference(gestures: readonly RecordedGesture[], files: string[] = []): FingerReference {
+export function buildFingerReference(gestures: readonly RecordedGesture[], files: string[] = [], source?: FingerSource): FingerReference {
     const reference: FingerReference = {
-        files, gestures: gestures.length, radius: [], tolerance: [], force: [], touchTypes: [],
-        tapDownMs: [], swipeSpeed: [], swipeCurvature: [], sampleDtMs: [],
+        files, source: source ?? (gestures.length ? 'trainer' : 'none'), gestures: gestures.length, radius: [], tolerance: [], force: [], touchTypes: [],
+        tapDownMs: [], swipeSpeed: [], swipeCurvature: [], sampleDtMs: [], touchRadiusSets: [], swipeDurationMs: [], swipeDistance: [],
     };
     for (const gesture of gestures) {
-        // The last sample is the lift (radius 0); the others are the finger down.
-        const down = gesture.samples.length > 1 ? gesture.samples.slice(0, -1) : gesture.samples;
+        // Replay samples carry their phase; trainer files don't, and their last sample is the lift (radius 0).
+        const down = gesture.samples.some((sample) => sample.phase !== undefined)
+            ? gesture.samples.filter((sample) => sample.phase !== undefined && DOWN_PHASES.has(sample.phase))
+            : gesture.samples.length > 1 ? gesture.samples.slice(0, -1) : gesture.samples;
+        const radii = radiusSet(down.flatMap((sample) => (finite(sample.radius) ? [sample.radius] : [])));
+        if (radii.length) reference.touchRadiusSets.push(radii);
         for (const sample of down) {
             if (finite(sample.radius) && sample.radius > 0) reference.radius.push(sample.radius);
             if (finite(sample.radiusTolerance)) reference.tolerance.push(sample.radiusTolerance);
@@ -100,6 +156,10 @@ export function buildFingerReference(gestures: readonly RecordedGesture[], files
             const v = speed(gesture.samples, gesture.durationMs);
             if (v !== undefined) reference.swipeSpeed.push(v);
             reference.swipeCurvature.push(curvature(gesture.samples));
+            reference.swipeDurationMs.push(gesture.durationMs);
+            const first = gesture.samples[0];
+            const last = gesture.samples.at(-1);
+            if (first && last) reference.swipeDistance.push(Math.hypot(last.x - first.x, last.y - first.y));
             for (let index = 1; index < gesture.samples.length; index++) {
                 const dt = gesture.samples[index]!.tMs - gesture.samples[index - 1]!.tMs;
                 if (dt > 0) reference.sampleDtMs.push(dt);
@@ -126,23 +186,66 @@ export function fingerGestures(file: unknown): RecordedGesture[] {
     return [];
 }
 
-/** Reads every recording in `directory`. Unreadable files are skipped. */
-export async function loadFingerReference(directory = RECORDINGS_DIR): Promise<FingerReference> {
-    const names = (await readdir(directory).catch(() => [] as string[]))
-        .filter((name) => /^(trainer|touchcheck)-.+\.json$/.test(name))
-        .sort();
-    const gestures: RecordedGesture[] = [];
-    const files: string[] = [];
-    for (const name of names) {
-        try {
-            const found = fingerGestures(JSON.parse(await readFile(path.join(directory, name), 'utf8')));
-            if (found.length) {
-                gestures.push(...found);
-                files.push(name);
-            }
-        } catch {
-            // not a recording
+/**
+ * The finger's gestures in a replay results file recorded with `recordedBy: "finger"`
+ * (npm run bench:finger); [] for anything else, including the farm's own runs.
+ * Only the first finger's samples are kept (coalesced points included, as the
+ * scorecard measures the farm's swipes); a double tap is left out because its
+ * two taps are saved on their own too.
+ */
+export function replayFingerGestures(file: unknown): RecordedGesture[] {
+    if (!file || typeof file !== 'object' || (file as { recordedBy?: unknown }).recordedBy !== 'finger') return [];
+    let results;
+    try {
+        results = parseReplayResults(file);
+    } catch {
+        return [];
+    }
+    return results.gestures.filter((gesture) => gesture.kind !== 'double_tap').map((gesture) => replayGesture(gesture));
+}
+
+function replayGesture(gesture: ReplayGesture): RecordedGesture {
+    const samples: RecordedSample[] = [];
+    for (const sample of gesture.samples.filter((entry) => entry.finger === 0)) {
+        const shared = { phase: sample.phase, touchType: sample.type };
+        const subs = sample.coalesced.length ? sample.coalesced : [sample];
+        for (const sub of subs) {
+            samples.push({
+                tMs: sub.tMs, x: sub.preciseX, y: sub.preciseY, radius: sub.radius, radiusTolerance: sub.radiusTolerance,
+                ...(sub.force !== undefined ? { force: sub.force } : {}), ...shared,
+            });
         }
     }
-    return buildFingerReference(gestures, files);
+    return { kind: gesture.kind, durationMs: gesture.durationMs, startedAtMs: gesture.startedAtMs, samples };
+}
+
+export const isReplayFingerFileName = (name: string) => /^finger-.+\.json$/.test(name);
+const isTrainerFileName = (name: string) => /^(trainer|touchcheck)-.+\.json$/.test(name);
+
+/**
+ * Reads the recordings in `directory`: the replay finger recordings when there
+ * is at least one, else the trainer and contact size checks. Unreadable files are skipped.
+ */
+export async function loadFingerReference(directory = RECORDINGS_DIR): Promise<FingerReference> {
+    const names = (await readdir(directory).catch(() => [] as string[])).sort();
+    const read = async (files: string[], pick: (file: unknown) => RecordedGesture[]) => {
+        const gestures: RecordedGesture[] = [];
+        const used: string[] = [];
+        for (const name of files) {
+            try {
+                const found = pick(JSON.parse(await readFile(path.join(directory, name), 'utf8')));
+                if (found.length) {
+                    gestures.push(...found);
+                    used.push(name);
+                }
+            } catch {
+                // not a recording
+            }
+        }
+        return { gestures, used };
+    };
+    const replay = await read(names.filter(isReplayFingerFileName), replayFingerGestures);
+    if (replay.used.length) return buildFingerReference(replay.gestures, replay.used, 'replay-finger');
+    const trainer = await read(names.filter(isTrainerFileName), fingerGestures);
+    return buildFingerReference(trainer.gestures, trainer.used, trainer.used.length ? 'trainer' : 'none');
 }

@@ -104,6 +104,7 @@ change it to sign the app.
 | `listDocumentsCommand(udid)` | `xcrun devicectl device info files --device <udid> --domain-type appDataContainer --domain-identifier com.example.farmbench --subdirectory Documents --no-recurse --json-output -` |
 | `pullResultsCommand(udid, name, dest)` | `xcrun devicectl device copy from --device <udid> --source Documents/<name> --destination <dest> --domain-type appDataContainer --domain-identifier com.example.farmbench` |
 | `launchReplayCommand(udid, { drawings })` | `xcrun devicectl device process launch --device <udid> --terminate-existing com.example.farmbench -- -replayAutostart YES -replayDrawings off -replayBoxes NO` |
+| `launchReplayCommand(udid, { drawings: 'off', fingerSeconds: 60 })` | the same, then `-replayFingerSeconds 60` (a finger recording, below) |
 
 `pushScenario(udid, folder)` and `pullNewestResults(udid, localDir)` wrap them;
 `resultFilesFromListing(json)` finds the results files in the listing. The app looks for
@@ -129,7 +130,8 @@ first touch. Fields that don't apply are left out. The type is `ReplayResults` i
 | `scenario` | `name`, `createdAt`, `verifiedOnly` of the scenario played. |
 | `startedAt`, `updatedAt`, `endedAt` | Times (ISO). `endedAt` only once finished. |
 | `startedUptime` | Seconds since the phone booted when the run started. A sample's `timestamp` minus this is seconds into the run. |
-| `finished`, `endReason` | `human-exit` when someone held three fingers on the screen. |
+| `finished`, `endReason` | `human-exit` when someone held three fingers on the screen; `finger-time-up` when a finger recording's time ran out. |
+| `recordedBy` | `"finger"` for a finger reference recording (below); left out for the farm's runs. |
 | `screen` | The phone's screen size in points, `scale` and `nativeScale`. |
 | `drawings`, `secureLayer`, `boxes` | The tap drawing mode, whether the hide-from-screenshots layer was set up, and whether button outlines were drawn. |
 | `autostart` | Started by the launch argument, not by a tap on Start. |
@@ -202,6 +204,61 @@ was shown, swipe left and right between screens.
 
 Hold **three fingers** on the screen for **2 seconds**. The farm never touches with three fingers.
 The results file is finished and the Replay screen shows the run's summary.
+
+## Recording your finger: `npm run bench:finger`
+
+The scorecard compares the farm's touches with a real finger. The best reference is your own finger
+scrolling the bench screens, like the real app (the swipe trainer's pad is not a feed). One command
+records it:
+
+```sh
+npm run bench:finger -- --udid <the XR's UDID> [--app tiktok] [--seconds 60] [--seed N]
+```
+
+It builds a feed-order scenario from every confirmed, phone-size screen of the app (as `bench:e2e`
+does), pushes it into Farm Bench and launches replay with `-replayFingerSeconds 60`. Then it prints
+what to do, and waits.
+
+On the phone, click by click:
+
+1. Before you run the command: unlock the iPhone XR, plug it in (or have it on the same Wi-Fi as
+   the Mac), and close any other app. Quit Tailscale / NordVPN on the Mac if they are on.
+2. Run the command in a Terminal on the Mac. After a few seconds Farm Bench opens on the phone and
+   shows the first screen, with a small grey box at the top: *Recording your finger · starts at your
+   first touch · 60 s*.
+3. Hold the phone the way you normally do when you scroll.
+4. Touch the screen. The box counts down from 1:00.
+5. Use it like the real app: swipe up to the next video, sometimes swipe back down, tap or
+   double-tap to like, tap the other buttons (save, comment, the + on the profile picture), watch
+   some videos a few seconds and skip others fast. When a button has no next screen nothing happens;
+   keep going.
+6. At 0:00 Farm Bench goes back to its menu by itself. (To stop early, hold three fingers on the
+   screen for 2 seconds; that recording is kept too.)
+7. Put the phone down. The Terminal says `saved bench-app/recordings/finger-tiktok-<udid>-<time>.json`.
+
+You can also start one on the phone without the Mac: Farm Bench → **Replay** → **Record my finger
+(60 s)**. The file then stays in the app's Documents as `results-<time>.json`; copy it to
+`bench-app/recordings/` and rename it `finger-<app>-<udid>-<time>.json`.
+
+During a finger recording the tap drawings are off; the countdown sits in the hide-from-screenshots
+layer (or on the screen when this iOS has no such layer, which does no harm since no farm capture
+runs). The countdown starts at your first touch, so there is no rush after launching. The results
+are a normal replay results file with `"recordedBy": "finger"`.
+
+**How the scorecard uses it** (`src/bench/finger-reference.ts`): when `bench-app/recordings/` has at
+least one `finger-*.json`, the finger reference comes only from those (the first finger's samples,
+coalesced points included, double taps left out); otherwise from the trainer (`trainer-*.json`) and
+contact size check (`touchcheck-*.json`) files. The report names the files it used. Re-score an old
+run against a new recording with `--rescore`.
+
+**Contact radius changes (vs finger)** (`radius-variation`): the share of the farm's touches whose
+contact radius ever differs from the run's most common radius, next to the same share for the
+finger. It passes when the two are within 15 points (`radiusVariationMargin`), and is n/a without a
+finger reference or with fewer than 4 farm touches. On the XR the finger stays on one quantized
+radius (40.11 pt) for every touch, so a farm that never changes radius passes; *Contact radius*
+(`radius-range`) is the check that tells WDA's 24.19 pt from a finger. It replaces the old
+"Contact radius varies" check, which a real finger would have failed. It is not a known WDA tell;
+add it to `LOW_LEVEL_TELLS` if a finger recording ever shows the radius changing.
 
 ## Running the end-to-end bench: `npm run bench:e2e`
 
@@ -318,6 +375,7 @@ account check either.
   dots for touches not from the farm, and the button boxes.
 - **Scorecard**: taps in their button, swipes that paged, typed text exactly as meant, decisions vs
   the labels; touch values next to your finger recordings in `bench-app/recordings/` (contact size,
+  contact radius changes,
   size tolerance, 8.333 ms sample spacing, repeated coalesced timestamps, predicted touches,
   pressure, tap down time, swipe curve and speed, gaps between actions); environment (screen
   recording, AssistiveTouch, mouse, hover, hardware keys, accessibility reads, staying in front);

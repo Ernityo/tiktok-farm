@@ -9,7 +9,7 @@
 // info (shown, not gated) or n/a (nothing to judge). Any `fail` fails the run.
 
 import type { ReplayGesture, ReplayResults, ReplaySample } from './replay-results.js';
-import { curvature, speed, type FingerReference } from './finger-reference.js';
+import { curvature, radiusSet, radiusVariation, speed, type FingerReference, type FingerSource } from './finger-reference.js';
 import { matchFarmTouches, type TouchMatch, type TouchRequest } from './touch-match.js';
 
 export const BACKENDS = ['wda', 'ble'] as const;
@@ -46,6 +46,11 @@ export interface BenchThresholds {
     minPredictedShare: number;
     /** Smallest share of down samples with a non-zero radius tolerance. */
     minToleranceShare: number;
+    /**
+     * Contact radius changes: the share of touches whose radius differs from the run's most
+     * common radius may be at most this far from the finger's own share (absolute).
+     */
+    radiusVariationMargin: number;
     /** Shortest gap between two actions, and the least variation (coefficient of variation) between gaps. */
     minActionGapMs: number;
     minActionGapCv: number;
@@ -57,9 +62,15 @@ export interface BenchThresholds {
     expectedFail: readonly string[];
 }
 
-/** The low-level UITouch values hardened WDA can't fake (and a BLE finger must get right). */
+/**
+ * The low-level UITouch values hardened WDA can't fake (and a BLE finger must get right).
+ * `radius-variation` is not one: the finger recordings on the XR stay on one quantized
+ * radius (40.11 pt) for every touch, and so does WDA (24.19 pt), so it passes for both;
+ * `radius-range` is the check that tells them apart. Add it back here if a finger
+ * recording ever shows the finger's radius changing.
+ */
 export const LOW_LEVEL_TELLS = [
-    'radius-range', 'radius-varies', 'tolerance', 'cadence-exact', 'coalesced-duplicates', 'predicted-share', 'force-shape',
+    'radius-range', 'tolerance', 'cadence-exact', 'coalesced-duplicates', 'predicted-share', 'force-shape',
 ] as const;
 
 const COMMON: Omit<BenchThresholds, 'expectedFail'> = {
@@ -70,6 +81,7 @@ const COMMON: Omit<BenchThresholds, 'expectedFail'> = {
     maxCoalescedDuplicateShare: 0,
     minPredictedShare: 0.3,
     minToleranceShare: 0.95,
+    radiusVariationMargin: 0.15,
     minActionGapMs: 150,
     minActionGapCv: 0.15,
     maxCaptureP90Ms: 2000,
@@ -296,6 +308,11 @@ export interface TouchStats {
     swipeSpeed: number[];
     swipeCurvature: number[];
     sampleDtMs: number[];
+    /** Per touch: its first finger's distinct contact radii while down (0.01 pt). */
+    touchRadiusSets: number[][];
+    /** Per swipe: duration (ms) and straight distance of the first finger (pt). */
+    swipeDurationMs: number[];
+    swipeDistance: number[];
     /** Coalesced touches, and how many repeat the previous one's timestamp. */
     coalesced: number;
     coalescedDuplicates: number;
@@ -312,7 +329,7 @@ const isDown = (sample: ReplaySample) => sample.phase === 'began' || sample.phas
 export function touchStats(results: ReplayResults): TouchStats {
     const stats: TouchStats = {
         gestures: 0, radius: [], tolerance: [], force: [], touchTypes: [], tapDownMs: [], swipeSpeed: [], swipeCurvature: [], sampleDtMs: [],
-        coalesced: 0, coalescedDuplicates: 0, moves: 0, movesWithPredicted: 0, gapsMs: [],
+        touchRadiusSets: [], swipeDurationMs: [], swipeDistance: [], coalesced: 0, coalescedDuplicates: 0, moves: 0, movesWithPredicted: 0, gapsMs: [],
     };
     // A double tap is also saved as its two taps: count those.
     const gestures = results.gestures.filter((gesture) => gesture.kind !== 'double_tap');
@@ -326,12 +343,17 @@ export function touchStats(results: ReplayResults): TouchStats {
                 stats.touchTypes.push(sample.type);
             }
         }
+        // The first finger only, as in the finger reference.
+        const radii = radiusSet(gesture.samples.filter((sample) => sample.finger === 0 && isDown(sample)).map((sample) => sample.radius));
+        if (radii.length) stats.touchRadiusSets.push(radii);
         if (gesture.kind === 'tap') stats.tapDownMs.push(gesture.durationMs);
         const path = fingerPath(gesture);
         if (SWIPE_KINDS.has(gesture.kind)) {
             const v = speed(path, gesture.durationMs);
             if (v !== undefined) stats.swipeSpeed.push(v);
             stats.swipeCurvature.push(curvature(path));
+            stats.swipeDurationMs.push(gesture.durationMs);
+            if (path.length >= 2) stats.swipeDistance.push(Math.hypot(path.at(-1)!.x - path[0]!.x, path.at(-1)!.y - path[0]!.y));
             const moves = gesture.samples.filter((sample) => sample.finger === 0 && sample.phase === 'moved');
             stats.moves += moves.length;
             stats.movesWithPredicted += moves.filter((sample) => sample.predicted.length > 0).length;
@@ -397,6 +419,28 @@ export function finishCheck(draft: Draft, thresholds: BenchThresholds): Check {
     };
 }
 
+/** Fewest farm touches the radius variation check needs. */
+export const MIN_RADIUS_VARIATION_TOUCHES = 4;
+
+/**
+ * Contact radius changes, measured against the finger: the share of the farm's touches
+ * whose radius differs from the run's most common radius, next to the same share for
+ * the finger recordings. n/a without a finger reference or with too few touches.
+ */
+export function radiusVariationCheck(stats: Pick<TouchStats, 'touchRadiusSets'>, reference: Pick<FingerReference, 'touchRadiusSets'>, thresholds: Pick<BenchThresholds, 'radiusVariationMargin'>): Draft {
+    const farm = radiusVariation(stats.touchRadiusSets);
+    const finger = radiusVariation(reference.touchRadiusSets);
+    const margin = thresholds.radiusVariationMargin;
+    return {
+        id: 'radius-variation', section: 'realism', label: 'Contact radius changes (vs finger)',
+        value: farm ? `${pct(farm.share)} of ${farm.touches} touches differ from the most common ${farm.mode.toFixed(2)} pt` : 'no touches with a radius',
+        expected: finger
+            ? `within ${Math.round(margin * 100)} points of the finger's ${pct(finger.share)} (${finger.differing} of ${finger.touches} touches differ from its ${finger.mode.toFixed(2)} pt)`
+            : 'no finger recording',
+        pass: farm && finger && farm.touches >= MIN_RADIUS_VARIATION_TOUCHES ? Math.abs(farm.share - finger.share) <= margin + 1e-9 : undefined,
+    };
+}
+
 /** The touch realism checks. */
 export function realismChecks(stats: TouchStats, reference: FingerReference, thresholds: BenchThresholds): Draft[] {
     const m = thresholds.rangeMargin;
@@ -412,13 +456,7 @@ export function realismChecks(stats: TouchStats, reference: FingerReference, thr
     };
     const drafts: Draft[] = [];
     drafts.push(ranged('radius-range', 'Contact radius', stats.radius, reference.radius, 'pt', 2));
-    const radiusDistinct = new Set(stats.radius.map((value) => value.toFixed(2))).size;
-    drafts.push({
-        id: 'radius-varies', section: 'realism', label: 'Contact radius varies',
-        value: `${radiusDistinct} distinct value${radiusDistinct === 1 ? '' : 's'} over ${stats.gestures} touches`,
-        expected: 'more than one value (a finger never lands the same twice)',
-        pass: stats.gestures >= 4 ? radiusDistinct > 1 : undefined,
-    });
+    drafts.push(radiusVariationCheck(stats, reference, thresholds));
     const tolerated = stats.tolerance.filter((value) => value > 0).length;
     const toleranceShare = stats.tolerance.length ? tolerated / stats.tolerance.length : undefined;
     const toleranceRange = inFingerRange(median(stats.tolerance), reference.tolerance, m);
@@ -630,7 +668,7 @@ export interface Scorecard {
     swipes: SwipeScore[];
     typing: TypingScore[];
     decisions: DecisionScore[];
-    touch: { farm: Record<string, Distribution>; finger: Record<string, Distribution>; fingerFiles: string[] };
+    touch: { farm: Record<string, Distribution>; finger: Record<string, Distribution>; fingerFiles: string[]; fingerSource?: FingerSource };
     latencies: ActionLatency[];
     /** Which gestures the farm made; the others (a person's finger) are listed, never scored. */
     touchMatch: TouchMatch;
@@ -746,6 +784,7 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
                 swipeSpeed: distribution(reference.swipeSpeed), swipeCurvature: distribution(reference.swipeCurvature), sampleDtMs: distribution(reference.sampleDtMs),
             },
             fingerFiles: reference.files,
+            fingerSource: reference.source,
         },
         latencies,
         touchMatch,

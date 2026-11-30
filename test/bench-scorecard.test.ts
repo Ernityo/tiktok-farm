@@ -172,7 +172,10 @@ test('hardened WDA: the low-level tells are known and expected, the run still pa
     const card = buildScorecard({ backend: 'wda', results: r, rows: [], labels: new Map(), reference });
     const status = (id: string) => card.checks.find((check) => check.id === id)!.status;
     assert.equal(status('radius-range'), 'known');
-    assert.equal(status('radius-varies'), 'known');
+    // This synthetic finger lands with a different radius on most touches (6 of 9); WDA's fixed 24.19 pt never
+    // changes. Not a known tell (the XR finger recordings never change either), so it fails outright here.
+    assert.equal(status('radius-variation'), 'fail');
+    assert.match(card.checks.find((check) => check.id === 'radius-variation')!.expected, /finger's 67% \(6 of 9 touches/);
     assert.equal(status('tolerance'), 'known');
     assert.equal(status('predicted-share'), 'known');
     assert.equal(status('accessibility-reads'), 'known');
@@ -406,6 +409,7 @@ test('finger reference: trainer gestures and the finger taps of a contact size c
     await writeFile(path.join(dir, 'notes.json'), '{}');
     const loaded = await loadFingerReference(dir);
     assert.deepEqual(loaded.files, ['touchcheck-u-1.json', 'trainer-u-1.json']);
+    assert.equal(loaded.source, 'trainer');
     assert.deepEqual(loaded.radius.sort(), [40, 52]);
     assert.deepEqual(loaded.tolerance, [6.69]);
     assert.deepEqual(loaded.tapDownMs.sort(), [70, 90]);
@@ -413,4 +417,6 @@ test('finger reference: trainer gestures and the finger taps of a contact size c
     const real = await loadFingerReference();
     assert.ok(real.gestures > 100);
     assert.ok(real.radius.length > 0);
+    assert.ok(real.touchRadiusSets.length > 100);
+    assert.equal(real.swipeDurationMs.length, real.swipeDistance.length);
 });

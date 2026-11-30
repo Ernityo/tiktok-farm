@@ -315,10 +315,18 @@ export type ReplayDrawings = 'off' | 'hidden' | 'visible';
 /**
  * Launches Farm Bench straight into replay mode with the newest scenario.
  * `drawings`: the live tap drawings (off, hidden from screenshots, visible).
+ * `fingerSeconds`: a finger reference recording (npm run bench:finger) that ends by
+ * itself that many seconds after the first touch; the app turns the drawings off for it.
  * The app reads these as launch arguments (UserDefaults). They follow `--`, or devicectl
  * reads `-replayAutostart` as its own short options ("Missing value for '-t <seconds>'").
  */
-export function launchReplayCommand(udid: string, options: { drawings?: ReplayDrawings; boxes?: boolean } = {}, bundleId = FARM_BENCH_BUNDLE_ID): DevicectlCommand {
+export function launchReplayCommand(
+    udid: string,
+    options: { drawings?: ReplayDrawings; boxes?: boolean; fingerSeconds?: number } = {},
+    bundleId = FARM_BENCH_BUNDLE_ID,
+): DevicectlCommand {
+    const finger = options.fingerSeconds;
+    if (finger !== undefined && (!Number.isInteger(finger) || finger < 1)) throw new Error(`fingerSeconds must be a whole number of seconds, got ${finger}`);
     return {
         command: 'xcrun',
         args: [
@@ -326,6 +334,7 @@ export function launchReplayCommand(udid: string, options: { drawings?: ReplayDr
             '-replayAutostart', 'YES',
             '-replayDrawings', options.drawings ?? 'off',
             '-replayBoxes', options.boxes ? 'YES' : 'NO',
+            ...(finger !== undefined ? ['-replayFingerSeconds', String(finger)] : []),
         ],
     };
 }

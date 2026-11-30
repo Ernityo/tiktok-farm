@@ -65,8 +65,9 @@ test('re-scored, the recorded run no longer fails on the finger\'s 763 pt "miss"
     assert.equal(check('not-from-farm').status, 'info');
     assert.match(check('not-from-farm').value, /2 gestures \(#0, #1\)/);
     assert.equal(check('farm-acted').value, '7 gestures on 8 screens shown');
-    // The finger's 40.11 pt contact no longer makes WDA's fixed contact size look varied.
-    assert.equal(check('radius-varies').status, 'known');
+    // The finger's 40.11 pt contact isn't scored: WDA's fixed contact size, like the reference finger's, never changes.
+    assert.match(check('radius-variation').value, /^0% of 7 touches differ from the most common 24\.19 pt$/);
+    assert.equal(check('radius-variation').status, 'pass');
     assert.equal(card.latencies.length, 7);
     assert.deepEqual(card.touchMatch.notFromFarm.map((entry) => entry.gesture), [0, 1]);
 });

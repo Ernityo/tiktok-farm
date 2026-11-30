@@ -6,6 +6,7 @@
 import type { BaselineComparison } from './baseline.js';
 import type { LeakReport } from './capture-leak.js';
 import type { OfflineReport } from './compare.js';
+import type { FingerSource } from './finger-reference.js';
 import { failureLines } from './compare.js';
 import type { ReplayGesture, ReplayResults } from './replay-results.js';
 import type { Scenario } from './scenario.js';
@@ -42,6 +43,15 @@ export interface ReportInput {
     failures: string[];
     /** The farm session: its summary, and the error that stopped it. */
     agent?: { directory: string; summary?: Record<string, unknown>; error?: string };
+}
+
+/** Which finger recordings the reference came from, in words. */
+export function fingerSourceText(source: FingerSource | undefined, files: readonly string[]): string {
+    if (!files.length) return 'no finger recording found in bench-app/recordings/';
+    const list = files.join(', ');
+    if (source === 'replay-finger') return `your finger on the bench screens (npm run bench:finger): ${list}`;
+    if (source === 'trainer') return `the swipe trainer / contact size checks (no bench:finger recording yet): ${list}`;
+    return list;
 }
 
 export function escapeHtml(value: unknown): string {
@@ -279,7 +289,7 @@ ${scorecard.decisions.map((entry) => `<tr class="${entry.pass ? '' : 'bad'}"><td
 </tbody></table>
 
 <h3>Touch values: farm vs finger</h3>
-<p class="dim">Median (5th–95th percentile, distinct values, count). Finger recordings: ${escapeHtml(scorecard.touch.fingerFiles.join(', ') || 'none found in bench-app/recordings/')}.</p>
+<p class="dim">Median (5th–95th percentile, distinct values, count). Finger reference: ${escapeHtml(fingerSourceText(scorecard.touch.fingerSource, scorecard.touch.fingerFiles))}.</p>
 <table><thead><tr><th>Value</th><th>Farm</th><th>Finger</th></tr></thead><tbody>
 ${distributionRow('Contact radius (pt)', farm.radius, finger.radius)}
 ${distributionRow('Radius tolerance', farm.tolerance, finger.tolerance)}

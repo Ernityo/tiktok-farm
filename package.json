@@ -53,6 +53,7 @@
     "bench:offline": "node --import tsx src/bench/offline.ts",
     "bench:scenario": "node --import tsx src/bench/scenario.ts",
     "bench:e2e": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/bench/e2e.ts",
+    "bench:finger": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/bench/finger.ts",
     "detect:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/tiktok/detect-controls-check.ts"
   },
   "engines": {
