@@ -5,6 +5,7 @@
 //
 //   npm run ble:cursor-check -- --udid <UDID> [--port /dev/cu.usbserial-0001] [--out <dir>] [--home]
 //                                [--correct] [--seed N] [--border 255,59,48]
+//                                [--radius <outer radius pt>] [--border-width <pt>]
 //   (env: IOS_UDID, BLE_SERIAL_PORT)
 //
 // Before running: unlock the phone and leave it on the Home screen. Mount the Developer Disk Image if the phone
@@ -94,12 +95,15 @@ async function main(): Promise<void> {
     const home = args.includes('--home');
     const correct = args.includes('--correct');
     const borderArg = arg(args, '--border');
+    const radiusArg = arg(args, '--radius');
+    const borderWidthArg = arg(args, '--border-width');
+    const radiusPt = radiusArg ? Number.parseFloat(radiusArg) : undefined;
     if (!udid) throw new Error('no device: pass --udid <UDID> or set IOS_UDID');
     let border: PointerBorder | undefined;
     if (borderArg) {
         const rgb = borderArg.split(',').map((v) => Number.parseInt(v, 10));
         if (rgb.length !== 3 || rgb.some((v) => !Number.isFinite(v))) throw new Error('--border wants r,g,b (e.g. 255,59,48)');
-        border = { color: [rgb[0]!, rgb[1]!, rgb[2]!] };
+        border = { color: [rgb[0]!, rgb[1]!, rgb[2]!], ...(borderWidthArg ? { widthPt: Number.parseFloat(borderWidthArg) } : {}) };
     }
     await mkdir(out, { recursive: true });
     const random = seededRandom(seed);
@@ -108,7 +112,7 @@ async function main(): Promise<void> {
     console.log(`starting CoreDevice capture on ${udid} ...`);
     const capture = await DvtScreenCapture.start({ udid, service: 'coredevice' });
     const link = await openBleSerialLink(port, { log: (m) => console.log(m) });
-    const tracker = new CursorTracker({ link, border });
+    const tracker = new CursorTracker({ link, border, ...(radiusPt ? { radiusPt } : {}) });
     try {
         const pong = await link.ping();
         if (!pong.ready) throw new Error('phone not ready (not connected or mouse not subscribed): check npm run ble:ping');
@@ -123,6 +127,15 @@ async function main(): Promise<void> {
             const plan = planSpringBoardHoming(cal, { random, reportIntervalMs: link.reportIntervalMs });
             tracker.predict(await executePointerPlan(link, plan, { onSpringBoard: true }));
             console.log(`homed once: pointer should rest at ${fmt(tracker.position)}`);
+            await delay(SETTLE_MS);
+        }
+
+        // iOS hides an idle pointer (even with auto-hide off, e.g. after the link reconnects), so wake it with a
+        // tiny out-and-back nudge (net ~+2 pt diagonal) before the first frame.
+        if (!home) {
+            await link.move(6, 6);
+            await delay(link.reportIntervalMs);
+            await link.move(-4, -4);
             await delay(SETTLE_MS);
         }
 
