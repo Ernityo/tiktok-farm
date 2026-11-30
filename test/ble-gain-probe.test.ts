@@ -32,3 +32,17 @@ test('fitStartLoss separates the per-report gain from a fixed loss after rest', 
     assert.deepEqual(summarize([1, 0.9, Number.NaN, 1.1]), { mean: 1, min: 0.9, max: 1.1, n: 3 });
     assert.equal(summarize([]).n, 0);
 });
+
+test('gainCorrections: planGain from planner moves (minus the rest-bonus change), restBonusPt from single bursts', async () => {
+    const { gainCorrections } = await import('../src/devices/ble/gain-probe-analysis.js');
+    const moves = Array.from({ length: 6 }, () => ({ planned: { x: 0, y: 450 }, ratio: (0.946 * 450 + 4.3) / 450 }));
+    const rest = [{ k: 1, bonusPt: 4.3 }, { k: 1, bonusPt: 4.29 }, { k: 2, bonusPt: 3.9 }];
+    const c = gainCorrections({ planGain: 1, restBonusPt: 0 }, moves, rest);
+    assert.ok(Math.abs(c.restBonusPt! - 4.295) < 1e-9);
+    assert.ok(Math.abs(c.planGain! - (0.946 + (4.3 - 4.295) / 450)) < 1e-6, `planGain ${c.planGain}`);
+    // A second run with the new values already in: planGain is refined multiplicatively.
+    const again = gainCorrections({ planGain: 0.95, restBonusPt: 4.3 }, moves.map((m) => ({ ...m, ratio: 0.99 })), [{ k: 1, bonusPt: 4.3 }, { k: 1, bonusPt: 4.3 }]);
+    assert.ok(Math.abs(again.planGain! - 0.95 * 0.99) < 1e-9);
+    // Too few samples: nothing proposed.
+    assert.deepEqual(gainCorrections({}, moves.slice(0, 3), rest.slice(0, 1)), { moveSamples: 3, restSamples: 1 });
+});

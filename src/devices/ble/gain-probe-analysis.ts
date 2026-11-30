@@ -58,3 +58,26 @@ export function summarize(values: readonly number[]): { mean: number; min: numbe
     if (!finite.length) return { mean: Number.NaN, min: Number.NaN, max: Number.NaN, n: 0 };
     return { mean: finite.reduce((a, b) => a + b, 0) / finite.length, min: Math.min(...finite), max: Math.max(...finite), n: finite.length };
 }
+
+/**
+ * planGain / restBonusPt from a probe run, for ble:gain-probe --write.
+ * - restBonusPt: mean extra movement of single-report bursts after rest over the model (>= 2 samples).
+ * - planGain: current planGain x mean(measured / planned) over planner moves (>= 4), where each measured length
+ *   first has the change in rest bonus removed (the moves were planned with the old bonus on their first report).
+ */
+export function gainCorrections(
+    calibration: { planGain?: number; restBonusPt?: number },
+    moves: ReadonlyArray<{ planned?: Point; ratio?: number }>,
+    rest: ReadonlyArray<{ k?: number; bonusPt?: number }>,
+): { planGain?: number; restBonusPt?: number; moveSamples: number; restSamples: number } {
+    const singles = rest.filter((r) => r.k === 1 && typeof r.bonusPt === 'number').map((r) => r.bonusPt!);
+    const restBonusPt = singles.length >= 2 ? Math.max(0, singles.reduce((a, b) => a + b, 0) / singles.length) : undefined;
+    const oldBonus = calibration.restBonusPt ?? 0;
+    const bonusChange = (restBonusPt ?? oldBonus) - oldBonus;
+    const ratios = moves.filter((m) => m.planned && typeof m.ratio === 'number').map((m) => {
+        const length = Math.hypot(m.planned!.x, m.planned!.y);
+        return (m.ratio! * length - bonusChange) / length;
+    });
+    const planGain = ratios.length >= 4 ? (calibration.planGain ?? 1) * (ratios.reduce((a, b) => a + b, 0) / ratios.length) : undefined;
+    return { ...(planGain !== undefined ? { planGain } : {}), ...(restBonusPt !== undefined ? { restBonusPt } : {}), moveSamples: ratios.length, restSamples: singles.length };
+}

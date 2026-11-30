@@ -4,14 +4,20 @@
 //
 //   npm run ble:gain-probe -- --udid <UDID> [--port /dev/cu.usbserial-0001] [--devices devices.json]
 //                             [--radius 36.7 --border 175,34,14 --border-width 7.7] [--out gain-probe.json]
-//                             [--seed N] [--skip pacing,angles,moves,rest]
+//                             [--seed N] [--skip pacing,angles,moves,rest] [--write]
+//
+// --write: from the "moves" and "rest" parts, set bleCalibration.planGain (planner moves' measured / planned,
+// times the current planGain) and bleCalibration.restBonusPt (extra movement of one report after rest) in
+// --devices. A quick write-only run: --skip pacing,angles --write.
+// The JSON (--out) is written even when the run stops early (with "aborted"); a section where the pointer
+// is lost is skipped, not fatal.
 //
 // Parts (each sample = a burst of reports from rest, then a frame; a sample whose frame needed a wake nudge or
 // that hit a link hiccup is discarded):
 //   pacing: the same report (0, +-s) for s = 8, 16, 22 at 17 / 25 / 35 / 50 ms between reports.
 //   angles: mixed-angle reports (8,16) (16,8) (8,22) (22,8) (12,20) (20,12) (16,16) (12,12) (8,8), there and back.
 //   moves:  full planner moves (450 pt down, 450 pt up, 300 pt diagonal and back), 3 times, measured vs the plan.
-//   rest:   bursts of k = 1, 2, 4, 8 reports of (12, 0) / (-12, 0) after 1.5 s still: start loss.
+//   rest:   bursts of k = 1, 2, 4, 8 reports of (12, 0) then (-12, 0) (back), each after 1.5 s still: rest bonus.
 // Ratios are measured / predicted by the calibration (devices.json bleCalibration, else the default).
 
 import { writeFile } from 'node:fs/promises';
@@ -22,10 +28,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { seededRandom } from '../../bench/feed-order.js';
 import { DvtScreenCapture } from '../dvt-capture.js';
 import type { Point } from '../humanize.js';
-import { loadRegisteredDevices } from '../registry.js';
+import { loadRegisteredDevices, saveRegisteredDevices } from '../registry.js';
 import { arg, pointerStyleFromArgs } from './cli-args.js';
 import { CursorTracker, type PointerBorder } from './cursor-tracker.js';
-import { compareMove, compareReports, fitStartLoss, summarize, type GainComparison } from './gain-probe-analysis.js';
+import { compareMove, compareReports, fitStartLoss, gainCorrections, summarize, type GainComparison } from './gain-probe-analysis.js';
 import { DEFAULT_BLE_CALIBRATION, executePointerPlan, planPointerMove, resolveCalibration } from './pointer-planner.js';
 import { BleLinkError, openBleSerialLink } from './serial-link.js';
 
@@ -37,7 +43,10 @@ async function main(): Promise<void> {
     const udid = arg(args, '--udid') ?? process.env.IOS_UDID;
     if (!udid) throw new Error('no device: pass --udid <UDID> or set IOS_UDID');
     const devicesPath = path.resolve(arg(args, '--devices') ?? process.env.DEVICES_CONFIG_PATH ?? 'devices.json');
-    const entry = (await loadRegisteredDevices(devicesPath)).find((device) => device.udid === udid);
+    const devices = await loadRegisteredDevices(devicesPath);
+    const entry = devices.find((device) => device.udid === udid);
+    const write = args.includes('--write');
+    if (write && !entry) throw new Error(`--write: ${udid} is not in ${devicesPath}`);
     const port = arg(args, '--port') ?? entry?.bleSerialPort ?? process.env.BLE_SERIAL_PORT;
     const pointer = pointerStyleFromArgs(args) ?? entry?.blePointer;
     const border: PointerBorder | undefined = pointer?.border;
@@ -54,6 +63,9 @@ async function main(): Promise<void> {
     const tracker = new CursorTracker({ link, ...(pointer ? { radiusPt: pointer.radiusPt } : {}), ...(border ? { border } : {}) });
     const results: Record<string, unknown[]> = { pacing: [], angles: [], moves: [], rest: [] };
     const startedAt = performance.now();
+    let aborted: string | undefined;
+    const skipped: string[] = [];
+    let counters: Record<string, unknown> = {};
     try {
         const pong = await link.ping();
         if (!pong.ready) throw new Error('phone not ready (not connected or mouse not subscribed): check npm run ble:ping');
@@ -64,16 +76,18 @@ async function main(): Promise<void> {
             await delay(1000);
         }
         const before = await link.ping();
+        counters = { before };
 
         const nudge = async () => {
             await link.move(cal.minStep + 2, cal.minStep + 2);
             await link.move(-cal.minStep, -cal.minStep);
         };
-        /** The pointer's position; `nudged` when a wake nudge had to move it first (the sample is then discarded). */
+        /** The pointer's position; `nudged` when a wake nudge had to move it first (the sample is then discarded).
+         * Throws PointerLost after 6 looks (the caller skips the rest of its section). */
         const locate = async (label: string): Promise<Point & { nudged: boolean }> => {
             await delay(SETTLE_MS);
             let nudged = false;
-            for (let attempt = 0; attempt < 4; attempt += 1) {
+            for (let attempt = 0; attempt < 6; attempt += 1) {
                 const observation = await tracker.observe(await capture.grab());
                 if (observation.detection && observation.detection.confidence >= 0.7) {
                     return { x: observation.detection.x, y: observation.detection.y, nudged };
@@ -84,7 +98,21 @@ async function main(): Promise<void> {
                     await delay(800);
                 }
             }
-            throw new Error(`${label}: pointer not found (check --radius/--border, the DDI mount, the Home screen)`);
+            throw new PointerLost(`${label}: pointer not found (check --radius/--border, the DDI mount, the Home screen)`);
+        };
+        /** Run one section; a lost pointer skips the rest of it (re-found before the next section). */
+        const section = async (name: string, run: () => Promise<void>) => {
+            if (skip.has(name)) return;
+            try {
+                await run();
+            } catch (error) {
+                if (!(error instanceof PointerLost)) throw error;
+                console.log(`  ${name}: ${error.message}; skipping the rest of this section`);
+                skipped.push(`${name}: ${error.message}`);
+                tracker.reset();
+                at = await locate(`re-find after ${name}`);
+                tracker.predict(at);
+            }
         };
 
         await nudge();
@@ -129,7 +157,7 @@ async function main(): Promise<void> {
         const fmt = (c: GainComparison) => `ratio ${c.ratio.toFixed(3)} (${Math.hypot(c.perReport.x, c.perReport.y).toFixed(2)} vs ${Math.hypot(c.predicted.x, c.predicted.y).toFixed(2)} pt/report, perp ${c.perpendicularPt.toFixed(2)})`;
 
         // ---- pacing
-        if (!skip.has('pacing')) {
+        await section('pacing', async () => {
             console.log('\n== pacing: same report, different gaps (vertical, there and back)');
             await goTo({ x: 207, y: 448 });
             for (const s of [8, 16, 22].filter((v) => v <= cal.maxStep)) {
@@ -144,10 +172,10 @@ async function main(): Promise<void> {
                     }
                 }
             }
-        }
+        });
 
         // ---- angles
-        if (!skip.has('angles')) {
+        await section('angles', async () => {
             console.log('\n== angles: mixed reports, there and back');
             await goTo({ x: 207, y: 448 });
             const reports: Array<[number, number]> = [[8, 8], [12, 12], [16, 16], [8, 16], [16, 8], [8, 22], [22, 8], [12, 20], [20, 12]];
@@ -162,10 +190,10 @@ async function main(): Promise<void> {
                     console.log(`  (${sign * dx}, ${sign * dy}) x ${count}: ${fmt(c)}; ${cal.gainModel === 'vector' ? 'axis' : 'vector'} model ratio ${axisModel.ratio.toFixed(3)}`);
                 }
             }
-        }
+        });
 
         // ---- planner moves
-        if (!skip.has('moves')) {
+        await section('moves', async () => {
             console.log('\n== planner moves vs plan (3 rounds)');
             const legs: Array<[string, Point, Point]> = [
                 ['450 down', { x: 207, y: 220 }, { x: 207, y: 670 }],
@@ -176,7 +204,8 @@ async function main(): Promise<void> {
             for (let round = 1; round <= 3; round += 1) {
                 for (const [label, from, to] of legs) {
                     if (Math.hypot(at.x - from.x, at.y - from.y) > 3) await goTo(from);
-                    const plan = planPointerMove(at, to, cal, { random, reportIntervalMs: link.reportIntervalMs });
+                    // The pointer has been still for the frame (~1.4 s): plan from rest, as BleRemoteControl does.
+                    const plan = planPointerMove(at, to, cal, { random, reportIntervalMs: link.reportIntervalMs, fromRest: true });
                     const start = { ...at };
                     let ok = true;
                     try {
@@ -201,35 +230,39 @@ async function main(): Promise<void> {
                     console.log(`  ${round} ${label.padEnd(18)} ratio ${c.ratio.toFixed(3)} short ${c.shortfallPt.toFixed(1)} pt perp ${c.perpendicularPt.toFixed(1)} pt (${plan.reports.length} reports, mean ${meanSize.toFixed(1)} u, max ${Math.max(...sizes).toFixed(1)} u, ${meanDelay.toFixed(1)} ms apart)`);
                 }
             }
-        }
+        });
 
-        // ---- start loss after rest
-        if (!skip.has('rest')) {
-            console.log('\n== start loss: bursts of k reports after 1.5 s still');
+        // ---- rest bonus (there and back, so the pointer stays near the middle)
+        await section('rest', async () => {
+            console.log('\n== rest: bursts of k reports after 1.5 s still (model = no bonus)');
             await goTo({ x: 207, y: 448 });
             const s = Math.min(12, cal.maxStep);
-            for (const sign of [1, -1]) {
-                const samples: Array<{ k: number; alongPt: number }> = [];
-                for (const k of [1, 2, 4, 8, 1, 2, 4, 8]) {
+            const samples: Record<number, Array<{ k: number; alongPt: number }>> = { 1: [], [-1]: [] };
+            for (const k of [1, 2, 4, 8, 1, 2, 4, 8]) {
+                for (const sign of [1, -1]) {
                     await delay(1500);
                     const r = await burst(sign * s, 0, k, link.reportIntervalMs);
                     if (!r) continue;
                     const c = compareReports(cal, sign * s, 0, k, r.moved);
-                    const alongPt = c.ratio * Math.hypot(c.predicted.x, c.predicted.y) * k;
-                    samples.push({ k, alongPt });
-                    results.rest!.push({ s: sign * s, k, alongPt, predictedPt: Math.hypot(c.predicted.x, c.predicted.y) * k, ratio: c.ratio });
-                    console.log(`  (${sign * s}, 0) x ${k} after rest: moved ${alongPt.toFixed(2)} pt, model ${(Math.hypot(c.predicted.x, c.predicted.y) * k).toFixed(2)} pt (ratio ${c.ratio.toFixed(3)})`);
-                }
-                if (new Set(samples.map((x) => x.k)).size >= 2) {
-                    const fit = fitStartLoss(samples);
-                    results.rest!.push({ s: sign * s, fit });
-                    console.log(`  fit (${sign * s}, 0): ${fit.perReportPt.toFixed(2)} pt per report, start loss ${fit.lossPt.toFixed(2)} pt per burst`);
+                    const predictedPt = Math.hypot(c.predicted.x, c.predicted.y) * k;
+                    const alongPt = c.ratio * predictedPt;
+                    samples[sign]!.push({ k, alongPt });
+                    results.rest!.push({ s: sign * s, k, alongPt, predictedPt, bonusPt: alongPt - predictedPt, ratio: c.ratio });
+                    console.log(`  (${sign * s}, 0) x ${k} after rest: moved ${alongPt.toFixed(2)} pt, model ${predictedPt.toFixed(2)} pt (extra ${(alongPt - predictedPt).toFixed(2)} pt)`);
                 }
             }
-        }
+            for (const sign of [1, -1]) {
+                const list = samples[sign]!;
+                if (new Set(list.map((x) => x.k)).size < 2) continue;
+                const fit = fitStartLoss(list);
+                results.rest!.push({ s: sign * s, fit });
+                console.log(`  fit (${sign * s}, 0): ${fit.perReportPt.toFixed(2)} pt per report, ${(-fit.lossPt).toFixed(2)} pt extra per burst`);
+            }
+        });
 
         // ---- summary
         const after = await link.ping();
+        counters = { before, after };
         const ratio = (part: string, filter: (row: Record<string, unknown>) => boolean = () => true) =>
             summarize((results[part] as Array<Record<string, unknown>>).filter((row) => typeof row.ratio === 'number' && filter(row)).map((row) => row.ratio as number));
         const line = (label: string, s: ReturnType<typeof summarize>) =>
@@ -242,15 +275,33 @@ async function main(): Promise<void> {
         line('planner moves', ratio('moves'));
         line('rest bursts', ratio('rest'));
         console.log(`ESP32 counters: drops ${before.drops} -> ${after.drops}, notify retries ${before.notifyRetries} -> ${after.notifyRetries}; took ${((performance.now() - startedAt) / 1000).toFixed(0)} s`);
-        await writeFile(out, `${JSON.stringify({ udid, seed, calibration: cal, reportIntervalMs: link.reportIntervalMs, counters: { before, after }, results }, null, 2)}\n`);
-        console.log(`saved ${out}`);
+
+        const corrections = gainCorrections(cal, results.moves as never, results.rest as never);
+        results.corrections = [corrections];
+        console.log(`\nproposed: planGain ${corrections.planGain?.toFixed(3) ?? '— (need >= 4 planner moves)'}, restBonusPt ${corrections.restBonusPt?.toFixed(2) ?? '— (need >= 2 single-report rest bursts)'}`);
+        if (write) {
+            const target = devices.find((device) => device.udid === udid)!;
+            const updated = { ...cal, ...(target.bleCalibration ?? {}) };
+            if (corrections.planGain !== undefined) updated.planGain = Math.round(corrections.planGain * 1000) / 1000;
+            if (corrections.restBonusPt !== undefined) updated.restBonusPt = Math.round(corrections.restBonusPt * 100) / 100;
+            target.bleCalibration = updated;
+            await saveRegisteredDevices(devices, devicesPath);
+            console.log(`written to ${devicesPath}: ${JSON.stringify(updated)}`);
+        }
+    } catch (error) {
+        aborted = error instanceof Error ? error.message : String(error);
+        throw error;
     } finally {
         capture.close();
-        await link.close({ release: false }); // moves only: never send a button report
+        await link.close({ release: false }).catch(() => undefined); // moves only: never send a button report
+        await writeFile(out, `${JSON.stringify({ udid, seed, calibration: cal, reportIntervalMs: link.reportIntervalMs, counters, skipped, ...(aborted ? { aborted } : {}), results }, null, 2)}\n`);
+        console.log(`saved ${out}${aborted ? ' (partial: the run stopped early)' : ''}`);
     }
 }
 
 /** Points one report of vector length `units` moves under the calibration (for sizing bursts). */
+class PointerLost extends Error {}
+
 function reportLength(cal: ReturnType<typeof resolveCalibration>, units: number): number {
     return Math.max(1, cal.gainPerUnit * units - cal.offsetPt);
 }
