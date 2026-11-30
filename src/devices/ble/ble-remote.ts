@@ -86,6 +86,8 @@ import { BleLinkDownError, BleLinkError, BlePressUncertainError, openBleSerialLi
 
 /** The part of BleSerialLink the remote uses (a fake in tests). */
 export interface BleLink extends PointerLink {
+    /** Optional: send several move reports in one go, paced by the ESP32 (gapsMs[i] after report i). */
+    moveBatch?(reports: ReadonlyArray<{ dx: number; dy: number }>, gapsMs: ReadonlyArray<number>, options?: { releaseAfterMs?: number }): Promise<void>;
     buttonDown(): Promise<void>;
     buttonUp(): Promise<void>;
     preClickCheck(): Promise<boolean>;
@@ -160,6 +162,8 @@ export interface BleVerifyPolicy {
      * at 17 ms per report with the default 1.09 x 22 - 2.8 pt). Clamped to BLE_ACCELERATION_ONSET_UNITS (26):
      * iOS accelerates from ~28 units, where the model no longer predicts the drag. */
     dragMaxStep?: number;
+    /** Time between drag reports when the link batches them (ESP32-paced), ms. Default BLE_DRAG_BATCH_INTERVAL_MS. */
+    dragIntervalMs?: number;
 }
 
 export const DEFAULT_BLE_VERIFY_POLICY: BleVerifyPolicy = {
@@ -385,6 +389,9 @@ export const BLE_MAX_SWIPE_START_Y_PT = 600;
 
 /** iOS accelerates the pointer from about 28 units per report (11 Pro Max: 28u moved 32.4 pt, 30u 37.9 pt). */
 export const BLE_ACCELERATION_ONSET_UNITS = 26;
+
+/** Drag report spacing on a batching link: the 15 ms connection interval iOS grants (one report per event). */
+export const BLE_DRAG_BATCH_INTERVAL_MS = 15;
 
 function uniform(min: number, max: number, random: Random): number {
     return min + random() * (max - min);
@@ -1036,34 +1043,25 @@ export class BleRemoteControl implements RemoteControl {
             if (length < 0.5) {
                 if (total > 0) await this.sleep(total);
             } else {
-                const maxStep = Math.min(BLE_ACCELERATION_ONSET_UNITS, this.policy.dragMaxStep ?? this.calibration.maxStep);
-                const perTickPt = Math.max(1, reportDisplacement(this.calibration, maxStep, 0).x);
-                const interval = Math.max(1, link.reportIntervalMs);
-                const ticks = Math.max(1, Math.ceil(total / interval), Math.ceil(length / perTickPt));
-                const history: Array<{ dx: number; dy: number }> = [];
+                const batch = typeof link.moveBatch === 'function';
+                // A batching link is paced by the ESP32 (no USB round trip per report, no host throttling).
+                const interval = Math.max(1, batch ? (this.policy.dragIntervalMs ?? BLE_DRAG_BATCH_INTERVAL_MS) : link.reportIntervalMs);
+                const plan = this.planDragReports(frames, interval);
                 const dragStart = this.now();
-                const send = async (want: Point): Promise<boolean> => {
-                    let report = quantizeDragReport(this.calibration, want, maxStep);
-                    if (!report) return false;
-                    report = this.varyDragReport(report, want, history, maxStep);
-                    await link.move(report.dx, report.dy);
-                    history.push(report);
-                    const d = reportDisplacement(this.calibration, report.dx, report.dy);
-                    pred = { x: pred.x + d.x, y: pred.y + d.y };
-                    return true;
-                };
-                for (let k = 1; k <= ticks; k += 1) {
-                    const ideal = keyframeAt(frames, (k * total) / ticks);
-                    const sent = await send({ x: ideal.x - pred.x, y: ideal.y - pred.y });
-                    if (!sent) await this.sleep(interval);
+                if (batch) {
+                    // Release 0-5 ms after the last move: same connection event, so the lift-off keeps the speed.
+                    await link.moveBatch!(plan.reports, plan.gapsMs, { releaseAfterMs: uniform(0, 5, this.random) });
+                } else {
+                    for (const [i, r] of plan.reports.entries()) {
+                        await link.move(r.dx, r.dy);
+                        const extra = (plan.gapsMs[i] ?? 0) - link.reportIntervalMs;
+                        if (i < plan.reports.length - 1 && extra > 0) await this.sleep(extra);
+                    }
                 }
-                // Catch up the tail when reports were capped (a fast swipe) or rounded.
-                const end = frames.at(-1)!;
-                for (let extra = 0; extra < 6 && Math.hypot(end.x - pred.x, end.y - pred.y) > 2.5; extra += 1) {
-                    if (!(await send({ x: end.x - pred.x, y: end.y - pred.y }))) break;
-                }
+                pred = plan.end;
+                const reportCount = plan.reports.length;
                 this.tracker.predict(pred);
-                this.lastDrag = { plannedMs: total, reports: history.length, sentMs: this.now() - dragStart, lengthPt: length };
+                this.lastDrag = { plannedMs: total, reports: reportCount, sentMs: this.now() - dragStart, lengthPt: length };
                 this.lastReportAt = this.now();
                 this.uncertaintyPt += this.policy.dragDriftPerPt * length;
                 this.movesSinceSync += 1;
@@ -1072,6 +1070,59 @@ export class BleRemoteControl implements RemoteControl {
             await link.buttonUp();
         }
         await this.sleep(uniform(60, 100, this.random));
+    }
+
+    /**
+     * The reports of a drag along `frames` (t from 0), one per tick of >= intervalMs, each <= the linear maxStep.
+     * Built from the END backwards: the rounding remainder and the catch-up of capped reports land at the start of
+     * the drag, where a finger is slow anyway, so the drag ends on full-size reports and iOS sees a flick at the
+     * release (built forwards, the last report was a small remainder and the release speed fell to ~0.5 pt/ms).
+     * gapsMs[i] is the wait after report i.
+     */
+    planDragReports(frames: ReadonlyArray<Point & { t: number }>, intervalMs: number): { reports: Array<{ dx: number; dy: number }>; gapsMs: number[]; end: Point } {
+        const total = frames.at(-1)!.t;
+        const length = pathLength(frames);
+        const start = frames[0]!;
+        const end = frames.at(-1)!;
+        const maxStep = Math.min(BLE_ACCELERATION_ONSET_UNITS, this.policy.dragMaxStep ?? this.calibration.maxStep);
+        const perTickPt = Math.max(1, reportDisplacement(this.calibration, maxStep, 0).x);
+        const ticks = Math.max(1, Math.ceil(total / intervalMs), Math.ceil(length / perTickPt));
+        const tickMs = Math.max(intervalMs, total / ticks);
+        // Reverse walk: from the end point back to the start, at reverse times k * tickMs.
+        const reversed = frames.map((f) => ({ x: f.x, y: f.y, t: total - f.t })).reverse();
+        const history: Array<{ dx: number; dy: number }> = [];
+        const at: number[] = []; // forward send time of each (reverse-order) report
+        let pos = { x: end.x, y: end.y };
+        const step = (want: Point, forwardT: number): boolean => {
+            let report = quantizeDragReport(this.calibration, want, maxStep);
+            if (!report) return false;
+            report = this.varyDragReport(report, want, history, maxStep);
+            history.push(report);
+            at.push(forwardT);
+            const d = reportDisplacement(this.calibration, report.dx, report.dy);
+            pos = { x: pos.x + d.x, y: pos.y + d.y };
+            return true;
+        };
+        for (let k = 1; k <= ticks; k += 1) {
+            const ideal = keyframeAt(reversed, (k * total) / ticks);
+            // This reverse step is the forward report that arrives at the point of reverse time (k-1)*tick.
+            step({ x: ideal.x - pos.x, y: ideal.y - pos.y }, total - (k - 1) * tickMs);
+        }
+        for (let extra = 1; extra <= 6 && Math.hypot(start.x - pos.x, start.y - pos.y) > 2.5; extra += 1) {
+            if (!step({ x: start.x - pos.x, y: start.y - pos.y }, total - (ticks - 1 + extra) * tickMs)) break;
+        }
+        // Forward order: reverse the list and negate each report (it was walked end -> start).
+        const reports = history.reverse().map((r) => ({ dx: -r.dx, dy: -r.dy }));
+        const times = at.reverse();
+        const gapsMs = times.map((t, i) => (i < times.length - 1 ? Math.max(intervalMs, times[i + 1]! - t) : 0));
+        let x = start.x;
+        let y = start.y;
+        for (const r of reports) {
+            const d = reportDisplacement(this.calibration, r.dx, r.dy);
+            x += d.x;
+            y += d.y;
+        }
+        return { reports, gapsMs, end: { x, y } };
     }
 
     /** Stealth rules for drag reports: never 3 identical in a row, never 3 axis-only in a row. */

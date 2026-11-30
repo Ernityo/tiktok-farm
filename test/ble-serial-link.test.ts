@@ -58,7 +58,7 @@ class FakeEsp32 implements SerialTransport {
             if (line === 'p') {
                 replies = [this.pong()];
             } else {
-                if (run) this.execute(executed);
+                if (run) for (const cmd of executed.split(';')) this.execute(cmd);
                 replies = [`${this.connected ? '#ok' : '#ok nc'}|${executed}`];
             }
             this.emit(custom?.replies ?? replies);
@@ -353,4 +353,24 @@ test('a closed port is reopened during recovery', async () => {
     await link.close();
     assert.equal(esp.isOpen, false);
     assert.equal(esp.received.at(-1), 'b 0');
+});
+
+test('moveBatch sends a drag as ESP32-paced lines (echo-checked, split when long) and can end with the release', async () => {
+    const { esp, link } = await openLink();
+    await link.buttonDown();
+    const reports = Array.from({ length: 40 }, (_, i) => ({ dx: i % 2 ? 9 : 10, dy: -20 }));
+    const gaps = reports.map(() => 15);
+    await link.moveBatch(reports, gaps, { releaseAfterMs: 3 });
+    const lines = esp.received.filter((l) => l.startsWith('m '));
+    assert.ok(lines.length >= 2, 'a 40-report drag is split into several lines');
+    assert.ok(lines.every((l) => l.length <= 440), 'each line fits the firmware buffer');
+    const cmds = lines.join(';').split(';');
+    assert.equal(cmds.filter((c) => c.startsWith('m ')).length, 40);
+    assert.equal(cmds.filter((c) => c === 't 15').length, 39, 'a gap after every report but the last');
+    assert.deepEqual(cmds.slice(-2), ['t 3', 'b 0'], 'the release closes the last line');
+    assert.equal(esp.mask, 0);
+    assert.equal(esp.pressEdges, 1);
+    assert.deepEqual(esp.moved, { dx: 380, dy: -800 });
+    await link.buttonUp(); // still safe
+    assert.equal(esp.pressEdges, 1);
 });

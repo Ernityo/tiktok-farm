@@ -41,6 +41,7 @@ After flashing a firmware that changes the HID report map: on the iPhone, Settin
 | `b <mask>` | button mask (1 = left down, 0 = up) |
 | `w <n>` | scroll wheel -127..127 |
 | `t <ms>` | wait 0..5000 ms on the ESP32 |
+| `P <dBm>` | TX power -12..9 (3 dB steps) for advertising and the live connection, replies `#txpwr <dBm>` (not saved: back to -9 after a reboot) |
 | `F` | forget all bonds and advertise again, replies `#forgot` |
 | `p` | ping, replies `#pong ...` (below) |
 
@@ -54,6 +55,11 @@ After flashing a firmware that changes the HID report map: on the iPhone, Settin
 - Lines starting with `#` are replies or events: `#ready adv=<0|1> txpwr=<dBm>(<ok>)` at boot,
   `#disc <reason>`, `#adv <0|1>`. The ESP32 ignores input lines starting with `#`.
 - Opening the port with DTR on and RTS off does not reset the ESP32.
+- Drags go as one batched line (`m ..;t 15;m ..;...;t 3;b 0`), so the ESP32 paces them and the release goes out
+  in the same connection event as the last move (`BleSerialLink.moveBatch`). Sending one report per USB round
+  trip made iOS see swipes ~2-3x longer than planned, with no flick at the release (Farm Bench, 2026-11-30).
+- TX power: -9, +3 and +9 dBm gave the same swipe timing on Farm Bench (10 swipes each, phone ~20 cm away);
+  short stalls (50-150 ms) still show up now and then at any power. Default stays -9.
 
 ## One-time phone setup
 

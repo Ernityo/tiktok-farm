@@ -310,6 +310,45 @@ export class BleSerialLink {
         await this.report(`m ${clampUnit(dx)} ${clampUnit(dy)}`);
     }
 
+    /**
+     * Several move reports in one serial line ("m a b;t g;m c d;..."), paced by the ESP32 itself with `t` gaps,
+     * so USB round trips and host timer jitter never stretch a drag. gapsMs[i] is the wait after report i
+     * (the last one is not sent). Lines are split at ~MAX_BATCH_CHARS; each part is echo-checked like a report.
+     * `releaseAfterMs` set: the line ends with "t <ms>;b 0" (or just "b 0" at 0), so a flick's release reaches the
+     * phone in the same connection event as its last move instead of a USB round trip later (iOS then sees the
+     * release at full speed). buttonUp() afterwards is still safe (idempotent).
+     */
+    async moveBatch(reports: ReadonlyArray<{ dx: number; dy: number }>, gapsMs: ReadonlyArray<number>, options: { releaseAfterMs?: number } = {}): Promise<void> {
+        let parts: string[] = [];
+        let length = 0;
+        let sum = 0;
+        const flush = async () => {
+            if (parts.length === 0) return;
+            await this.report(parts.join(';'), sum);
+            parts = [];
+            length = 0;
+            sum = 0;
+        };
+        for (const [i, r] of reports.entries()) {
+            const cmds = [`m ${clampUnit(r.dx)} ${clampUnit(r.dy)}`];
+            const gap = i < reports.length - 1 ? Math.max(0, Math.round(gapsMs[i] ?? 0)) : 0;
+            if (gap > 0) cmds.push(`t ${Math.min(gap, 5000)}`);
+            const text = cmds.join(';');
+            if (length + text.length + 1 > MAX_BATCH_CHARS) await flush();
+            parts.push(text);
+            length += text.length + 1;
+            sum += gap;
+        }
+        if (options.releaseAfterMs !== undefined && this.button === 'down') {
+            const t = Math.max(0, Math.min(5000, Math.round(options.releaseAfterMs)));
+            const text = t > 0 ? `t ${t};b 0` : 'b 0';
+            if (length + text.length + 1 > MAX_BATCH_CHARS) await flush();
+            parts.push(text);
+            sum += t;
+        }
+        await flush();
+    }
+
     /** One wheel report [-127, 127]. */
     async wheel(n: number): Promise<void> {
         await this.report(`w ${clampUnit(n)}`);
@@ -522,12 +561,12 @@ export class BleSerialLink {
     }
 
     /** One HID report, host-paced, echo-verified, with the hold-aware recovery policy. */
-    private async report(line: string): Promise<void> {
+    private async report(line: string, extraTimeoutMs = 0): Promise<void> {
         const wait = this.lastReportAt + this.reportInterval - this.now();
         if (wait > 0) await this.sleep(wait);
         const epoch = this.epoch;
         try {
-            await this.sendVerified(line);
+            await this.sendVerified(line, extraTimeoutMs);
             this.lastReportAt = this.now();
             return;
         } catch (error) {
@@ -575,12 +614,12 @@ export class BleSerialLink {
     }
 
     /** Send one line and require "#ok|<line>" back. */
-    private async sendVerified(line: string): Promise<string> {
+    private async sendVerified(line: string, extraTimeoutMs = 0): Promise<string> {
         const started = this.now();
         await this.transport.write(`${line}\n`).catch((error: unknown) => {
             throw new CommandFault(`write failed: ${errorMessage(error)}`);
         });
-        const deadline = started + this.replyTimeoutMs;
+        const deadline = started + this.replyTimeoutMs + extraTimeoutMs;
         let reply: string | null = null;
         for (let strays = 0; strays <= 3; strays += 1) {
             const left = deadline - this.now();
@@ -616,6 +655,9 @@ export class BleSerialLink {
         }
     }
 }
+
+/** Longest batched line (the firmware's line buffer is 512 bytes; keep room for the echo prefix). */
+const MAX_BATCH_CHARS = 440;
 
 class SerialOpenError extends Error {}
 

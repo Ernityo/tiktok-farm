@@ -443,3 +443,18 @@ test('a tap or swipe released on the right rail glides back toward the middle; t
     ]);
     assert.equal(remote.stats.rests, 2, 'a swipe ending on the rail rests');
 });
+
+test('drag reports are built from the end: full-size reports at the release, the remainder at the start', () => {
+    const { remote } = rig();
+    const cal = resolveCalibration(DEFAULT_BLE_CALIBRATION);
+    // An accelerating flick: slow start, fast end (like the right-thumb profile), 230 pt up in 170 ms.
+    const frames = [0, 0.25, 0.5, 0.75, 1].map((u) => ({ x: 280 + 40 * u, y: 590 - 230 * u * u, t: 170 * u }));
+    const plan = remote.planDragReports(frames, 15);
+    const sizes = plan.reports.map((r) => Math.hypot(r.dx, r.dy));
+    assert.ok(sizes.every((s) => s <= cal.maxStep + 1e-9), 'linear range only');
+    assert.ok(sizes.at(-1)! >= cal.maxStep - 3 && sizes.at(-2)! >= cal.maxStep - 3, `ends on full-size reports (${sizes.map((s) => s.toFixed(0)).join(' ')})`);
+    assert.ok(Math.hypot(plan.end.x - 320, plan.end.y - 360) < 3, `lands at the end (${plan.end.x.toFixed(1)}, ${plan.end.y.toFixed(1)})`);
+    assert.equal(plan.gapsMs.length, plan.reports.length);
+    assert.equal(plan.gapsMs.at(-1), 0);
+    assert.ok(plan.gapsMs.slice(0, -1).every((g) => g >= 15));
+});

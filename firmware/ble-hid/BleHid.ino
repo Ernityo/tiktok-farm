@@ -15,6 +15,8 @@
 //   t <ms>                 sleep (for batched timing), 0..5000
 //   k <keycode> <mods>     press+release HID usage <keycode>            (USE_KEYBOARD)
 //   K <keycode> <mods>     press only (hold)       |  U   release all   (USE_KEYBOARD)
+//   P <dbm>                set BLE TX power (-12..9, 3 dB steps) for advertising and the live connection
+//                          -> "#txpwr <dbm now on the connection>"
 //   F                      delete all bonds, advertise again -> "#forgot"
 //   p                      ping -> "#pong <connected> <encrypted> <kbSub> <mouseSub> <dgtSub> <connIntervalMs>
 //                                         <notifyRetries> <drops> <bonds> <advertising>"
@@ -40,7 +42,17 @@
 // BLE TX power in dBm (ESP32 supports -12..+9 in 3 dB steps). The ESP32 sits right next to the phone,
 // so the default (+3 dBm) is far more than needed; -9 dBm keeps a solid link at ~1 m while cutting
 // RF congestion when several ESP32/phone pairs share a desk later.
-static const int8_t BLE_TX_POWER_DBM = -9;
+static int8_t txPowerDbm = -9;
+
+// Apply txPowerDbm to the default/advertising power and to every connection handle (NimBLE's setPower does not
+// touch a connection that is already up).
+void applyTxPower() {
+  NimBLEDevice::setPower(txPowerDbm);
+  esp_power_level_t lvl = (esp_power_level_t)constrain((txPowerDbm + 12) / 3, 0, 7);
+  for (int h = ESP_BLE_PWR_TYPE_CONN_HDL0; h <= ESP_BLE_PWR_TYPE_CONN_HDL8; h++) esp_ble_tx_power_set((esp_ble_power_type_t)h, lvl);
+}
+
+int connTxPowerDbm() { return esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_CONN_HDL0) * 3 - 12; }
 
 static const uint8_t REPORT_MAP[] = {
 #if USE_MOUSE
@@ -80,6 +92,7 @@ class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
     connected = true;
     connIntervalUnits = info.getConnInterval();
+    applyTxPower();
     // fast connection interval for low latency (units of 1.25 ms): 7.5–15 ms
     s->updateConnParams(info.getConnHandle(), 6, 12, 0, 200);
   }
@@ -137,7 +150,8 @@ void setup() {
   Serial.setRxBufferSize(1024);
   Serial.begin(460800);
   NimBLEDevice::init("RB HID");
-  bool pwrOk = NimBLEDevice::setPower(BLE_TX_POWER_DBM);  // adv + scan + connections
+  applyTxPower();
+  bool pwrOk = true;
   NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, secure connections
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
 
@@ -187,6 +201,8 @@ bool runOne(char* c) {
     case 'U': releaseKeys(); return true;
 #endif
     case 't': if (sscanf(c + 1, "%d", &a) == 1) { delay(constrain(a, 0, 5000)); return true; } break;
+    case 'P': if (sscanf(c + 1, "%d", &a) == 1) { txPowerDbm = constrain(a, -12, 9); applyTxPower();
+                Serial.printf("#txpwr %d\n", connTxPowerDbm()); return false; } break;
     case 'F': NimBLEDevice::deleteAllBonds(); Serial.println("#forgot"); NimBLEDevice::startAdvertising(); return false;
     case 'p': Serial.printf("#pong %d %d %d %d %d %u %lu %lu %d %d\n", connected, encrypted, kbSub, mouseSub,
                             0 /* dgtSub: no digitizer */,
