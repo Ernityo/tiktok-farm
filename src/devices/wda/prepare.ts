@@ -63,7 +63,10 @@ await Promise.all([
 const touchCommands = await readFile(touchCommandsPath, 'utf8');
 const runnerInfoPlist = await readFile(runnerInfoPlistPath, 'utf8');
 if (touchCommands.includes('FBImportMedia') && runnerInfoPlist.includes('NSPhotoLibraryAddUsageDescription')) {
-    console.log('WDA absolute-touch and Photos-import patch is already applied');
+    if (!touchCommands.includes('FBApplyLastEventPressure')) {
+        throw new Error('WDA source in .appium2 has an older absolute-touch patch without pressure shaping; run `npm run wda:fetch-source` then re-run `npm run wda:prepare`.');
+    }
+    console.log('WDA absolute-touch, pressure-shaping, and Photos-import patch is already applied');
 } else {
     await run('/usr/bin/patch', ['-p0', '-i', patchPath], { cwd: workspaceRoot });
     console.log('Applied WDA absolute-touch patch');

@@ -611,6 +611,7 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
         mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
         passcode: device.passcode ?? process.env.IOS_PASSCODE,
         passcodeKeypadLayout: coordinates.passcodeKeypad,
+        captureSource: device.captureSource,
     });
     // Before anything reaches the phone: the WDA on this port must be the one
     // wda-service launched on this device (not another project's forward).
@@ -620,12 +621,14 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
     const app = await openAppSession(remoteControl, device.udid, bundleId, { launch });
     let mjpegRestore: Record<string, unknown> | undefined;
     try {
-        mjpegRestore = await currentMjpegSettings(app);
-        // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
-        // (captureScreen checks every frame's size anyway, and falls back to /screenshot.)
-        await remoteControl.setSessionSettings(app.sessionId, {
-            mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE,
-        });
+        if (remoteControl.captureSource !== 'dvt') {
+            mjpegRestore = await currentMjpegSettings(app);
+            // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
+            // (captureScreen checks every frame's size anyway, and falls back to lossless screenshot.)
+            await remoteControl.setSessionSettings(app.sessionId, {
+                mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE,
+            });
+        }
         if (launch) await sleep(appLaunchSettleMs()); // let a launch ad settle
         // From /wda/screen, not the app's window rect: looking up the app
         // element hangs on TikTok's constantly updating feed.
@@ -671,6 +674,7 @@ export async function disconnectApp(context: Pick<AppContext, 'app' | 'mjpegRest
         });
     }
     await app.close().catch(() => undefined);
+    app.remote.close();
 }
 
 export class AgentSession {

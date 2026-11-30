@@ -64,11 +64,6 @@ export class WdaAppSession {
         return this.remote.activateApp(this.udid, this.bundleId, this.sessionId);
     }
 
-    /** Types into the focused field with XCTest's keyboard input (see WdaRemoteControl.typeKeys). */
-    typeKeys(text: string): Promise<void> {
-        return this.remote.typeKeys(this.udid, text, { sessionId: this.sessionId });
-    }
-
     /** Ends the session (once); WDA closes the app when the session was opened with terminateOnClose. */
     async close(): Promise<void> {
         if (this.closed) return;

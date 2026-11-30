@@ -1,6 +1,6 @@
 --- .appium2/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgentLib/Commands/FBTouchActionCommands.m
 +++ .appium2/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgentLib/Commands/FBTouchActionCommands.m
-@@ -157,6 +157,55 @@
+@@ -213,6 +213,63 @@
    return [FBXCTestDaemonsProxy synthesizeEventWithRecord:record error:error];
  }
  
@@ -28,9 +28,17 @@
 +      hasPoint = YES;
 +      if (nil != eventPath) {
 +        [eventPath moveToPoint:point atOffset:offset];
++        FBApplyLastEventPressure(eventPath, [[item objectForKey:@"pressure"] doubleValue]);
 +      }
 +    } else if ([type isEqualToString:@"pointerDown"] && hasPoint && nil == eventPath) {
 +      eventPath = [[XCPointerEventPath alloc] initForTouchAtPoint:point offset:offset];
++      double pressure = [[item objectForKey:@"pressure"] doubleValue];
++      if (pressure > 0) {
++        if ([eventPath respondsToSelector:@selector(pressDownWithPressure:atOffset:)]) {
++          [eventPath pressDownWithPressure:pressure atOffset:offset];
++        }
++        FBApplyLastEventPressure(eventPath, pressure);
++      }
 +    } else if ([type isEqualToString:@"pointerUp"] && nil != eventPath) {
 +      [eventPath liftUpAtOffset:offset];
 +      [paths addObject:eventPath];
@@ -56,7 +64,7 @@
  @implementation FBTouchActionCommands
  
  #pragma mark - <FBCommandHandler>
-@@ -166,6 +215,7 @@
+@@ -222,6 +279,7 @@
    return
    @[
      [[FBRoute POST:@"/wda/absolute-actions"].withoutSession respondWithTarget:self action:@selector(handlePerformW3CTouchActions:)],
@@ -64,7 +72,7 @@
      [[FBRoute POST:@"/wda/import-media"].withoutSession respondWithTarget:self action:@selector(handleImportMedia:)],
      [[FBRoute POST:@"/actions"] respondWithTarget:self action:@selector(handlePerformW3CTouchActions:)],
    ];
-@@ -184,6 +234,21 @@
+@@ -240,6 +298,21 @@
    return FBResponseWithObject(@{ @"localIdentifier": identifier, @"assetCount": @(assetCount) });
  }
  

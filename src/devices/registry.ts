@@ -14,6 +14,8 @@ export interface RegisteredDevice {
     wdaRemotePort?: number;
     /** MJPEG port inside the phone (MJPEG_SERVER_PORT); defaults to MJPEG_REMOTE_PORT or 9100. */
     mjpegRemotePort?: number;
+    /** Screen capture mode: 'auto' (MJPEG + lossless fallback) or 'dvt' (CoreDevice/DVT only, skipping MJPEG). */
+    captureSource?: 'auto' | 'dvt';
     /** Device unlock passcode. Lives here (devices.json is 0600 and git-ignored), never in an API response. */
     passcode?: string;
     /** Per-device single-tap coordinate overrides, hand-edited in devices.json; merged over the profile by resolveDeviceCoordinates. */

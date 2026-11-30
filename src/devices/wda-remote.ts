@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs';
+
 import { coordinatesForProfile } from './coordinates.js';
+import { defaultPymobiledevice3Python } from './dvt-capture.js';
 import { humanSwipe, humanTap, pathFromActions, type PointerAction, type Random } from './humanize.js';
-import { ScreenCapture } from './screen-capture.js';
+import { ScreenCapture, type DvtOption, type ScreenCaptureSource } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
 
@@ -91,6 +94,7 @@ interface W3cActionItem {
     y?: number;
     origin?: 'viewport';
     button?: number;
+    pressure?: number;
 }
 
 interface W3cPointerSource {
@@ -164,6 +168,28 @@ async function readFirstJpeg(reader: ReadableStreamDefaultReader<Uint8Array>): P
     }
 }
 
+function resolveCaptureSource(explicit?: ScreenCaptureSource): ScreenCaptureSource {
+    if (explicit) return explicit;
+    return process.env.CAPTURE_SOURCE?.trim().toLowerCase() === 'dvt' ? 'dvt' : 'auto';
+}
+
+function resolveDvtOption(
+    explicit: DvtOption | boolean | undefined,
+    captureSource: ScreenCaptureSource,
+    usingDefaultFetch: boolean,
+): DvtOption | undefined {
+    if (explicit === false) return undefined;
+    if (explicit === true) return {};
+    if (explicit !== undefined) return explicit;
+    if (captureSource === 'dvt') return {};
+    const env = process.env.DVT_SCREENSHOTS?.trim().toLowerCase();
+    if (env === '0' || env === 'false' || env === 'off') return undefined;
+    if (env === '1' || env === 'true' || env === 'on') return {};
+    // In live runs (real fetch, not a unit-test mock), route lossless screenshots
+    // through CoreDevice/DVT whenever pymobiledevice3's interpreter is installed.
+    return usingDefaultFetch && existsSync(defaultPymobiledevice3Python()) ? {} : undefined;
+}
+
 export class WdaRemoteControl {
     readonly wdaUrl: string;
     readonly mjpegUrl: string;
@@ -172,6 +198,8 @@ export class WdaRemoteControl {
     readonly timeoutMs: number;
     readonly passcode: string | undefined;
     readonly passcodeKeypadLayout: PasscodeKeypadLayout;
+    readonly captureSource: ScreenCaptureSource;
+    private readonly dvtOption: DvtOption | undefined;
     private cachedScreenInfo: ScreenInfo | undefined;
 
     constructor({
@@ -182,6 +210,8 @@ export class WdaRemoteControl {
         timeoutMs = DEFAULT_TIMEOUT_MS,
         passcode = process.env.IOS_PASSCODE,
         passcodeKeypadLayout = coordinatesForProfile().passcodeKeypad,
+        captureSource,
+        dvt,
     }: {
         wdaUrl?: string;
         mjpegUrl?: string;
@@ -190,6 +220,8 @@ export class WdaRemoteControl {
         timeoutMs?: number;
         passcode?: string;
         passcodeKeypadLayout?: PasscodeKeypadLayout;
+        captureSource?: ScreenCaptureSource;
+        dvt?: DvtOption | boolean;
     } = {}) {
         this.wdaUrl = wdaUrl.replace(/\/$/, '');
         this.mjpegUrl = mjpegUrl.replace(/\/$/, '');
@@ -198,6 +230,8 @@ export class WdaRemoteControl {
         this.timeoutMs = timeoutMs;
         this.passcode = passcode;
         this.passcodeKeypadLayout = passcodeKeypadLayout;
+        this.captureSource = resolveCaptureSource(captureSource);
+        this.dvtOption = resolveDvtOption(dvt, this.captureSource, fetchImpl === fetch);
     }
 
     assertTarget(udid: string): void {
@@ -232,8 +266,9 @@ export class WdaRemoteControl {
         return response;
     }
 
-    async getScreenInfo(udid: string): Promise<ScreenInfo> {
+    async getScreenInfo(udid: string, options: { force?: boolean } = {}): Promise<ScreenInfo> {
         this.assertTarget(udid);
+        if (this.cachedScreenInfo && !options.force) return this.cachedScreenInfo;
         const response = await this.request('/wda/screen');
         const payload = await response.json() as WdaPayload<ScreenInfo>;
         this.cachedScreenInfo = payload.value;
@@ -283,15 +318,39 @@ export class WdaRemoteControl {
 
     private screenCapture: ScreenCapture | undefined;
 
+    private ensureScreenCapture(udid: string): ScreenCapture {
+        this.screenCapture ??= new ScreenCapture(this, udid, {
+            source: this.captureSource,
+            dvt: this.dvtOption,
+        });
+        return this.screenCapture;
+    }
+
     /**
-     * The screen now, full resolution: one MJPEG frame (JPEG), or /screenshot
-     * (PNG) when the stream fails or isn't full-res (screen-capture.ts). Use
-     * this to read the screen; getScreenshot only where lossless pixels matter.
+     * The screen now, full resolution: in 'auto' mode one MJPEG frame (JPEG)
+     * with lossless fallback (DVT when enabled, else WDA /screenshot); in
+     * 'dvt' mode always a lossless PNG over CoreDevice/DVT.
      */
     captureScreen(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        this.screenCapture ??= new ScreenCapture(this, udid);
-        return this.screenCapture.grab();
+        return this.ensureScreenCapture(udid).grab();
+    }
+
+    /**
+     * Full-resolution lossless PNG: routes through CoreDevice/DVT when enabled,
+     * otherwise WDA /screenshot. Used where lossless pixels matter (e.g.
+     * on-screen keyboard matching).
+     */
+    getLosslessScreenshot(udid: string): Promise<Buffer> {
+        this.assertTarget(udid);
+        if (!this.dvtOption) return this.getScreenshot(udid);
+        return this.ensureScreenCapture(udid).grabLossless();
+    }
+
+    /** Release any background helpers (such as the persistent DVT screenshot process). */
+    close(): void {
+        this.screenCapture?.close();
+        this.screenCapture = undefined;
     }
 
     async getMjpegStream(udid: string, signal?: AbortSignal): Promise<Response> {
@@ -512,18 +571,6 @@ export class WdaRemoteControl {
         await this.inSession(options.sessionId, (sessionId) => this.postJson(`/session/${sessionId}/url`, body));
     }
 
-    /**
-     * Types `text` into the focused field with XCTest's keyboard input
-     * (POST /session/:id/wda/keys), at the session's maxTypingFrequency
-     * (keys per minute) unless `frequency` is given. It does not tap keys
-     * like typeText does: use it only where the text is pasted-like anyway.
-     */
-    async typeKeys(udid: string, text: string, options: { frequency?: number; sessionId?: string } = {}): Promise<void> {
-        this.assertTarget(udid);
-        const body = { value: Array.from(text), ...(options.frequency ? { frequency: options.frequency } : {}) };
-        await this.inSession(options.sessionId, (sessionId) => this.postJson(`/session/${sessionId}/wda/keys`, body));
-    }
-
     private async appCommand(udid: string, command: 'launch' | 'activate' | 'terminate' | 'state', bundleId: string, sessionId?: string): Promise<unknown> {
         this.assertTarget(udid);
         if (!bundleId) throw new RemoteDeviceError('A bundle id is required');
@@ -588,8 +635,8 @@ export class WdaRemoteControl {
         try {
             const { scale } = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
             const keyboard = new ScreenKeyboard({
-                // /screenshot, not captureScreen: keys must match the PNG references exactly, and JPEG artefacts would break that.
-                screenshot: () => this.getScreenshot(udid),
+                // Lossless PNG (CoreDevice/DVT when enabled, else WDA /screenshot): keys must match PNG references without JPEG artefacts.
+                screenshot: () => this.getLosslessScreenshot(udid),
                 scale,
                 perform: (actions) => this.performPointerActions(actions),
                 performSequence: (actions) => this.performKeySequence(actions),

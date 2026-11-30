@@ -11,8 +11,8 @@ export interface Point { x: number; y: number }
 
 /** One W3C pointer action, as played by WDA's /wda/absolute-actions route. */
 export type PointerAction =
-    | { type: 'pointerMove'; duration: number; x: number; y: number }
-    | { type: 'pointerDown'; button: 0 }
+    | { type: 'pointerMove'; duration: number; x: number; y: number; pressure?: number }
+    | { type: 'pointerDown'; button: 0; pressure?: number }
     | { type: 'pointerUp'; button: 0 }
     | { type: 'pause'; duration: number };
 
@@ -68,6 +68,37 @@ export function tapHoldMs(random: Random = Math.random): number {
     return Math.round(frames * FRAME_MS);
 }
 
+function roundPressure(value: number): number {
+    return Math.round(clamp(value, 0.15, 0.85) * 1000) / 1000;
+}
+
+/** Realistic touch-down force for a tap (0..1 scale, ~0.36 typical). */
+export function tapPressure(random: Random = Math.random): number {
+    return roundPressure(clamp(0.36 + gaussian(random) * 0.07, 0.22, 0.55));
+}
+
+/**
+ * Per-sample pressure curve for a swipe (`segments + 1` values: touch-down plus
+ * each move segment). Ramps up from a lighter initial contact, wanders gently
+ * through the middle of the flick, and eases slightly before lift-off.
+ */
+export function swipePressures(segments: number, random: Random = Math.random): number[] {
+    const start = uniform(0.22, 0.34, random);
+    const peak = uniform(0.42, 0.68, random);
+    const end = uniform(0.20, 0.36, random);
+    const values: number[] = [];
+    for (let i = 0; i <= segments; i += 1) {
+        const t = segments > 0 ? i / segments : 0;
+        // Asymmetric envelope: rise quickly over the first ~35%, cruise, taper near lift.
+        const base = t < 0.35
+            ? start + (peak - start) * Math.sin((t / 0.35) * (Math.PI / 2))
+            : peak - (peak - end) * Math.pow((t - 0.35) / 0.65, 1.4);
+        const wander = i === 0 ? 0 : gaussian(random) * 0.025;
+        values.push(roundPressure(base + wander));
+    }
+    return values;
+}
+
 /**
  * A tap that lands slightly off-target and is held for a variable time. The
  * finger stays still while it is down: measured on a real thumb, it almost
@@ -77,7 +108,7 @@ export function humanTap(target: Point, options: TapOptions = {}, random: Random
     const point = jitterPoint(target, options.radius ?? 4, random);
     const actions: PointerAction[] = [
         { type: 'pointerMove', duration: 0, x: point.x, y: point.y },
-        { type: 'pointerDown', button: 0 },
+        { type: 'pointerDown', button: 0, pressure: tapPressure(random) },
         { type: 'pause', duration: tapHoldMs(random) },
         { type: 'pointerUp', button: 0 },
     ];
@@ -166,11 +197,12 @@ export function humanSwipe(
     };
 
     const segments = 6 + Math.floor(random() * 5); // 6–10
+    const pressures = swipePressures(segments, random);
     const randomTouchDown = Math.round(clamp(80 + gaussian(random) * 30, 30, 160));
     const touchDownMs = options.touchDownMs !== undefined ? Math.round(options.touchDownMs) : randomTouchDown;
     const actions: PointerAction[] = [
         { type: 'pointerMove', duration: 0, x: start.x, y: start.y },
-        { type: 'pointerDown', button: 0 },
+        { type: 'pointerDown', button: 0, pressure: pressures[0] },
         { type: 'pause', duration: touchDownMs },
     ];
     let elapsed = 0;
@@ -178,7 +210,13 @@ export function humanSwipe(
         const t = i / segments;
         const segmentEnd = Math.round(totalMs * t);
         const point = i === segments ? end : quadraticBezier(start, control, end, swipeProgress(t));
-        actions.push({ type: 'pointerMove', duration: segmentEnd - elapsed, x: Math.round(point.x), y: Math.round(point.y) });
+        actions.push({
+            type: 'pointerMove',
+            duration: segmentEnd - elapsed,
+            x: Math.round(point.x),
+            y: Math.round(point.y),
+            pressure: pressures[i],
+        });
         elapsed = segmentEnd;
     }
     actions.push({ type: 'pointerUp', button: 0 });

@@ -137,12 +137,16 @@ async function chooseRecentMedia(
     await delay(3000);
 }
 
-async function addCaption(app: WdaAppSession, touch: PhoneTouch, coordinates: TikTokCoordinates['tiktok'], caption?: string): Promise<void> {
+async function addCaption(
+    remote: WdaRemoteControl,
+    udid: string,
+    touch: PhoneTouch,
+    coordinates: TikTokCoordinates['tiktok'],
+    caption?: string,
+): Promise<void> {
     if (!caption) return;
-    await tapCoordinate(touch, coordinates.caption.x, coordinates.caption.y, 'caption');
-    // XCTest keyboard input into the focused field (WDA's /wda/keys, as Appium's /keys did).
-    await app.typeKeys(caption).catch((error: unknown) => {
-        throw new Error(`WDA could not type the caption: ${error instanceof Error ? error.message : String(error)}`);
+    await remote.typeText(udid, caption, { field: coordinates.caption }).catch((error: unknown) => {
+        throw new Error(`Could not type the caption: ${error instanceof Error ? error.message : String(error)}`);
     });
     await delay(500);
     // On this TikTok screen, Back dismisses the keyboard without leaving the form.
@@ -179,6 +183,7 @@ if (switchAccountName && !allowedAccounts.includes(switchAccountName)) {
 const deviceRemote = new WdaRemoteControl({
     deviceUdid: manifest.device.udid,
     passcodeKeypadLayout: coordinates.passcodeKeypad,
+    captureSource: registeredDevice?.captureSource,
 });
 console.log('Checking device lock state');
 await deviceRemote.unlock(manifest.device.udid);
@@ -230,7 +235,7 @@ if (!reachedCaptionScreen || !app) {
 
 const formTouch = deviceRemote.touch(manifest.device.udid);
 try {
-    await addCaption(app, formTouch, tiktokCoordinates, manifest.caption);
+    await addCaption(deviceRemote, manifest.device.udid, formTouch, tiktokCoordinates, manifest.caption);
     if (manifest.destination === 'publish') {
         await tapCoordinate(formTouch, tiktokCoordinates.finish.x, tiktokCoordinates.finish.y, 'Post');
         console.log('TikTok post submitted');
@@ -244,4 +249,5 @@ try {
     }
 } finally {
     await app.close();
+    deviceRemote.close();
 }

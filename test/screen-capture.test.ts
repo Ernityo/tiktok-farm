@@ -220,3 +220,29 @@ test('DvtFrameSource deduplicates concurrent starts and restarts once after a gr
     assert.equal(closes, 2);
     await assert.rejects(() => source.getScreenshot('udid-1'), /closed/);
 });
+
+test('WdaRemoteControl routes lossless screenshots and captureSource=dvt through DVT without WDA /screenshot', async () => {
+    const dvtPng = await png();
+    let dvtGrabs = 0;
+    let dvtCloses = 0;
+    const remote = new WdaRemoteControl({
+        deviceUdid: 'udid-1',
+        wdaUrl: 'http://wda.test',
+        mjpegUrl: 'http://mjpeg.test',
+        captureSource: 'dvt',
+        dvt: {
+            start: async () => ({
+                grab: async () => { dvtGrabs += 1; return dvtPng; },
+                close: () => { dvtCloses += 1; },
+            }),
+        },
+        fetchImpl: (async (url: string) => {
+            throw new Error(`WDA must not be called for DVT capture (${url})`);
+        }) as typeof fetch,
+    });
+    assert.deepEqual(await remote.captureScreen('udid-1'), dvtPng);
+    assert.deepEqual(await remote.getLosslessScreenshot('udid-1'), dvtPng);
+    remote.close();
+    assert.equal(dvtGrabs, 2);
+    assert.equal(dvtCloses, 1);
+});

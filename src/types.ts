@@ -18,6 +18,8 @@ export interface RegisteredDevice extends DeviceIdentity {
     mjpegRemotePort?: number;
     /** Compiled tap-layout key; canonical here, not in pluginData. */
     coordinateProfile?: string;
+    /** Screen capture mode: 'auto' (MJPEG + DVT/WDA lossless fallback) or 'dvt' (CoreDevice/DVT only, no MJPEG). */
+    captureSource?: 'auto' | 'dvt';
     passcode?: string;
     coordinates?: Record<string, { x: number; y: number }>;
     disabled?: boolean;

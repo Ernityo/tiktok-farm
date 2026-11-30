@@ -107,13 +107,6 @@ test('openUrl sends the deep link, with the app when given', async () => {
     assert.deepEqual(sent[2]!.body, { url: 'https://example.com/a' });
 });
 
-test('typeKeys sends one character per item to /wda/keys', async () => {
-    const { remote, sent } = fakeWda();
-    await remote.typeKeys('udid-1', 'hé 👋', { sessionId: 'MINE' });
-    assert.deepEqual(calls(sent), ['POST /session/MINE/wda/keys']);
-    assert.deepEqual(sent[0]!.body, { value: ['h', 'é', ' ', '👋'] });
-});
-
 test('createSession wraps WDA capabilities and deleteSession deletes by id', async () => {
     const { remote, sent } = fakeWda();
     assert.equal(await remote.createSession({ bundleId: 'com.example.app' }), 'NEW');
@@ -180,12 +173,11 @@ test('openAppSession opens the app session, makes the app the default, and close
     assert.equal(app.sessionId, 'NEW');
     assert.equal(app.bundleId, 'com.zhiliaoapp.musically');
     await app.activate();
-    await app.typeKeys('hi');
     await app.close();
     await app.close();
     assert.deepEqual(calls(sent), [
         'POST /session', 'POST /session/NEW/appium/settings',
-        'POST /session/NEW/wda/apps/activate', 'POST /session/NEW/wda/keys',
+        'POST /session/NEW/wda/apps/activate',
         'DELETE /session/NEW',
     ]);
     assert.deepEqual(sent[0]!.body, {
@@ -258,4 +250,41 @@ test('nothing in src/ uses Appium or webdriverio', async () => {
     assert.equal(manifest.dependencies.webdriverio, undefined, 'webdriverio is not a dependency');
     assert.equal(manifest.scripts.appium, undefined, 'no npm run appium');
     assert.doesNotMatch(manifest.scripts['start:all'] ?? '', /appium/);
+});
+
+test('getScreenInfo caches screen dimensions after the first /wda/screen call', async () => {
+    const info = { screenSize: { width: 414, height: 896 }, scale: 2 };
+    const { remote, sent } = fakeWda({
+        answer: ({ path }) => path === '/wda/screen' ? Response.json({ value: info }) : undefined,
+    });
+    assert.deepEqual(await remote.getScreenInfo('udid-1'), info);
+    assert.deepEqual(await remote.getScreenInfo('udid-1'), info);
+    assert.deepEqual(calls(sent), ['GET /wda/screen']);
+    assert.deepEqual(await remote.getScreenInfo('udid-1', { force: true }), info);
+    assert.deepEqual(calls(sent), ['GET /wda/screen', 'GET /wda/screen']);
+});
+
+test('nothing in src/ calls /wda/keys, typeKeys, or WDA AX tree endpoints', async () => {
+    const ROOT = fileURLToPath(new URL('../', import.meta.url));
+    async function files(directory: string): Promise<string[]> {
+        const entries = await readdir(directory, { withFileTypes: true });
+        const nested = await Promise.all(entries.map((entry) => {
+            const full = path.join(directory, entry.name);
+            if (entry.isDirectory()) return files(full);
+            return Promise.resolve(/\.(ts|js)$/.test(entry.name) ? [full] : []);
+        }));
+        return nested.flat();
+    }
+    const offenders: string[] = [];
+    const forbidden = /\btypeKeys\b|\/wda\/keys|\/wda\/activeAppInfo|\/window\/size|\/elements?\b|\/source\b/;
+    for (const file of await files(path.join(ROOT, 'src'))) {
+        const lines = (await readFile(file, 'utf8')).split('\n');
+        lines.forEach((line, index) => {
+            if (/^\s*(\/\/|\*)/.test(line)) return;
+            if (forbidden.test(line)) {
+                offenders.push(`${path.relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
+            }
+        });
+    }
+    assert.deepEqual(offenders, []);
 });

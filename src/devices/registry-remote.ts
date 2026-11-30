@@ -20,6 +20,7 @@ export class RegistryWdaRemoteControl implements RemoteControl {
 
     /** Forget the cached client so the next call rebuilds it from devices.json (passcode, ports, profile). */
     forget(udid: string): void {
+        this.controls.get(udid)?.close();
         this.controls.delete(udid);
         this.verifiedAt.delete(udid);
     }
@@ -49,6 +50,7 @@ export class RegistryWdaRemoteControl implements RemoteControl {
             deviceUdid: udid,
             passcode: device.passcode ?? await passcodeForDevice(udid),
             passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad,
+            captureSource: device.captureSource,
             wdaUrl: `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
             mjpegUrl: `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
         });

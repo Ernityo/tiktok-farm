@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { FRAME_MS, humanSwipe, humanTap, jitterPoint, pathFromActions, type PointerAction } from '../src/devices/humanize.js';
+import {
+    FRAME_MS,
+    humanSwipe,
+    humanTap,
+    jitterPoint,
+    pathFromActions,
+    swipePressures,
+    tapPressure,
+    type PointerAction,
+} from '../src/devices/humanize.js';
 import { planTouchGesture } from '../src/devices/wda-remote.js';
 
 // Small deterministic PRNG so failures are reproducible.
@@ -83,6 +92,34 @@ test('humanSwipe varies endpoints, duration and path, within bounds', () => {
     }
     assert.ok(durations.size > 50);
     assert.ok(curved > 100, `curved ${curved}`);
+});
+
+test('humanTap and humanSwipe attach varying pressure profiles', () => {
+    const random = seeded(42);
+    const tapPressures = new Set<number>();
+    for (let i = 0; i < 100; i += 1) {
+        const { actions } = humanTap({ x: 100, y: 200 }, {}, random);
+        const down = actions.find((a) => a.type === 'pointerDown');
+        assert.ok(down && down.type === 'pointerDown' && typeof down.pressure === 'number');
+        assert.ok(down.pressure >= 0.22 && down.pressure <= 0.55, `tap pressure ${down.pressure}`);
+        tapPressures.add(down.pressure);
+    }
+    assert.ok(tapPressures.size > 20, 'tap pressures vary');
+
+    const swipe = humanSwipe({ x: 200, y: 650 }, { x: 200, y: 200 }, 380, {}, random);
+    const down = swipe.actions.find((a) => a.type === 'pointerDown');
+    const dragMoves = swipe.actions.filter((a) => a.type === 'pointerMove').slice(1);
+    assert.ok(down && down.type === 'pointerDown' && typeof down.pressure === 'number');
+    assert.ok(dragMoves.length >= 6);
+    const series = [down.pressure, ...dragMoves.map((m) => (m.type === 'pointerMove' ? m.pressure : undefined))];
+    assert.ok(series.every((p): p is number => typeof p === 'number' && p >= 0.15 && p <= 0.85));
+    assert.ok(new Set(series).size >= 4, 'swipe pressure varies across samples');
+
+    // Direct helper sanity check: ramp up above start pressure then taper toward end.
+    const curve = swipePressures(8, seeded(7));
+    assert.equal(curve.length, 9);
+    assert.ok(Math.max(...curve) > curve[0]!);
+    assert.ok(tapPressure(seeded(9)) >= 0.22);
 });
 
 test('pathFromActions tracks the finger from touch-down to lift-off', () => {

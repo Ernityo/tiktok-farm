@@ -6,7 +6,11 @@
 +#import "XCPointerEventPath.h"
 +#import "XCSynthesizedEventRecord.h"
 +@import Photos;
-@@ -16,0 +21,139 @@
+@@ -16,0 +21,195 @@
++@protocol FBPressurePointerEvent <NSObject>
++@property double pressure;
++@end
++
 +static BOOL FBWaitForPhotoLibraryAuthorization(NSError **error)
 +{
 +  __block PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
@@ -103,9 +107,49 @@
 +  return YES;
 +}
 +
++static void FBApplyLastEventPressure(XCPointerEventPath *eventPath, double pressure)
++{
++  if (pressure <= 0) {
++    return;
++  }
++  @try {
++    id<FBPressurePointerEvent> event = eventPath.pointerEvents.lastObject;
++    if ([event respondsToSelector:@selector(setPressure:)]) {
++      event.pressure = pressure;
++    }
++  } @catch (NSException *ex) {
++    (void)ex;
++  }
++}
++
++static void FBApplyPressuresArray(XCPointerEventPath *eventPath, NSArray *pressures)
++{
++  if (![pressures isKindOfClass:NSArray.class] || 0 == pressures.count) {
++    return;
++  }
++  NSArray *events = eventPath.pointerEvents;
++  NSUInteger count = MIN(events.count, pressures.count);
++  @try {
++    for (NSUInteger i = 0; i < count; i++) {
++      double value = [pressures[i] doubleValue];
++      if (value <= 0) {
++        continue;
++      }
++      id<FBPressurePointerEvent> event = events[i];
++      if ([event respondsToSelector:@selector(setPressure:)]) {
++        event.pressure = value;
++      }
++    }
++  } @catch (NSException *ex) {
++    (void)ex;
++  }
++}
++
 +static BOOL FBPerformAbsoluteSingleTouchAction(NSArray *actions, NSError **error)
 +{
-+  NSArray *items = [actions.firstObject objectForKey:@"actions"];
++  NSDictionary *action = actions.firstObject;
++  NSArray *items = [action objectForKey:@"actions"];
++  NSArray *pressures = [action objectForKey:@"pressures"];
 +  CGPoint point = CGPointZero;
 +  BOOL hasPoint = NO;
 +  NSTimeInterval offset = 0;
@@ -124,14 +168,26 @@
 +      hasPoint = YES;
 +      if (nil != eventPath) {
 +        [eventPath moveToPoint:point atOffset:offset];
++        FBApplyLastEventPressure(eventPath, [[item objectForKey:@"pressure"] doubleValue]);
 +      }
 +      continue;
 +    }
 +    if ([type isEqualToString:@"pointerDown"] && hasPoint && nil == eventPath) {
 +      eventPath = [[XCPointerEventPath alloc] initForTouchAtPoint:point offset:offset];
++      double pressure = [[item objectForKey:@"pressure"] doubleValue];
++      if (pressure <= 0 && [pressures isKindOfClass:NSArray.class] && pressures.count > 0) {
++        pressure = [pressures[0] doubleValue];
++      }
++      if (pressure > 0) {
++        if ([eventPath respondsToSelector:@selector(pressDownWithPressure:atOffset:)]) {
++          [eventPath pressDownWithPressure:pressure atOffset:offset];
++        }
++        FBApplyLastEventPressure(eventPath, pressure);
++      }
 +      continue;
 +    }
 +    if ([type isEqualToString:@"pointerUp"] && nil != eventPath) {
++      FBApplyPressuresArray(eventPath, pressures);
 +      [eventPath liftUpAtOffset:offset];
 +    }
 +  }
@@ -146,10 +202,10 @@
 +  return [FBXCTestDaemonsProxy synthesizeEventWithRecord:record error:error];
 +}
 +
-@@ -24,0 +168,2 @@
+@@ -24,0 +224,2 @@
 +    [[FBRoute POST:@"/wda/absolute-actions"].withoutSession respondWithTarget:self action:@selector(handlePerformW3CTouchActions:)],
 +    [[FBRoute POST:@"/wda/import-media"].withoutSession respondWithTarget:self action:@selector(handleImportMedia:)],
-@@ -30,0 +176,11 @@
+@@ -30,0 +232,11 @@
 ++ (id<FBResponsePayload>)handleImportMedia:(FBRouteRequest *)request
 +{
 +  NSError *error;
@@ -161,9 +217,9 @@
 +  return FBResponseWithObject(@{ @"localIdentifier": identifier, @"assetCount": @(assetCount) });
 +}
 +
-@@ -33 +188,0 @@
+@@ -33 +244,0 @@
 -  XCUIApplication *application = request.session.activeApplication;
-@@ -35,0 +191,9 @@
+@@ -35,0 +247,9 @@
 +  if (FBIsAbsoluteSingleTouchAction(actions)) {
 +    if (!FBPerformAbsoluteSingleTouchAction(actions, &error)) {
 +      return FBResponseWithUnknownError(error ?: [NSError errorWithDomain:@"com.facebook.WebDriverAgent"
