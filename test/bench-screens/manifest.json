@@ -27,9 +27,8 @@
       "source": {
         "fixture": "test/fixtures/comment-sheet/facebook-empty.jpg"
       },
-      "verified": {
-        "by": "user",
-        "at": "2026-11-30"
+      "next": {
+        "swipeDown": "facebook-reels-reel-count-two-lines"
       }
     },
     {
@@ -358,9 +357,8 @@
       "source": {
         "fixture": "test/fixtures/facebook-reels/reel-count-two-lines.png"
       },
-      "verified": {
-        "by": "user",
-        "at": "2026-11-30"
+      "next": {
+        "comment": "facebook-comment-sheet-empty"
       }
     },
     {
@@ -697,9 +695,8 @@
       "source": {
         "fixture": "test/fixtures/comment-sheet/instagram-empty.jpg"
       },
-      "verified": {
-        "by": "user",
-        "at": "2026-11-30"
+      "next": {
+        "swipeDown": "instagram-reels-reel-busy"
       }
     },
     {
@@ -1134,9 +1131,8 @@
       "source": {
         "fixture": "test/fixtures/instagram-reels/reel-busy.jpg"
       },
-      "verified": {
-        "by": "user",
-        "at": "2026-11-30"
+      "next": {
+        "comment": "instagram-comment-sheet-empty"
       }
     },
     {
@@ -1236,9 +1232,8 @@
       "source": {
         "fixture": "test/fixtures/instagram-reels/reel-progress-17.jpg"
       },
-      "verified": {
-        "by": "user",
-        "at": "2026-11-30"
+      "next": {
+        "like": "instagram-reels-reel-liked-synthetic"
       }
     },
     {
@@ -1834,11 +1829,15 @@
       "expect": {
         "keyboard": "closed"
       },
+      "next": {
+        "swipeDown": "tiktok-full-feed-coconut"
+      },
       "source": {
         "file": ".wda/tiktok-new/tiktok-comment-sheet-empty.png"
       },
-      "next": {
-        "swipeDown": "tiktok-full-feed-coconut"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -1866,6 +1865,10 @@
       },
       "source": {
         "file": ".wda/tiktok-new/tiktok-comment-sheet-typed.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -2945,12 +2948,16 @@
         "shop": false,
         "noControls": false
       },
+      "next": {
+        "profile": "tiktok-full-profile-not-following"
+      },
       "source": {
         "file": ".wda/doomscroll-debug/008-video4-detect.png"
       },
       "note": "Uncut original. Full version of: tiktok-ads-post-normal-2.",
-      "next": {
-        "profile": "tiktok-full-profile-not-following"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -3013,12 +3020,16 @@
         "noControls": false,
         "progress": 0.028
       },
+      "next": {
+        "comment": "tiktok-comment-sheet-empty"
+      },
       "source": {
         "file": ".wda/doomscroll-debug/025-video11-detect.png"
       },
       "note": "Uncut original. Full version of: tiktok-ads-post-normal-3.",
-      "next": {
-        "comment": "tiktok-comment-sheet-empty"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -3489,11 +3500,15 @@
         "handle": "@nadimf16",
         "following": true
       },
+      "next": {
+        "back": "tiktok-full-feed-cockroach"
+      },
       "source": {
         "file": ".wda/tiktok-new/tiktok-full-profile-following.png"
       },
-      "next": {
-        "back": "tiktok-full-feed-cockroach"
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -3552,12 +3567,16 @@
         "handle": "@vtc2nuit63",
         "following": false
       },
-      "source": {
-        "file": ".wda/tiktok-new/tiktok-full-profile-not-following.png"
-      },
       "next": {
         "follow": "tiktok-full-profile-following",
         "back": "tiktok-full-feed-cockroach"
+      },
+      "source": {
+        "file": ".wda/tiktok-new/tiktok-full-profile-not-following.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
@@ -3601,6 +3620,10 @@
       },
       "source": {
         "file": ".wda/tiktok-new/tiktok-keyboard-comment.png"
+      },
+      "verified": {
+        "by": "user",
+        "at": "2026-11-30"
       }
     },
     {
