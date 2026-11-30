@@ -819,16 +819,17 @@ export function planTouchGesture(
         ];
     }
     actions = keepOnScreen(actions);
-    return { actions, touch: swipeTouch(actions) };
+    const touch = swipeTouch(actions);
+    // The exact swipe reports the movement time it was given (its fixed hold comes before it).
+    return { actions, touch: action.humanize ? touch : { ...touch, durationMs: action.durationMs } };
 }
 
-/** Summary of a swipe, including its real trajectory. */
+/** Summary of a swipe, including its real trajectory. `durationMs` is finger down to lift, the touch-down pause included (as the phone measures it). */
 export function swipeTouch(actions: readonly PointerAction[]): Extract<TouchEvent, { type: 'swipe' }> {
     const path = pathFromActions(actions);
     const start = path[0] ?? { x: 0, y: 0, t: 0 };
     const end = path.at(-1) ?? start;
-    const movementMs = actions.reduce((sum, item) => sum + (item.type === 'pointerMove' ? item.duration : 0), 0);
-    return { type: 'swipe', startX: start.x, startY: start.y, endX: end.x, endY: end.y, durationMs: movementMs, path };
+    return { type: 'swipe', startX: start.x, startY: start.y, endX: end.x, endY: end.y, durationMs: end.t - start.t, path };
 }
 
 function withViewportOrigin(item: PointerAction): W3cActionItem {

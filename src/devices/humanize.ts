@@ -122,17 +122,19 @@ export interface SwipeOptions {
     endRadius?: Point;
     /** Duration varies by ± this fraction (0.2 = ±20%). */
     durationJitter?: number;
-    /** Max sideways bow of the path, as a fraction of its length. */
+    /** Smallest and largest sideways bow of the path, as a fraction of its length (the measured curvature). */
+    minCurve?: number;
     maxCurve?: number;
     /** Fixed signed bow (fraction of length, + = toward +x). Overrides the random bow. */
     bow?: number;
-    /** Fixed touch-down delay before the finger moves. Overrides the random one. */
+    /** Fixed touch-down delay before the finger moves. Overrides the random one. It is part of the duration. */
     touchDownMs?: number;
 }
 
 export interface HumanSwipe {
     start: Point;
     end: Point;
+    /** Finger down to lift, touch-down pause included: what the phone measures as the gesture's duration. */
     durationMs: number;
     actions: PointerAction[];
 }
@@ -156,9 +158,36 @@ function quadraticBezier(a: Point, control: Point, b: Point, t: number): Point {
 }
 
 /**
+ * Default bow of a swipe, as the phone measures it (furthest point from the
+ * straight line over its length): drawn between these, so the median sits near
+ * a finger's (0.053, quartiles 0.036–0.074 in the swipe trainer recording).
+ */
+export const DEFAULT_SWIPE_CURVE = { min: 0.025, max: 0.08 } as const;
+/** The finger moves for at least two 60 Hz frames, and the touch-down pause takes at most this share of a random swipe. */
+const MIN_MOVE_MS = Math.round(2 * FRAME_MS);
+const MAX_TOUCH_DOWN_SHARE = 0.4;
+/**
+ * Shortest swipe (finger down to lift). The fastest recorded finger flick took
+ * 50 ms; this used to be 120 ms, which slowed the quickest quarter of the
+ * recorded swipe styles (src/devices/swipe-profiles.ts) down.
+ */
+const MIN_SWIPE_MS = 50;
+
+/**
  * A swipe whose start, end, duration, path curvature and speed profile all
  * vary between calls. The path is a gentle arc (thumbs swing, they don't
  * slide on rails) split into several timed segments.
+ *
+ * `durationMs` is the whole time the finger is down, the touch-down pause
+ * included, because that is what the phone measures: WDA's patched
+ * /wda/absolute-actions route (Patches/appium-webdriveragent-8.9.1-absolute-touch.patch)
+ * turns the actions into one XCTest event path in which a pause only moves the
+ * clock on, so the touch lasts pause + moves. Farm Bench measured exactly that
+ * (runs 2026-11-30T09-56 and 10-12): each swipe's duration on the phone was the
+ * requested movement time plus 48–115 ms (mean 84 ms, against a random pause of
+ * 80 ± 30 ms), i.e. a request → measured factor of 1 on the whole timeline and
+ * nothing added on top. Before, the pause came on top of `durationMs`, which made
+ * every swipe ~20–35 % slower on the phone than asked for.
  */
 export function humanSwipe(
     from: Point,
@@ -170,7 +199,8 @@ export function humanSwipe(
     const startRadius = options.startRadius ?? { x: 18, y: 12 };
     const endRadius = options.endRadius ?? { x: 30, y: 25 };
     const durationJitter = options.durationJitter ?? 0.2;
-    const maxCurve = options.maxCurve ?? 0.08;
+    const maxCurve = options.maxCurve ?? DEFAULT_SWIPE_CURVE.max;
+    const minCurve = Math.min(maxCurve, options.minCurve ?? (options.maxCurve !== undefined ? 0 : DEFAULT_SWIPE_CURVE.min));
 
     const offset = (radius: Point): Point => ({
         x: clamp(gaussian(random) * radius.x / 2, -radius.x, radius.x),
@@ -180,16 +210,18 @@ export function humanSwipe(
     const endOffset = offset(endRadius);
     const start = { x: Math.round(from.x + startOffset.x), y: Math.round(from.y + startOffset.y) };
     const end = { x: Math.round(to.x + endOffset.x), y: Math.round(to.y + endOffset.y) };
-    const totalMs = Math.max(120, Math.round(durationMs * (1 + uniform(-durationJitter, durationJitter, random))));
+    const wantedMs = Math.max(MIN_SWIPE_MS, Math.round(durationMs * (1 + uniform(-durationJitter, durationJitter, random))));
 
     // Bow the path sideways around a control point near the middle.
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const length = Math.hypot(dx, dy) || 1;
-    const randomBow = uniform(-maxCurve, maxCurve, random) * length;
     // A bezier's peak deviation is half its control offset, so a measured
-    // bow fraction `b` needs a control offset of 2b.
-    const bow = options.bow !== undefined ? 2 * options.bow * length : randomBow;
+    // bow fraction `b` needs a control offset of 2b (the random bow too: it
+    // used to be passed as is, which halved it, and the phone measured the
+    // farm's swipes about twice as straight as a finger's).
+    const signedBow = options.bow ?? (random() < 0.5 ? -1 : 1) * uniform(minCurve, maxCurve, random);
+    const bow = 2 * signedBow * length;
     const along = uniform(0.35, 0.65, random);
     const control = {
         x: start.x + dx * along + (-dy / length) * bow,
@@ -198,8 +230,11 @@ export function humanSwipe(
 
     const segments = 6 + Math.floor(random() * 5); // 6–10
     const pressures = swipePressures(segments, random);
-    const randomTouchDown = Math.round(clamp(80 + gaussian(random) * 30, 30, 160));
-    const touchDownMs = options.touchDownMs !== undefined ? Math.round(options.touchDownMs) : randomTouchDown;
+    const randomTouchDown = Math.min(Math.round(clamp(80 + gaussian(random) * 30, 30, 160)), Math.round(wantedMs * MAX_TOUCH_DOWN_SHARE));
+    const touchDownMs = options.touchDownMs !== undefined ? Math.max(0, Math.round(options.touchDownMs)) : randomTouchDown;
+    // The pause is part of the duration; the finger still moves for at least two frames.
+    const totalMs = Math.max(wantedMs, touchDownMs + MIN_MOVE_MS);
+    const moveMs = totalMs - touchDownMs;
     const actions: PointerAction[] = [
         { type: 'pointerMove', duration: 0, x: start.x, y: start.y },
         { type: 'pointerDown', button: 0, pressure: pressures[0] },
@@ -208,7 +243,7 @@ export function humanSwipe(
     let elapsed = 0;
     for (let i = 1; i <= segments; i += 1) {
         const t = i / segments;
-        const segmentEnd = Math.round(totalMs * t);
+        const segmentEnd = Math.round(moveMs * t);
         const point = i === segments ? end : quadraticBezier(start, control, end, swipeProgress(t));
         actions.push({
             type: 'pointerMove',

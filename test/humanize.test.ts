@@ -75,14 +75,16 @@ test('humanSwipe varies endpoints, duration and path, within bounds', () => {
         assert.deepEqual({ x: path[0].x, y: path[0].y }, swipe.start);
         assert.deepEqual({ x: path.at(-1)!.x, y: path.at(-1)!.y }, swipe.end);
         assert.ok(path.length >= 7 && path.length <= 11);
-        // Segment durations add up to the swipe duration.
-        assert.equal(path.slice(1).reduce((sum, move) => sum + move.duration, 0), swipe.durationMs);
+        // The touch-down pause and the segments add up to the swipe duration (finger down to lift, as the phone measures it).
+        const pause = swipe.actions.reduce((sum, action) => sum + (action.type === 'pause' ? action.duration : 0), 0);
+        assert.equal(pause + path.slice(1).reduce((sum, move) => sum + move.duration, 0), swipe.durationMs);
+        assert.ok(pause <= swipe.durationMs * 0.4 + 1, `pause ${pause} ms of ${swipe.durationMs}`);
         // Always moving upward, never doubling back.
         for (let j = 1; j < path.length; j += 1) assert.ok(path[j].y <= path[j - 1].y);
         // Finger is still moving fast when it lifts (flick, not a stop).
         const last = path.at(-1)!;
         const prev = path.at(-2)!;
-        const avgSpeed = (swipe.start.y - swipe.end.y) / swipe.durationMs;
+        const avgSpeed = (swipe.start.y - swipe.end.y) / (swipe.durationMs - pause);
         assert.ok((prev.y - last.y) / last.duration > avgSpeed * 0.6);
 
         const xs = path.map((move) => move.x);

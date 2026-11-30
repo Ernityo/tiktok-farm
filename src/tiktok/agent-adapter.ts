@@ -56,10 +56,11 @@ export const tiktokAdapter: AgentAppAdapter = {
         if (how === 'profile') {
             return followFromProfile(context, {
                 railVisible: async () => (await railNow(context)).controls !== undefined,
-                // Quicker and longer than the feed's fixed swipe: a 450 ms one didn't move this player.
+                // Quicker and longer than the feed's fixed swipe: a slower one didn't move this player.
+                // 380 ms finger down to lift is what the phone got when this was tried (300 ms of moves after a ~80 ms touch-down).
                 swipeUp: async () => {
                     const x = Math.round(context.window.width / 2);
-                    await swipeCoordinates(context.touch, { x, y: Math.round(context.window.height * 0.78) }, { x, y: Math.round(context.window.height * 0.22) }, 300);
+                    await swipeCoordinates(context.touch, { x, y: Math.round(context.window.height * 0.78) }, { x, y: Math.round(context.window.height * 0.22) }, 380);
                 },
             });
         }

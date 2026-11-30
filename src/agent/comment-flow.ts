@@ -159,7 +159,7 @@ async function onFeed(context: AppContext, spec: CommentSheetSpec): Promise<bool
  */
 export async function closeCommentSheet(context: AppContext, spec: CommentSheetSpec): Promise<void> {
     const { width, height } = context.window;
-    const down = (fromY: number) => () => swipeCoordinates(context.touch, { x: width * 0.5, y: height * fromY }, { x: width * 0.5, y: height * 0.95 }, 260);
+    const down = (fromY: number) => () => swipeCoordinates(context.touch, { x: width * 0.5, y: height * fromY }, { x: width * 0.5, y: height * 0.95 }, 340);
     const attempts = [
         down(0.35),
         down(0.4),

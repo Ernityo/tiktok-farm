@@ -93,6 +93,14 @@ function drawSwipe(profile: SwipeProfile, random: Random, minTravel: number | un
     };
 }
 
+/**
+ * A recorded `duration` is the finger's whole touch (down to lift) and its
+ * `touchDown` is the first part of it, before the finger moved; humanSwipe takes
+ * the duration the same way (pause included), so the phone measures the
+ * recorded speed. (It used to add the touch-down on top, and the 120 ms floor
+ * stretched the quickest flicks: the right thumb came out at ~0.6 pt/ms on the
+ * phone instead of its recorded ~0.83.)
+ */
 function toSwipe(profile: SwipeProfile, draw: SwipeDraw, random: Random): HumanSwipe {
     const rules = SWIPE_PROFILE_RULES[profile]!;
     return humanSwipe({ x: draw.startX, y: draw.startY }, { x: draw.endX, y: draw.startY - draw.travel }, draw.duration, {
