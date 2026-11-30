@@ -251,6 +251,20 @@ coalesced points included, double taps left out); otherwise from the trainer (`t
 contact size check (`touchcheck-*.json`) files. The report names the files it used. Re-score an old
 run against a new recording with `--rescore`.
 
+**Rebuilding the farm's swipe styles from it**: `bench-app/tools/build_swipe_profiles.py` also reads
+the `finger-*.json` files (the first finger's `swipe_up` gestures, coalesced points included) and
+writes `src/devices/swipe-profile-data.ts`. The recording doesn't say which finger swiped, so pass
+it (or add `"hands": "right thumb"` at the top of the file):
+
+```sh
+python3 bench-app/tools/build_swipe_profiles.py --replay-profile right-thumb --dry-run   # look first
+python3 bench-app/tools/build_swipe_profiles.py --replay-profile right-thumb
+npm run check
+```
+
+A style that has finger recordings is built from those only; the other styles keep their trainer
+swipes.
+
 **Contact radius changes (vs finger)** (`radius-variation`): the share of the farm's touches whose
 contact radius ever differs from the run's most common radius, next to the same share for the
 finger. It passes when the two are within 15 points (`radiusVariationMargin`), and is n/a without a

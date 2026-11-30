@@ -1,10 +1,21 @@
-"""Turn trainer recordings into thumb-side swipe profiles for the bot.
+"""Turn finger recordings into thumb-side swipe profiles for the bot.
 
-Reads every trainer-*.json in bench-app/recordings/, keeps the swipe-up gestures,
-groups them by which finger swipes, and writes src/devices/swipe-profile-data.ts.
-Only shape numbers are kept (no coordinates), one row per swipe.
+Reads bench-app/recordings/:
+- trainer-*.json (the swipe trainer): each step says which finger swipes;
+- finger-*.json (npm run bench:finger, a replay results file with
+  "recordedBy": "finger", docs/bench-replay.md "Recording your finger"): the
+  first finger's samples (coalesced points included) of each swipe_up. These
+  don't say which finger swiped: a top-level "hands" field ("right thumb", ...)
+  is used when present, else --replay-profile (default right-thumb).
+
+Keeps the swipe-up gestures, groups them by which finger swipes and writes
+src/devices/swipe-profile-data.ts, one row per swipe. A profile that has replay
+finger swipes is built from those only (a finger on the feed, not the
+trainer's blank pad); the other profiles keep their trainer swipes.
+
+    python3 bench-app/tools/build_swipe_profiles.py [--replay-profile left-thumb] [--dry-run]
 """
-import glob, json, math, os, statistics as st
+import argparse, glob, json, math, os, statistics as st
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(os.path.dirname(ROOT), 'src', 'devices', 'swipe-profile-data.ts')
@@ -38,17 +49,67 @@ def shape(samples, dur):
         'endX': round(b['x'], 1), 'endY': round(b['y'], 1),
     }
 
-rows = {}
-for path in sorted(glob.glob(os.path.join(ROOT, 'recordings', 'trainer-*.json'))):
-    data = json.load(open(path))
+PROFILES = ['right-thumb', 'left-thumb', 'left-index', 'right-index']
+
+def replay_points(gesture):
+    """The first finger's points of a replay gesture, coalesced touches included (as the scorecard measures them)."""
+    points = []
+    for sample in gesture.get('samples', []):
+        if sample.get('finger', 0) != 0: continue
+        for sub in (sample.get('coalesced') or [sample]):
+            points.append({'tMs': sub['tMs'], 'x': sub.get('preciseX', sub['x']), 'y': sub.get('preciseY', sub['y'])})
+    return points
+
+def replay_rows(data, default_profile):
+    """(profile, rows) of one replay finger recording; None for anything else (the farm's own runs)."""
+    if not isinstance(data, dict) or data.get('recordedBy') != 'finger': return None
+    name = profile_for(data['hands']) if isinstance(data.get('hands'), str) else default_profile
+    if name is None: return None
+    found = []
+    for g in data.get('gestures', []):
+        if g.get('kind') != 'swipe_up': continue
+        points = replay_points(g)
+        if len(points) < 3: continue
+        found.append(shape(points, g['durationMs']))
+    return name, found
+
+def trainer_rows(data):
     hands = {s['id']: s['hands'] for s in data['steps']}
     for g in data['gestures']:
         if g['kind'] != 'swipe_up' or len(g['samples']) < 3: continue
         name = profile_for(hands[g['stepId']])
         if name is None: continue
-        rows.setdefault(name, []).append(shape(g['samples'], g['durationMs']))
+        yield name, shape(g['samples'], g['durationMs'])
 
-order = ['right-thumb', 'left-thumb', 'left-index', 'right-index']
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('--replay-profile', default='right-thumb', choices=PROFILES,
+                    help='profile for finger-*.json recordings without a "hands" field (default right-thumb)')
+parser.add_argument('--recordings', default=os.path.join(ROOT, 'recordings'), help='folder of recordings (default bench-app/recordings)')
+parser.add_argument('--out', default=OUT, help='file to write (default src/devices/swipe-profile-data.ts)')
+parser.add_argument('--dry-run', action='store_true', help='print the summary, write nothing')
+args = parser.parse_args()
+
+rows = {}
+for path in sorted(glob.glob(os.path.join(args.recordings, 'trainer-*.json'))):
+    for name, row in trainer_rows(json.load(open(path))):
+        rows.setdefault(name, []).append(row)
+
+replay = {}
+for path in sorted(glob.glob(os.path.join(args.recordings, 'finger-*.json'))):
+    try:
+        found = replay_rows(json.load(open(path)), args.replay_profile)
+    except (OSError, ValueError, KeyError, TypeError):
+        found = None
+    if not found or not found[1]:
+        print('skipped', os.path.basename(path), '(no finger swipe_up)')
+        continue
+    name, found_rows = found
+    replay.setdefault(name, []).extend(found_rows)
+    print(f"{os.path.basename(path)}: {len(found_rows)} swipe_up -> {name}")
+for name, found_rows in replay.items():
+    rows[name] = found_rows
+
+order = PROFILES
 FIELDS = ['startX', 'startY', 'endX', 'endY', 'travel', 'duration', 'touchDown']
 rules_lines = ['export interface SwipeRules {',
                '    ranges: Record<"startX" | "startY" | "endX" | "endY" | "travel" | "duration" | "touchDown", readonly [number, number]>;',
@@ -75,10 +136,10 @@ for name in order:
     lines.append('    ],')
 lines.append('};')
 lines += rules_lines
-open(OUT, 'w').write('\n'.join(lines) + '\n')
+if not args.dry_run: open(args.out, 'w').write('\n'.join(lines) + '\n')
 for name in order:
     xs = rows.get(name, [])
     if not xs: print(name, 'no data'); continue
     print(f"{name:12} n={len(xs):3}  travel {st.median(r['travel'] for r in xs):.0f}  dur {st.median(r['duration'] for r in xs):.0f}  "
           f"bow {st.median(r['bow'] for r in xs):+.3f}  bow<0 share {sum(r['bow'] < 0 for r in xs)/len(xs):.0%}  drift {st.median(r['drift'] for r in xs):+.0f}")
-print('wrote', OUT)
+print('dry run: nothing written' if args.dry_run else f'wrote {args.out}')
