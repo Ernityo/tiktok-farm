@@ -71,9 +71,18 @@ export async function readCaptionWords(screenshot: Buffer, threshold = WHITE_THR
     return recognizeWords(image, undefined, { pass, region, preprocess: `white text: min(R,G,B) > ${threshold} as black on white` });
 }
 
+/**
+ * The English app's "Are you interested in this ad?" bar (No / Yes) above the tab bar, on ads only.
+ * Its words read at high confidence where the small "Ad" pill over a busy card can fall under
+ * the OCR's cut (tiktok-se3-ad-amazon: the pill at 38 for a cut of 40, the bar at ~90).
+ */
+const AD_FEEDBACK_BAR = /\binterested in this ad\b/;
+
 export function adFromWords(words: readonly OcrWord[]): AdDetection {
     const match = words.find((word) => isAdLabel(word.text));
-    return match ? { isAd: true, label: match.text } : { isAd: false };
+    if (match) return { isAd: true, label: match.text };
+    const text = words.map((word) => word.text.toLowerCase().replace(/[^a-z]/g, '')).filter(Boolean).join(' ');
+    return AD_FEEDBACK_BAR.test(text) ? { isAd: true, label: 'interested in this ad?' } : { isAd: false };
 }
 
 /** Reads the caption area of a TikTok feed screenshot for an ad label. */
