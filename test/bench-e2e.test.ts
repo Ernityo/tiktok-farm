@@ -14,8 +14,8 @@ import type { AppContext } from '../src/agent/session.js';
 import type { PointerAction } from '../src/devices/humanize.js';
 import type { OfflineReport } from '../src/bench/compare.js';
 import {
-    agentBenchLines, BenchRecorder, deviceDetailsFromListing, firstPoint, parseE2eArgs, patchHash, runE2e,
-    type AgentRunner, type E2eDeps,
+    agentBenchLines, BenchRecorder, deviceDetailsFromListing, firstPoint, parseE2eArgs, patchHash, runE2e, sessionControlBackend,
+    type AgentRunParams, type AgentRunner, type E2eDeps,
 } from '../src/bench/e2e.js';
 import type { DevicectlCommand } from '../src/bench/scenario.js';
 import { saveManifest, type BenchScreen } from '../src/bench/screens.js';
@@ -259,6 +259,53 @@ test('a farm session error is reported and fails the run, the results are still 
     assert.equal(result.scorecard.taps.length, 1);
 });
 
+test('--backend coredevice drives the farm session over CoreDevice; wda and ble leave the phone on its devices.json backend', async () => {
+    assert.equal(sessionControlBackend('coredevice'), 'coredevice');
+    assert.equal(sessionControlBackend('wda'), undefined);
+    assert.equal(sessionControlBackend('ble'), undefined);
+
+    const { dir, images } = await screensFolder();
+    const recordingsDir = await recordingsFolder();
+    const seen: Array<AgentRunParams['controlBackend']> = [];
+    const patchHashes: string[] = [];
+    for (const backend of ['wda', 'ble', 'coredevice'] as const) {
+        const outRoot = await mkdtemp(path.join(os.tmpdir(), 'pf-e2e-out-'));
+        const { deps } = fakes(images);
+        const runAgent = deps.runAgent;
+        deps.runAgent = async (params) => {
+            seen.push(params.controlBackend);
+            assert.equal('controlBackend' in params, backend === 'coredevice');
+            return runAgent(params);
+        };
+        const result = await runE2e({ udid: UDID, app: 'tiktok', backend, screensDir: dir, outRoot, baselineFile: path.join(outRoot, 'b.json'), recordingsDir }, deps);
+        const saved = JSON.parse(await readFile(path.join(result.runDir, 'scorecard.json'), 'utf8'));
+        patchHashes.push(saved.tags.wdaPatchHash);
+        assert.equal(saved.tags.backend, backend);
+    }
+    assert.deepEqual(seen, [undefined, undefined, 'coredevice']);
+    assert.deepEqual(patchHashes, ['feedfacecafe', 'feedfacecafe', 'not used (coredevice)']);
+});
+
+test('a first coredevice run has no baseline yet: it is still scored and reported, with no regressions', async () => {
+    const { dir, images } = await screensFolder();
+    const outRoot = await mkdtemp(path.join(os.tmpdir(), 'pf-e2e-out-'));
+    const baselineFile = path.join(outRoot, 'baseline.json');
+    const recordingsDir = await recordingsFolder();
+    // A WDA baseline exists, but it doesn't judge a CoreDevice run.
+    await runE2e({ udid: UDID, app: 'tiktok', screensDir: dir, outRoot, baselineFile, recordingsDir, updateBaseline: true }, fakes(images).deps);
+    const result = await runE2e({ udid: UDID, app: 'tiktok', backend: 'coredevice', screensDir: dir, outRoot, baselineFile, recordingsDir },
+        fakes(images, { clockStart: Date.parse('2026-11-30T14:00:00Z') }).deps);
+    assert.equal(result.comparison.missing, true);
+    assert.deepEqual(result.comparison.regressions, []);
+    assert.equal(result.baselineUpdated, false);
+    assert.ok(result.scorecard.checks.length > 0);
+    // No known fails of its own yet: the accessibility tree read WDA is excused for is a plain check here.
+    assert.notEqual(result.scorecard.checks.find((check) => check.id === 'accessibility-reads')!.status, 'known');
+    assert.match(await readFile(result.reportFile, 'utf8'), /No baseline for this app and backend yet/);
+    const baseline = JSON.parse(await readFile(baselineFile, 'utf8'));
+    assert.deepEqual(Object.keys(baseline.entries), ['tiktok/wda']);
+});
+
 test('--model-decisions needs an OpenRouter key', async () => {
     const { dir, images } = await screensFolder();
     const outRoot = await mkdtemp(path.join(os.tmpdir(), 'pf-e2e-out-'));
@@ -279,6 +326,7 @@ test('command line options and defaults', () => {
     assert.equal(full.drawings, 'visible');
     assert.throws(() => parseE2eArgs([], {}), /--udid/);
     assert.equal(parseE2eArgs([], { IOS_UDID: 'x' }).udid, 'x');
+    assert.equal(parseE2eArgs(['--udid', UDID, '--backend', 'coredevice']).backend, 'coredevice');
     assert.throws(() => parseE2eArgs(['--udid', UDID, '--backend', 'usb']), /--backend/);
     assert.throws(() => parseE2eArgs(['--udid', UDID, '--videos', '0']), /--videos/);
 });

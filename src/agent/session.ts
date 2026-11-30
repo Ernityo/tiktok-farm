@@ -10,6 +10,7 @@ import {
 import { imageExtension } from '../devices/screen-capture.js';
 import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
 import { backendOfDevice, phoneControlForDevice } from '../devices/phone-control-factory.js';
+import type { ControlBackend } from '../devices/phone-control.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -287,6 +288,16 @@ export interface BenchSessionOptions {
     logDirectory: string;
     /** Wraps the app context once connected, e.g. to time every capture and touch. */
     wrapContext?(context: AppContext): AppContext;
+    /**
+     * Drive the phone over this backend whatever devices.json says (bench:e2e --backend coredevice).
+     * Unset = the phone's own controlBackend, as before.
+     */
+    controlBackend?: ControlBackend;
+}
+
+/** The phone as the session drives it: its devices.json entry, with the bench's backend over its own when one is given. */
+export function withControlBackend(device: RegisteredDevice, controlBackend: ControlBackend | undefined): RegisteredDevice {
+    return controlBackend === undefined ? device : { ...device, controlBackend };
 }
 
 /**
@@ -810,7 +821,7 @@ export class AgentSession {
     /** Unlocks the phone, opens the app's feed, and observes the first video (the account is checked a video or two later). */
     static async start(options: StartOptions): Promise<{ session: AgentSession; observation: Observation }> {
         const { adapter } = options;
-        const device = resolveDevice(await loadRegisteredDevices(), options.udid);
+        const device = withControlBackend(resolveDevice(await loadRegisteredDevices(), options.udid), options.bench?.controlBackend);
         const account = options.account ? normalizeHandle(options.account) : undefined;
         if (account) adapter.checkAccount?.(device, account);
         const steps = sessionStartSteps(options.bench !== undefined);

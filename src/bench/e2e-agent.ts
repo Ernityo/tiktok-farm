@@ -1,7 +1,7 @@
 // The farm's normal agent session (src/agent/session.ts + loop.ts, as
 // `npm run agent:scroll` wires them in src/agent/runner.ts), pointed at
 // Farm Bench. Kept apart from e2e.ts so the orchestration can be tested with
-// a fake session and this file (which needs WDA) is only loaded for real runs.
+// a fake session and this file (which needs the phone) is only loaded for real runs.
 
 import { AGENT_ADAPTERS } from '../agent/adapters.js';
 import { runSession } from '../agent/loop.js';
@@ -33,7 +33,10 @@ export const runFarmSession: AgentRunner = async (params) => {
         niche: BENCH_NICHE,
         noComments: !params.comments,
         source: 'bench',
-        bench: { logDirectory: params.logDirectory, wrapContext: params.wrapContext },
+        bench: {
+            logDirectory: params.logDirectory, wrapContext: params.wrapContext,
+            ...(params.controlBackend ? { controlBackend: params.controlBackend } : {}),
+        },
     });
     let decider: Decider;
     let model: string;

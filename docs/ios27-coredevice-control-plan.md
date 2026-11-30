@@ -174,9 +174,10 @@ the `iphone750-en-qwerty-light` reference still matches without the dot (no reca
 - [ ] Register the SE3 as a CoreDevice phone in the real devices.json (`"controlBackend": "coredevice"`). User's decision.
 - [ ] The guided registration wizard still builds and checks WDA; make it accept CoreDevice phones.
 - [ ] TikTok posting uses WDA's `/wda/import-media`; find a CoreDevice way to put media on the phone (or keep posting on WDA phones).
-- [ ] `bench:e2e --backend` has no `coredevice` option yet (needs measured thresholds).
+- [ ] `bench:e2e --backend coredevice` drives the phone over CoreDevice (no WDA) but uses the strict BLE thresholds and has no baseline yet: measure its own thresholds and known fails.
 - [ ] SE3 keyboard reference only has the lowercase and uppercase layers; calibrate the numbers and symbols layers.
 - [ ] `devicectl` sometimes fails with "Failed to allocate RSD device" (seen 2026-11-30 on the SE3 after many helper sessions): add a retry, or report it clearly to the user.
+- [ ] The fix for "Failed to allocate RSD device" is `pkill -x CoreDeviceService` on the Mac (it relaunches by itself); replugging the cable doesn't help. The backend could do this automatically, or at least suggest it in its error.
 - [ ] Unexplained: once a second GCMouse appeared before any helper connected; twice Farm Bench lost the foreground to Settings 2–4 s after a gesture.
 - [ ] Dashboard, worker and MCP server each start their own helper for the same phone; consider one shared helper per phone.
 - [ ] Later: HEVC live view from the media stream (sets `isCaptured`, so only for watching, not during app sessions).

@@ -1,5 +1,5 @@
 // npm run bench:e2e -- --udid <xr> [--app tiktok|instagram|facebook] [--ids a,b,c]
-//     [--allow-unverified] [--backend wda|ble] [--videos N] [--model-decisions]
+//     [--allow-unverified] [--backend wda|ble|coredevice] [--videos N] [--model-decisions]
 //     [--update-baseline] [--drawings off|hidden|visible] [--boxes] [--agent-bench <file>]
 //     [--seed N]
 // npm run bench:e2e -- --rescore .bench-runs/<time>     (offline: scores a run folder again)
@@ -18,8 +18,13 @@
 //    offline suite, compares with .bench-runs/baseline.json and writes
 //    .bench-runs/<time>/report.html.
 //
+// --backend picks the pass thresholds and the baseline entry. wda and ble drive
+// the phone the way devices.json says (its controlBackend); coredevice always
+// drives it over CoreDevice HID (CoreDeviceRemoteControl, iOS 27+), with no
+// WDA started, verified or contacted, whatever devices.json says.
+//
 // Exits 1 on any failed check or regression. --update-baseline saves this run
-// as the baseline when it passed. Needs wda:service running; never starts it.
+// as the baseline when it passed. A WDA phone needs wda:service running; never starts it.
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,6 +36,7 @@ import sharp from 'sharp';
 
 import type { AppContext } from '../agent/session.js';
 import type { PointerAction } from '../devices/humanize.js';
+import type { ControlBackend } from '../devices/phone-control.js';
 import { BASELINE_FILE, baselineKey, compareWithBaseline, readBaseline, writeBaseline, type BaselineComparison } from './baseline.js';
 import { checkCaptureLeaks, type CaptureSample, type LeakReport } from './capture-leak.js';
 import type { OfflineReport } from './compare.js';
@@ -96,7 +102,18 @@ export interface AgentRunParams {
     comments: boolean;
     /** Times every capture and touch (and keeps the captures). */
     wrapContext(context: AppContext): AppContext;
+    /** Drive the phone over this backend instead of its devices.json one (see sessionControlBackend). */
+    controlBackend?: ControlBackend;
     log(line: string): void;
+}
+
+/**
+ * The control backend the farm session is forced onto for a bench backend:
+ * coredevice always drives over CoreDevice (no WDA). wda and ble return
+ * undefined: the phone is driven as devices.json says, as before.
+ */
+export function sessionControlBackend(backend: Backend): ControlBackend | undefined {
+    return backend === 'coredevice' ? 'coredevice' : undefined;
 }
 
 export interface AgentRunOutcome {
@@ -400,12 +417,13 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         decisions = { kind: 'scripted', decider: new ScriptedDecider(scenario, prints, comments ? { comment: SCRIPTED_COMMENT } : {}) };
     }
     const agentDir = path.join(runDir, 'agent');
-    log(`running the farm session: ${runVideos} videos, ${decisions.kind} decisions`);
+    const controlBackend = sessionControlBackend(backend);
+    log(`running the farm session: ${runVideos} videos, ${decisions.kind} decisions${controlBackend ? `, driven over ${controlBackend === 'coredevice' ? 'CoreDevice (no WDA)' : controlBackend}` : ''}`);
     let agent: AgentRunOutcome;
     try {
         agent = await deps.runAgent({
             app: options.app, udid: options.udid, bundleId, videos: runVideos, logDirectory: agentDir, decisions, comments,
-            wrapContext: recorder.wrap, log: (line) => log(`[farm] ${line}`),
+            wrapContext: recorder.wrap, ...(controlBackend ? { controlBackend } : {}), log: (line) => log(`[farm] ${line}`),
         });
     } catch (error) {
         agent = { logDirectory: agentDir, error: error instanceof Error ? error.message : String(error) };
@@ -444,7 +462,8 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         agentBench = { file: options.agentBench, text, lines: agentBenchLines(text) };
     }
     const tags: RunTags = {
-        startedAt: started.toISOString(), run: runName, sha, wdaPatchHash: await deps.wdaPatchHash(), udid: options.udid,
+        startedAt: started.toISOString(), run: runName, sha,
+        wdaPatchHash: backend === 'coredevice' ? 'not used (coredevice)' : await deps.wdaPatchHash(), udid: options.udid,
         backend, app: options.app, decisions: decisions.kind, videos: runVideos, ...details,
     };
     const baselineFile = options.baselineFile ?? BASELINE_FILE;
