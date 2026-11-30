@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SWIPE_STYLE, MIN_SWIPE_DISTANCE, profileSwipe, resolveSwipeStyle, SwipeGenerator, swipeDistance, SWIPE_PROFILES, type SwipeProfile } from '../src/devices/swipe-profiles.js';
 import type { PointerAction } from '../src/devices/humanize.js';
+import { seededRandom } from '../src/bench/feed-order.js';
 import { SWIPE_PROFILE_DATA, SWIPE_PROFILE_RULES } from '../src/devices/swipe-profile-data.js';
 
 // Signed sideways bow of a swipe's path, as a fraction of its length (same measure as the builder).
@@ -138,4 +139,15 @@ test('a swipe carries some of the previous one: durations of neighbours go toget
     assert.ok(lag1 > 0.15 && lag1 < 0.5, `lag-1 correlation ${lag1.toFixed(2)} reflects a 0.3 memory`);
     // A one-off swipe has nothing to remember.
     assert.ok(profileSwipe('right-thumb', seeded(3)).durationMs > 0);
+});
+
+test('a minimum travel above the recorded range (BLE phones) keeps the spread and never goes under it', () => {
+    const generator = new SwipeGenerator('right-thumb', seededRandom(11), 200);
+    const travels = Array.from({ length: 200 }, () => {
+        const swipe = generator.next();
+        return Math.hypot(swipe.end.x - swipe.start.x, swipe.end.y - swipe.start.y);
+    });
+    assert.ok(Math.min(...travels) >= 195, `shortest ${Math.min(...travels).toFixed(0)} pt`);
+    assert.ok(Math.max(...travels) - Math.min(...travels) >= 25, 'still varied');
+    assert.ok(Math.max(...travels) <= 270, `longest ${Math.max(...travels).toFixed(0)} pt`);
 });

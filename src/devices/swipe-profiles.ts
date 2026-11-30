@@ -81,6 +81,10 @@ function drawSwipe(profile: SwipeProfile, random: Random, minTravel: number | un
     let travel = wiggle(blend('travel'), ranges.travel, random);
     if (minTravel !== undefined && minTravel > travelLo && minTravel < travelHi) {
         travel = minTravel + ((travel - travelLo) / (travelHi - travelLo)) * (travelHi - minTravel);
+    } else if (minTravel !== undefined && minTravel >= travelHi && travelHi > travelLo) {
+        // Longer than anything recorded (BLE phones, where AssistiveTouch drags need more travel): keep the profile's
+        // spread, over half its range, starting at minTravel.
+        travel = minTravel + ((travel - travelLo) / (travelHi - travelLo)) * 0.5 * (travelHi - travelLo);
     }
     return {
         startX: wiggle(blend('startX'), ranges.startX, random, 0.05),

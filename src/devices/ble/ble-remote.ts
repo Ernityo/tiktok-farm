@@ -369,6 +369,13 @@ export function quantizeDragReport(cal: ResolvedBleCalibration, want: Point, max
     return { dx, dy };
 }
 
+/**
+ * Shortest feed swipe on a BLE phone, points. AssistiveTouch drags top out at ~1.4 pt/ms (one linear report per
+ * ~17 ms) and TikTok ignored a share of the right-thumb profile's 110-190 pt flicks (11 Pro Max, 2026-11-30: 6/8
+ * and 5/6 paged), while straight drags of 160 pt and more always paged.
+ */
+export const BLE_MIN_SWIPE_TRAVEL_PT = 200;
+
 /** iOS accelerates the pointer from about 28 units per report (11 Pro Max: 28u moved 32.4 pt, 30u 37.9 pt). */
 export const BLE_ACCELERATION_ONSET_UNITS = 26;
 

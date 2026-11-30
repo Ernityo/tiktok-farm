@@ -9,7 +9,7 @@ import {
 import { imageExtension } from '../devices/screen-capture.js';
 import { WdaAppSession } from '../devices/wda-app-session.js';
 import { isBleRemote, openFlowApp, openFlowRemote, unlockPhone, type FlowApp } from '../devices/flow-control.js';
-import type { BleRemoteControl } from '../devices/ble/ble-remote.js';
+import { BLE_MIN_SWIPE_TRAVEL_PT, type BleRemoteControl } from '../devices/ble/ble-remote.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -781,7 +781,9 @@ export class AgentSession {
         private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'comments' | 'search' | 'meta' | 'source'> & { lengthMs: number; bench?: boolean; exactPlan?: boolean },
     ) {
         if (account && adapter.ensureAccount) this.accountCheckAfter = 1 + Math.floor(Math.random() * 2);
-        this.swipes = swipeStyle ? new SwipeGenerator(swipeStyle, Math.random, adapter.minSwipeTravel) : undefined;
+        // BLE phones swipe longer than the recorded flicks (BLE_MIN_SWIPE_TRAVEL_PT); WDA phones as before.
+        const minTravel = isBleRemote(context.remoteControl) ? Math.max(adapter.minSwipeTravel ?? 0, BLE_MIN_SWIPE_TRAVEL_PT) : adapter.minSwipeTravel;
+        this.swipes = swipeStyle ? new SwipeGenerator(swipeStyle, Math.random, minTravel) : undefined;
         if (extras.search) this.searchState = 'pending';
     }
 
