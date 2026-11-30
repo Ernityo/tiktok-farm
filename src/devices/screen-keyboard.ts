@@ -196,6 +196,21 @@ function keyDifference(live: Buffer, reference: Buffer, width: number, top: numb
     return total ? differ / total : 1;
 }
 
+/**
+ * A screen area to leave out of the match, in points: on a BLE phone the AssistiveTouch pointer (a ~37 pt ring)
+ * is drawn into the screenshots and sits on the keyboard while typing.
+ */
+export interface KeyboardOcclusion { x: number; y: number; radiusPt: number }
+
+/** At least this share of a layer's non-volatile keys must be compared (not occluded) for a match. */
+const MIN_COMPARED_SHARE = 0.6;
+
+function occludes(rect: KeyRect, circle: KeyboardOcclusion): boolean {
+    const nx = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
+    const ny = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
+    return Math.hypot(nx - circle.x, ny - circle.y) <= circle.radiusPt;
+}
+
 export interface KeyboardMatch {
     reference: KeyboardReference;
     layer: ReferenceLayer;
@@ -210,7 +225,7 @@ export interface KeyboardMatch {
  * every one of its keys. Screenshots of another size than a reference are
  * scaled to it first (an MJPEG frame can be smaller).
  */
-export async function matchKeyboard(screenshot: Buffer, references: readonly KeyboardReference[]): Promise<KeyboardMatch | undefined> {
+export async function matchKeyboard(screenshot: Buffer, references: readonly KeyboardReference[], occluded: readonly KeyboardOcclusion[] = []): Promise<KeyboardMatch | undefined> {
     let best: KeyboardMatch | undefined;
     const decoded = new Map<string, Buffer>();
     for (const reference of references) {
@@ -224,11 +239,17 @@ export async function matchKeyboard(screenshot: Buffer, references: readonly Key
         }
         for (const layer of reference.layers) {
             let worst = 0;
+            let compared = 0;
+            let comparable = 0;
             for (const key of layer.keys) {
                 if (key.volatile) continue;
+                comparable += 1;
+                if (occluded.some((circle) => occludes(key.rect, circle))) continue;
+                compared += 1;
                 worst = Math.max(worst, keyDifference(live, layer.image, reference.width, reference.top, key.rect, reference.scale));
                 if (worst > MAX_KEY_DIFF_SHARE) break;
             }
+            if (compared < comparable * MIN_COMPARED_SHARE) continue;
             if (worst <= MAX_KEY_DIFF_SHARE && (!best || worst < best.worst)) {
                 best = {
                     reference, layer, worst,
@@ -261,8 +282,8 @@ export type KeyboardRead =
     | { state: 'closed' };
 
 /** Reads one screenshot: a matched layer, an unknown keyboard, or no keyboard at all. */
-export async function readKeyboardScreenshot(screenshot: Buffer, references: readonly KeyboardReference[], scale: number): Promise<KeyboardRead> {
-    const match = await matchKeyboard(screenshot, references);
+export async function readKeyboardScreenshot(screenshot: Buffer, references: readonly KeyboardReference[], scale: number, occluded: readonly KeyboardOcclusion[] = []): Promise<KeyboardRead> {
+    const match = await matchKeyboard(screenshot, references, occluded);
     if (match) return { state: 'matched', match };
     const { data, info } = await sharp(screenshot).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const rows = findKeyRows({ data, width: info.width, height: info.height, channels: info.channels }, scale);
@@ -279,6 +300,8 @@ export interface ScreenKeyboardOptions {
     sleep?(ms: number): Promise<void>;
     /** Where a keyboard no reference matches is saved; undefined: nowhere. */
     saveMismatch?(screenshot: Buffer): Promise<string | undefined>;
+    /** Screen areas drawn over the keyboard (the BLE pointer), asked right after each screenshot: keys there are not compared. */
+    occluded?(): KeyboardOcclusion[];
 }
 
 /** An unknown keyboard is read again this many times (it may still be sliding up or switching layers). */
@@ -301,7 +324,8 @@ export class ScreenKeyboard implements KeyboardDevice {
 
     private async look(): Promise<KeyboardRead> {
         const references = await (this.options.references ?? keyboardReferences)();
-        return readKeyboardScreenshot(await this.options.screenshot(), references, this.options.scale);
+        const screenshot = await this.options.screenshot();
+        return readKeyboardScreenshot(screenshot, references, this.options.scale, this.options.occluded?.() ?? []);
     }
 
     /** The matched layer's keys; [] when no keyboard is shown. */

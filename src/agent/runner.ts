@@ -3,7 +3,7 @@
 // posts and non-Reel cards are skipped in code; every other video is judged
 // by the model in one stateless call.
 //
-//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--warmup-style]
+//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--warmup-style] [--comments]
 //
 // --warmup-style watches like the warm-up does: off-niche videos the persona
 // would enjoy are watched instead of skipped, and long skip streaks are broken.
@@ -13,6 +13,7 @@
 // Facebook/Instagram: --account only picks the niche (that app's niche for the
 // handle, else its TikTok niche); or pass --niche. They like but never save.
 // Facebook and Instagram also comment, rarely (AGENT_COMMENT_CHANCE raises the rate).
+// TikTok comments only with --comments (its sheet is opt-in), at the same rate.
 //
 // --language is the language videos must be in (the phone's language: TikTok
 // shows a translation link on anything else); other videos are skipped.
@@ -41,6 +42,7 @@ const { values } = parseArgs({
         language: { type: 'string', default: 'French' },
         'swipe-style': { type: 'string' },
         'warmup-style': { type: 'boolean', default: false },
+        comments: { type: 'boolean', default: false },
     },
 });
 const swipeStyle = values['swipe-style'] as SwipeStyle | undefined;
@@ -66,6 +68,7 @@ const startOptions = {
     ...(values.udid ? { udid: values.udid } : {}),
     ...(values.niche ? { niche: { description: values.niche, keywords: [], avoid: [] } } : {}),
     ...(swipeStyle ? { swipeStyle } : {}),
+    ...(values.comments ? { comments: true } : {}),
 };
 const { session, observation: first } = await AgentSession.start({ ...startOptions, adapter: AGENT_ADAPTERS[app], source: 'runner' });
 const decider = new OpenRouterDecider(apiKey, model, systemPrompt(session.niche, personality, values.language, app, {

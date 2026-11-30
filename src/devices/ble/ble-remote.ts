@@ -604,6 +604,9 @@ export class BleRemoteControl implements RemoteControl {
                     screenshot: () => this.getScreenshot(udid),
                     scale,
                     perform: (actions) => this.play(actions, { tolerancePt: this.policy.keyTolerancePt }),
+                    // iOS 27 draws the pointer into DVT frames too, for ~15 s after it last moved: while typing it sits on
+                    // the keyboard, so the keys under it (where dead reckoning says it is, give or take) are not compared.
+                    occluded: () => this.pointerOcclusion(),
                 });
                 await keyboard.open(options.field);
                 return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate });
@@ -684,6 +687,15 @@ export class BleRemoteControl implements RemoteControl {
 
     forget(): void {
         void this.close();
+    }
+
+    /** Where the pointer may be drawn in a frame now (points), for matchers that must look past it. */
+    pointerOcclusion(): Array<{ x: number; y: number; radiusPt: number }> {
+        const at = this.tracker.position;
+        if (!at) return [];
+        const radius = this.pointerLook?.radiusPt ?? 10;
+        const slack = Number.isFinite(this.uncertaintyPt) ? Math.min(this.uncertaintyPt, 20) : 20;
+        return [{ x: at.x, y: at.y, radiusPt: radius + slack + 2 }];
     }
 
     // ---- internals

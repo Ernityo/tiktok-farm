@@ -141,3 +141,29 @@ test('types on the default keyboard, going through 123 for @ and digits on Faceb
     await typeOnKeyboard(phone.keyboard, 'la partie 3 @toi', instant);
     assert.equal(phone.typed(), 'la partie 3 @toi');
 });
+
+/** The Facebook letters keyboard with a BLE pointer ring (red, 36.7 pt outer radius, 7.7 pt border) drawn at (x, y) pt. */
+async function withPointer(x: number, y: number): Promise<Buffer> {
+    const r = 36.7 * 2;
+    const svg = `<svg width="${2 * r + 4}" height="${2 * r + 4}" xmlns="http://www.w3.org/2000/svg">`
+        + `<circle cx="${r + 2}" cy="${r + 2}" r="${r - 7.7}" fill="rgb(40,40,40)" fill-opacity="0.35" stroke="rgb(175,34,12)" stroke-width="${2 * 7.7}"/></svg>`;
+    const image = await shot('keyboard/facebook-comment-lower');
+    return sharp(image).composite([{ input: Buffer.from(svg), left: Math.round(x * 2 - r - 2), top: Math.round(y * 2 - r - 2) }]).jpeg({ quality: 90 }).toBuffer();
+}
+
+test('BLE pointer drawn over the keyboard: no match unless its area is left out', async () => {
+    const references = await keyboardReferences();
+    for (const [x, y] of [[180, 700], [60, 760], [350, 820]] as const) {
+        const image = await withPointer(x, y);
+        assert.equal(await matchKeyboard(image, references), undefined, `ring at (${x}, ${y}) breaks the plain match`);
+        const match = await matchKeyboard(image, references, [{ x, y, radiusPt: 36.7 + 8 }]);
+        assert.equal(match?.reference.name, LIGHT, `(${x}, ${y})`);
+        assert.equal(match?.layer.name, 'lower', `(${x}, ${y})`);
+        const read = await readKeyboardScreenshot(image, references, 2, [{ x, y, radiusPt: 36.7 + 8 }]);
+        assert.equal(read.state, 'matched');
+        // The widest area BleRemoteControl leaves out (radius + 20 pt uncertainty + 2).
+        assert.equal((await matchKeyboard(image, references, [{ x, y, radiusPt: 36.7 + 22 }]))?.layer.name, 'lower', `(${x}, ${y}) wide`);
+    }
+    // Leaving out most of the keyboard is not a match.
+    assert.equal(await matchKeyboard(await shot('keyboard/facebook-comment-lower'), references, [{ x: 207, y: 760, radiusPt: 300 }]), undefined);
+});
