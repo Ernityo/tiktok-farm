@@ -40,6 +40,7 @@ import time
 from pymobiledevice3.remote import native_tunnel, userspace_tunnel
 from pymobiledevice3.remote.core_device.hid_service import (
     DIGITIZER_SURFACE_MAIN_TOUCHSCREEN,
+    DIGITIZER_SURFACE_TOUCHSCREEN_GESTURE,
     HID_BUTTON_STATE_DOWN,
     HID_BUTTON_STATE_UP,
     TOUCHSCREEN_CONTACT_COUNT_MAXIMUM,
@@ -47,6 +48,7 @@ from pymobiledevice3.remote.core_device.hid_service import (
     TouchscreenContact,
     UniversalHIDServiceService,
 )
+from pymobiledevice3.remote.xpc_message import XpcUInt64Type
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.screenshot import Screenshot
 from pymobiledevice3.services.notification_proxy import RemoteNotificationProxyService
@@ -315,6 +317,25 @@ async def serve(helper: Helper) -> None:
         out.flush()
 
 
+async def remove_touchscreen_gesture_surface(hid: UniversalHIDServiceService) -> bool:
+    """Remove dtuhidd's built-in touchscreenGesture surface (1281, Generic Desktop Mouse).
+
+    dtuhidd registers 1281 automatically on connect, which makes iOS expose a
+    virtual GCMouse (mice = 1). Its removeService handler allows removing any
+    service ID without touching 257 (mainTouchscreen).
+    """
+    try:
+        await hid.service.send_request({
+            "featureIdentifier": "com.apple.coredevice.feature.remote.universalhidservice",
+            "messageType": "Request",
+            "payload": {"removeService": {"_0": XpcUInt64Type(DIGITIZER_SURFACE_TOUCHSCREEN_GESTURE)}},
+        })
+        return True
+    except Exception as error:
+        status(event="warning", warning=f"removeService({DIGITIZER_SURFACE_TOUCHSCREEN_GESTURE}) failed: {type(error).__name__}: {error}")
+        return False
+
+
 async def main(a) -> None:
     started = time.monotonic()
     rsd = await asyncio.wait_for(open_rsd(a), timeout=a.setup_timeout)
@@ -334,6 +355,7 @@ async def main(a) -> None:
             display = await read_display(rsd)
             hid = UniversalHIDServiceService(rsd)
             await hid.connect()
+            removed_gesture = await remove_touchscreen_gesture_surface(hid)
             try:
                 touch_service_id = await hid.touchscreen_service_id(display.get("uniqueId") if display else None)
             except Exception as error:
@@ -343,15 +365,16 @@ async def main(a) -> None:
             await dvt.__aenter__()
             shot = Screenshot(dvt)
             await shot.__aenter__()
-            return Helper(rsd, hid, dvt, shot, touch_service_id, display)
+            return Helper(rsd, hid, dvt, shot, touch_service_id, display), removed_gesture
 
-        helper = await asyncio.wait_for(setup(), timeout=a.setup_timeout)
+        helper, removed_gesture = await asyncio.wait_for(setup(), timeout=a.setup_timeout)
         status(
             event="ready",
             setupMs=round((time.monotonic() - started) * 1000),
             productVersion=rsd.product_version,
             productType=rsd.product_type,
             touchServiceId=helper.touch_service_id,
+            removedGestureSurface=removed_gesture,
             transport=a.transport,
         )
         try:
