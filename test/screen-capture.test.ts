@@ -3,7 +3,14 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import { imageExtension, imageMimeType, ScreenCapture, type FrameSources } from '../src/devices/screen-capture.js';
+import {
+    DvtFrameSource,
+    imageExtension,
+    imageMimeType,
+    ScreenCapture,
+    type FrameSources,
+} from '../src/devices/screen-capture.js';
+import type { DvtCaptureHandle } from '../src/devices/dvt-capture.js';
 import { WdaRemoteControl } from '../src/devices/wda-remote.js';
 
 const blank = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: { r: 20, g: 30, b: 40 } } });
@@ -108,4 +115,108 @@ test('imageExtension and imageMimeType tell JPEG from PNG', async () => {
     assert.equal(imageExtension(await png()), 'png');
     assert.equal(imageMimeType(await jpeg()), 'image/jpeg');
     assert.equal(imageMimeType(await png()), 'image/png');
+});
+
+test('ScreenCapture with dvt option uses DVT for lossless/fallback while keeping MJPEG fast path', async () => {
+    const frame = await jpeg();
+    const dvtPng = await png();
+    const calls = { stream: 0, wdaScreenshot: 0, dvtGrab: 0, dvtClose: 0 };
+    const sources: FrameSources = {
+        getStreamFrame: async () => { calls.stream += 1; return frame; },
+        getScreenshot: async () => { calls.wdaScreenshot += 1; throw new Error('WDA /screenshot must not be called'); },
+    };
+    const dvt: DvtCaptureHandle = {
+        grab: async () => { calls.dvtGrab += 1; return dvtPng; },
+        close: () => { calls.dvtClose += 1; },
+    };
+    const capture = new ScreenCapture(sources, 'udid-1', { dvt, lastFrames: null });
+    assert.deepEqual(await capture.grab(), dvtPng, 'first grab establishes reference size via DVT');
+    assert.deepEqual(await capture.grab(), frame, 'subsequent grabs use full-res MJPEG');
+    assert.deepEqual(await capture.grabLossless(), dvtPng, 'grabLossless routes to DVT');
+    capture.close();
+    assert.deepEqual(calls, { stream: 1, wdaScreenshot: 0, dvtGrab: 2, dvtClose: 0 });
+});
+
+test('ScreenCapture with source: dvt skips MJPEG completely and closes owned DVT helper', async () => {
+    const dvtPng = await png();
+    const calls = { stream: 0, wdaScreenshot: 0, started: 0, grab: 0, close: 0 };
+    const sources: FrameSources = {
+        getStreamFrame: async () => { calls.stream += 1; throw new Error('MJPEG must not be called'); },
+        getScreenshot: async () => { calls.wdaScreenshot += 1; throw new Error('WDA /screenshot must not be called'); },
+    };
+    const capture = new ScreenCapture(sources, 'udid-1', {
+        source: 'dvt',
+        lastFrames: null,
+        dvt: {
+            start: async () => {
+                calls.started += 1;
+                return {
+                    grab: async () => { calls.grab += 1; return dvtPng; },
+                    close: () => { calls.close += 1; },
+                };
+            },
+        },
+    });
+    assert.deepEqual(await capture.grab(), dvtPng);
+    assert.deepEqual(await capture.grab(), dvtPng);
+    capture.close();
+    assert.deepEqual(calls, { stream: 0, wdaScreenshot: 0, started: 1, grab: 2, close: 1 });
+});
+
+test('ScreenCapture.fromDvt works with zero WDA sources', async () => {
+    const dvtPng = await png();
+    let closed = 0;
+    const capture = ScreenCapture.fromDvt('udid-ble', {
+        lastFrames: null,
+        dvt: {
+            start: async (opts) => {
+                assert.equal(opts.udid, 'udid-ble');
+                return {
+                    grab: async () => dvtPng,
+                    close: () => { closed += 1; },
+                };
+            },
+        },
+    });
+    assert.deepEqual(await capture.grab(), dvtPng);
+    assert.deepEqual(await capture.grabLossless(), dvtPng);
+    capture.close();
+    assert.equal(closed, 1);
+});
+
+test('DvtFrameSource deduplicates concurrent starts and restarts once after a grab failure', async () => {
+    const dvtPng = await png();
+    let starts = 0;
+    let closes = 0;
+    let failOnce = true;
+    const source = new DvtFrameSource({
+        udid: 'udid-1',
+        start: async () => {
+            starts += 1;
+            const instance = starts;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return {
+                grab: async () => {
+                    if (instance === 1 && failOnce) {
+                        failOnce = false;
+                        throw new Error('DVT helper exited');
+                    }
+                    return dvtPng;
+                },
+                close: () => { closes += 1; },
+            };
+        },
+    });
+
+    // Two concurrent grabs share one start; the first one fails and triggers one restart.
+    const [a, b] = await Promise.all([source.getScreenshot('udid-1'), source.getScreenshot('udid-1')]);
+    assert.deepEqual(a, dvtPng);
+    assert.deepEqual(b, dvtPng);
+    assert.equal(starts, 2);
+    assert.equal(closes, 1);
+
+    await assert.rejects(() => source.getScreenshot('other-udid'), /bound to udid-1/);
+    source.close();
+    assert.equal(closes, 2);
+    await assert.rejects(() => source.getScreenshot('udid-1'), /closed/);
 });

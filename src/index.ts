@@ -27,6 +27,7 @@ export {
     type RegistrationUpdate,
 } from './devices/registration.js';
 export * from './devices/wda-remote.js';
+export * from './devices/dvt-capture.js';
 export * from './devices/screen-capture.js';
 export * from './devices/last-frame.js';
 export * from './devices/humanize.js';
