@@ -3,10 +3,11 @@ import path from 'node:path';
 
 import { coordinatesForProfile, validateCoordinateOverrides, type DeviceCoordinateOverrides, type DeviceProfileName } from './coordinates.js';
 import { resolveCalibration, type BleCalibration } from './ble/pointer-planner.js';
-import type { ControlBackend } from './phone-control.js';
+import type { PhoneBackend } from './phone.js';
 import type { JsonObject } from '../types.js';
 
-export type { ControlBackend } from './phone-control.js';
+/** What drives a phone (the `hands` field). The same values as PhoneBackend (phone.ts). */
+export type ControlBackend = PhoneBackend;
 
 /**
  * How the AssistiveTouch pointer looks on a BLE phone (Accessibility > Pointer Control), so the cursor
@@ -37,9 +38,19 @@ export interface RegisteredDevice {
     wdaRemotePort?: number;
     /** MJPEG port inside the phone (MJPEG_SERVER_PORT); defaults to MJPEG_REMOTE_PORT or 9100. */
     mjpegRemotePort?: number;
-    /** Screen capture mode: 'auto' (MJPEG + lossless fallback) or 'dvt' (CoreDevice/DVT only, skipping MJPEG). */
+    /**
+     * Where screen images come from: 'wda' (MJPEG frame + lossless PNG) or 'dvt' (DVT PNG only, no MJPEG).
+     * Default: 'wda' for a WDA phone, 'dvt' for a coredevice or ble phone (their only valid value). See eyesOf.
+     */
+    eyes?: EyesKind;
+    /** Old name of `eyes`: 'dvt' = eyes 'dvt', 'auto' = eyes 'wda'. Still read; `eyes` wins. */
     captureSource?: 'auto' | 'dvt';
-    /** What drives the phone (phone-control.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+) or 'ble'. */
+    /**
+     * What drives the phone (open-phone.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+)
+     * or 'ble' (ESP32 mouse). See controlBackendOf.
+     */
+    hands?: ControlBackend;
+    /** Old name of `hands`. Still read; when both are set they must be the same. */
     controlBackend?: ControlBackend;
     /** Device unlock passcode. Lives here (devices.json is 0600 and git-ignored), never in an API response. */
     passcode?: string;
@@ -56,11 +67,51 @@ export interface RegisteredDevice {
     pluginData: Record<string, JsonObject>;
 }
 
-export const CONTROL_BACKENDS: readonly ControlBackend[] = ['wda', 'coredevice', 'ble'];
+export type EyesKind = 'wda' | 'dvt';
 
-/** The phone's control backend; 'wda' when devices.json doesn't say. */
-export function controlBackendOf(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
-    return device.controlBackend ?? 'wda';
+export const CONTROL_BACKENDS: readonly ControlBackend[] = ['wda', 'coredevice', 'ble'];
+export const EYES_KINDS: readonly EyesKind[] = ['wda', 'dvt'];
+
+/**
+ * What drives the phone: the `hands` field, else the old `controlBackend`, else 'wda'. `hands` wins when
+ * both are set (a devices.json where they differ is refused, see validateHandsSetting).
+ */
+export function controlBackendOf(device: Pick<RegisteredDevice, 'hands' | 'controlBackend'>): ControlBackend {
+    return device.hands ?? device.controlBackend ?? 'wda';
+}
+
+/** The new name of controlBackendOf. */
+export const handsOf = controlBackendOf;
+
+/** Throws unless `hands` is a known value and says the same as `controlBackend` when both are set. */
+export function validateHandsSetting(device: RegisteredDevice): void {
+    const who = device.name || device.udid;
+    if (device.hands !== undefined && !CONTROL_BACKENDS.includes(device.hands)) {
+        throw new Error(`${who}: hands must be one of ${CONTROL_BACKENDS.join(', ')} (got ${JSON.stringify(device.hands)})`);
+    }
+    if (device.hands !== undefined && device.controlBackend !== undefined && device.hands !== device.controlBackend) {
+        throw new Error(`${who}: hands is "${device.hands}" but controlBackend is "${device.controlBackend}"; keep only "hands"`);
+    }
+}
+
+/** The phone's eyes: the `eyes` field, else the old `captureSource`, else 'wda' on a WDA phone and 'dvt' on the others. */
+export function eyesOf(device: Pick<RegisteredDevice, 'eyes' | 'captureSource' | 'hands' | 'controlBackend'>): EyesKind {
+    if (device.eyes) return device.eyes;
+    if (controlBackendOf(device) !== 'wda') return 'dvt';
+    return device.captureSource === 'dvt' ? 'dvt' : 'wda';
+}
+
+/** Throws unless `eyes` is a known value that fits the phone's control backend. */
+export function validateEyesSetting(device: RegisteredDevice): void {
+    if (device.eyes === undefined) return;
+    const who = device.name || device.udid;
+    if (!EYES_KINDS.includes(device.eyes)) {
+        throw new Error(`${who}: eyes must be one of ${EYES_KINDS.join(', ')} (got ${JSON.stringify(device.eyes)})`);
+    }
+    const backend = controlBackendOf(device);
+    if (backend !== 'wda' && device.eyes !== 'dvt') {
+        throw new Error(`${who}: eyes must be "dvt" on a ${backend} phone (it has no WDA)`);
+    }
 }
 
 /** The old name of controlBackendOf. */
@@ -201,6 +252,8 @@ export async function loadRegisteredDevices(registryPath = defaultRegistryPath):
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
         validateBleSettings(device);
+        validateHandsSetting(device);
+        validateEyesSetting(device);
         device.pluginData ??= {};
     }
     return devices;
@@ -211,6 +264,8 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
         validateBleSettings(device);
+        validateHandsSetting(device);
+        validateEyesSetting(device);
         if (device.passcode !== undefined && !PASSCODE_PATTERN.test(device.passcode)) {
             throw new Error(`Device ${device.udid} passcode must contain at least four digits`);
         }
@@ -226,7 +281,13 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     validatePhonePorts(devices);
     await mkdir(path.dirname(registryPath), { recursive: true });
     const temporaryPath = `${registryPath}.${process.pid}.tmp`;
-    await writeFile(temporaryPath, `${JSON.stringify(devices, null, 2)}\n`, { mode: 0o600 });
+    // `controlBackend` is only written for an entry that has no `hands`: an entry with both keeps `hands`.
+    const written = devices.map((device) => {
+        if (device.hands === undefined || device.controlBackend === undefined) return device;
+        const { controlBackend: _oldName, ...rest } = device;
+        return rest;
+    });
+    await writeFile(temporaryPath, `${JSON.stringify(written, null, 2)}\n`, { mode: 0o600 });
     await rename(temporaryPath, registryPath);
 }
 

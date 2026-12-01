@@ -1,137 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { HidButtonAction, HidButtonName, HidDeviceInfo, HidFrame, HidLinkHandle, HidTouchResult } from '../src/devices/coredevice/hid-link.js';
-import type { CoreDeviceRemoteOptions } from '../src/devices/coredevice/coredevice-remote.js';
+// What keeps WebDriverAgent away from a phone that is driven another way ("hands": "coredevice" or "ble"):
+// the WDA-only tools refuse it, wda-service never launches or probes WDA on it, the identity check says so,
+// and the WDA build and launch commands skip it. (Which hands and eyes a phone gets: open-phone.test.ts.)
 
 // registry.ts reads DEVICES_CONFIG_PATH once, at first import: one temp file for every test here.
 const configPath = path.join(await mkdtemp(path.join(os.tmpdir(), 'pf-backend-')), 'devices.json');
 process.env.DEVICES_CONFIG_PATH = configPath;
 
-const { CoreDeviceRemoteControl } = await import('../src/devices/coredevice/coredevice-remote.js');
-const { WdaRemoteControl } = await import('../src/devices/wda-remote.js');
-const { BleRemoteControl } = await import('../src/devices/ble/ble-remote.js');
-const {
-    coreDeviceLeases, phoneControlFor, phoneControlForDevice, requireWdaBackend,
-} = await import('../src/devices/phone-control-factory.js');
-const { RegistryRemoteControl, RegistryWdaRemoteControl } = await import('../src/devices/registry-remote.js');
+const { requireWdaBackend } = await import('../src/devices/require-wda.js');
 const { DeviceConnectionManager, COREDEVICE_READY_MESSAGE } = await import('../src/devices/connection-manager.js');
 const { serviceVerdict } = await import('../src/devices/verify-wda.js');
 const { resolveBuildTargets, resolveTargetUdid } = await import('../src/devices/wda/target-device.js');
 
-class FakeLink implements HidLinkHandle {
-    closed = false;
-    screenshots = 0;
-    async touch(frames: HidFrame[]): Promise<HidTouchResult> { return { sentMs: [], lateMs: 0, durationMs: frames.at(-1)!.t }; }
-    async button(_name: HidButtonName, _action?: HidButtonAction, _holdMs?: number): Promise<void> {}
-    async screenshot(): Promise<Buffer> { this.screenshots += 1; return Buffer.from('png'); }
-    async lockState(): Promise<{ locked: boolean }> { return { locked: false }; }
-    async info(): Promise<HidDeviceInfo> {
-        return { udid: 'x', productVersion: '27.2.1', productType: 'iPhone14,6', buildVersion: 'X', touchServiceId: 1, display: { pointSize: [375, 667], pointScale: 2 } };
-    }
-    async ping(): Promise<void> {}
-    close(): void { this.closed = true; }
-}
-
-function fakeCoreDevice(links: FakeLink[]) {
-    return (options: CoreDeviceRemoteOptions) => {
-        const link = new FakeLink();
-        links.push(link);
-        return new CoreDeviceRemoteControl({ ...options, link, devicectl: async () => ({}), lastFrames: null });
-    };
-}
-
 const WDA_PHONE = { name: 'XR', udid: 'wda-1', wdaLocalPort: 8310, mjpegLocalPort: 9310, pluginData: {} };
 const CD_PHONE = { name: 'SE3', udid: 'cd-1', controlBackend: 'coredevice' as const, passcode: '123456', pluginData: {} };
-const BLE_PHONE = { name: 'BLE', udid: 'ble-1', controlBackend: 'ble' as const, pluginData: {} };
-
-test('the factory builds WDA for phones without controlBackend and CoreDevice for coredevice phones', async () => {
-    await writeFile(configPath, JSON.stringify([WDA_PHONE, CD_PHONE, BLE_PHONE]));
-    const links: FakeLink[] = [];
-    const createCoreDevice = fakeCoreDevice(links);
-
-    const wda = await phoneControlFor('wda-1', { wda: { wdaUrl: 'http://127.0.0.1:8310' }, createCoreDevice });
-    assert.ok(wda instanceof WdaRemoteControl);
-    assert.equal((wda as InstanceType<typeof WdaRemoteControl>).wdaUrl, 'http://127.0.0.1:8310');
-    assert.equal(links.length, 0, 'no CoreDevice helper for a WDA phone');
-
-    const unregistered = phoneControlForDevice(undefined, 'loose', { createCoreDevice });
-    assert.ok(unregistered instanceof WdaRemoteControl, 'an unregistered phone stays on WDA');
-
-    const core = await phoneControlFor('cd-1', { createCoreDevice });
-    assert.ok(core instanceof CoreDeviceRemoteControl);
-    assert.equal((core as InstanceType<typeof CoreDeviceRemoteControl>).passcode, '123456', 'passcode from devices.json');
-    assert.equal(links.length, 1);
-    assert.equal((await core.getScreenInfo('cd-1')).screenSize.width, 375);
-    core.close();
-
-    const ble = await phoneControlFor('ble-1', { createCoreDevice });
-    assert.ok(ble instanceof BleRemoteControl, 'a BLE phone gets the BLE mouse control');
-    assert.equal(links.length, 1, 'and no CoreDevice helper');
-    await ble.close();
-});
-
-test('CoreDevice controls are shared per phone; the helper stops when the last lease closes', async () => {
-    const links: FakeLink[] = [];
-    const createCoreDevice = fakeCoreDevice(links);
-    const a = phoneControlForDevice(CD_PHONE, 'cd-1', { createCoreDevice });
-    const b = phoneControlForDevice(CD_PHONE, 'cd-1', { createCoreDevice });
-    assert.equal(links.length, 1, 'one helper for both');
-    assert.equal(coreDeviceLeases('cd-1'), 2);
-    await a.captureScreen('cd-1');
-    await b.captureScreen('cd-1');
-    assert.equal(links[0]!.screenshots, 2);
-
-    a.close();
-    a.close(); // a second close of the same lease changes nothing
-    assert.equal(coreDeviceLeases('cd-1'), 1);
-    assert.equal(links[0]!.closed, false, 'still used by b');
-    b.close();
-    assert.equal(links[0]!.closed, true);
-    assert.equal(coreDeviceLeases('cd-1'), 0);
-
-    const c = phoneControlForDevice(CD_PHONE, 'cd-1', { createCoreDevice });
-    assert.equal(links.length, 2, 'a new helper after the last one stopped');
-    // A new passcode: new leases get a new control, the old one lives until its lease closes.
-    const d = phoneControlForDevice({ ...CD_PHONE, passcode: '654321' }, 'cd-1', { createCoreDevice });
-    assert.equal(links.length, 3);
-    assert.equal((d as InstanceType<typeof CoreDeviceRemoteControl>).passcode, '654321');
-    c.close();
-    assert.equal(links[1]!.closed, true);
-    assert.equal(links[2]!.closed, false);
-    d.close();
-});
-
-test('the registry picks the backend per phone and only verifies WDA phones', async () => {
-    await writeFile(configPath, JSON.stringify([WDA_PHONE, CD_PHONE, BLE_PHONE]));
-    const links: FakeLink[] = [];
-    const verified: string[] = [];
-    const remote = new RegistryRemoteControl({ verify: async (udid) => { verified.push(udid); }, createCoreDevice: fakeCoreDevice(links) });
-    assert.equal(RegistryWdaRemoteControl, RegistryRemoteControl, 'old name kept');
-
-    assert.ok(await remote.control('wda-1') instanceof WdaRemoteControl);
-    assert.deepEqual(verified, ['wda-1']);
-
-    const core = await remote.control('cd-1');
-    assert.ok(core instanceof CoreDeviceRemoteControl);
-    assert.equal(await remote.control('cd-1'), core, 'cached');
-    assert.deepEqual(verified, ['wda-1'], 'a CoreDevice phone is never checked against wda-service');
-    assert.equal(links.length, 1);
-
-    remote.forget('cd-1');
-    assert.equal(links[0]!.closed, true, 'forget releases the helper');
-
-    const ble = await remote.control('ble-1');
-    assert.ok(ble instanceof BleRemoteControl);
-    assert.deepEqual(verified, ['wda-1'], 'nor is a BLE phone');
-    remote.forget('ble-1');
-});
 
 test('requireWdaBackend refuses CoreDevice phones (frame-check, TikTok media import)', () => {
     assert.doesNotThrow(() => requireWdaBackend(WDA_PHONE, 'frame-check'));
+    assert.throws(() => requireWdaBackend({ udid: 'ble-1', hands: 'ble' }, 'frame-check'), /ble-1 is driven over BLE \("hands": "ble" in devices.json\)/);
     assert.doesNotThrow(() => requireWdaBackend(undefined, 'frame-check'));
     assert.throws(() => requireWdaBackend(CD_PHONE, 'frame-check (WDA /screenshot vs MJPEG)'),
         /frame-check \(WDA \/screenshot vs MJPEG\) needs WebDriverAgent, but cd-1 is driven over CoreDevice/);
@@ -204,6 +95,8 @@ test('WDA build and launch commands skip or refuse CoreDevice phones', async () 
     const loadRegistered = async () => [
         { udid: 'wda-1', name: 'XR' },
         { udid: 'cd-1', name: 'SE3', controlBackend: 'coredevice' as const },
+        // The field's new name is read the same way.
+        { udid: 'ble-1', name: '11 Pro Max', hands: 'ble' as const },
     ];
     assert.equal(await resolveTargetUdid({ argv: [], env: {}, loadRegistered, loadConnected: async () => [] }), 'wda-1',
         'the only WDA phone is the default target');
@@ -212,6 +105,8 @@ test('WDA build and launch commands skip or refuse CoreDevice phones', async () 
     await assert.rejects(resolveTargetUdid({ argv: [], env: { IOS_UDID: 'cd-1' }, loadRegistered, loadConnected: async () => [] }),
         /never runs WDA/);
     assert.deepEqual(await resolveBuildTargets({ argv: ['--all'], env: {}, loadRegistered }), ['wda-1']);
+    await assert.rejects(resolveTargetUdid({ argv: ['--udid', 'ble-1'], env: {}, loadRegistered, loadConnected: async () => [] }),
+        /driven over ble .* never runs WDA/);
     // A plugged-in CoreDevice phone is not picked as "the only connected iPhone".
     const onlyCore = async () => [{ udid: 'cd-1', name: 'SE3', controlBackend: 'coredevice' as const }];
     assert.equal(await resolveTargetUdid({ argv: [], env: {}, loadRegistered: onlyCore, loadConnected: async () => ['cd-1', 'other'] }), 'other');

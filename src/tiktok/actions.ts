@@ -2,10 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-    humanSwipe, humanTap, imageExtension,
-    type HumanSwipe, type PhoneTouch, type Point, type SwipeOptions, type TapOptions, type PhoneControl,
-} from '@git-agni/phone-farm-core';
+import { humanSwipe, humanTap, type HumanSwipe, type Point, type PointerAction, type SwipeOptions, type TapOptions } from '../devices/humanize.js';
+import { imageExtension, type Phone, type PhoneTouch } from '../devices/phone.js';
 import { findHandleMatch, pointFromWord, recognizeWords, type OcrWord } from './ocr.js';
 
 // TikTok can open on a full-screen launch ad ("Passer la pub") that turns
@@ -15,8 +13,22 @@ export function appLaunchSettleMs(random: () => number = Math.random): number {
     return Math.round(5000 + random() * 2000);
 }
 
-// Taps and swipes go to the phone through its PhoneTouch (from
-// PhoneControl.touch(udid)).
+// Taps and swipes go to the phone through a PhoneTouch: the phone's
+// hands.perform (see touchOf).
+
+/** The touch screen of a phone's hands, for tapCoordinate and the swipes here. */
+export function touchOf(phone: { udid: string; hands: { perform(actions: readonly PointerAction[]): Promise<void> } }): PhoneTouch {
+    return { udid: phone.udid, perform: (actions) => phone.hands.perform(actions) };
+}
+
+/** Unlocks the phone when its hands can. When they cannot, it only says the phone must already be unlocked. */
+export async function unlockPhone(phone: Pick<Phone, 'udid' | 'hands' | 'unlock'>, log: (line: string) => void = console.log): Promise<void> {
+    if (!phone.hands.can.unlock) {
+        log(`${phone.udid} cannot be unlocked from here; it must already be unlocked (by hand)`);
+        return;
+    }
+    await phone.unlock();
+}
 
 // Every automated tap lands a few points off-target with a variable press
 // length (see humanize.ts). `radius` caps the offset — keep it under half the
@@ -51,6 +63,14 @@ export interface AccountSwitchCoords {
     switcherTriggerY: number;
 }
 
+/** What switchTikTokAccount needs from a phone: taps, frames and the points → pixels scale. */
+export interface AccountSwitchScreen {
+    udid: string;
+    touch: PhoneTouch;
+    scale: number;
+    screenshot(): Promise<Buffer>;
+}
+
 function switcherIsOpen(words: OcrWord[]): boolean {
     return words.some((word) => word.text.trim().toLowerCase() === 'switch');
 }
@@ -63,12 +83,11 @@ function switcherIsOpen(words: OcrWord[]): boolean {
 // live-tap-calibrated coordinate plus retries is what held up under
 // repeated real-device runs).
 export async function switchTikTokAccount(
-    remote: PhoneControl,
-    udid: string,
+    screen: AccountSwitchScreen,
     targetHandle: string,
     coords: AccountSwitchCoords,
 ): Promise<void> {
-    const touch = remote.touch(udid);
+    const { touch, udid, scale } = screen;
     await tapCoordinate(touch, coords.profileTabX, coords.profileTabY, 'Profile tab');
     // Longer than the other settle pauses here: a fresh app launch can pop
     // up a transient tooltip/announcement bubble over the profile header
@@ -77,8 +96,7 @@ export async function switchTikTokAccount(
     // cases, auto-dismiss before it stops intercepting taps in that area.
     await delay(2000);
 
-    const { scale } = await remote.getScreenInfo(udid);
-    const profileWords = await recognizeWords(await remote.captureScreen(udid));
+    const profileWords = await recognizeWords(await screen.screenshot());
 
     if (findHandleMatch(profileWords, targetHandle)) {
         console.log(`Already on TikTok account ${targetHandle}`);
@@ -91,7 +109,7 @@ export async function switchTikTokAccount(
     for (let attempt = 1; attempt <= MAX_SWITCHER_OPEN_ATTEMPTS && !opened; attempt += 1) {
         await tapCoordinate(touch, coords.switcherTriggerX, coords.switcherTriggerY, `Account switcher (attempt ${attempt})`);
         await delay(1500);
-        switcherWords = await recognizeWords(await remote.captureScreen(udid));
+        switcherWords = await recognizeWords(await screen.screenshot());
         opened = switcherIsOpen(switcherWords);
     }
     if (!opened) {
@@ -112,9 +130,9 @@ export async function switchTikTokAccount(
     await tapCoordinate(touch, coords.profileTabX, coords.profileTabY, 'Profile tab (verify)');
     await delay(1000);
 
-    const verifyWords = await recognizeWords(await remote.captureScreen(udid));
+    const verifyWords = await recognizeWords(await screen.screenshot());
     if (!findHandleMatch(verifyWords, targetHandle)) {
-        const screenshot = await remote.captureScreen(udid);
+        const screenshot = await screen.screenshot();
         const screenshotPath = path.resolve('.wda', `account-switch-failed-${udid}.${imageExtension(screenshot)}`);
         await mkdir(path.dirname(screenshotPath), { recursive: true });
         await writeFile(screenshotPath, screenshot);

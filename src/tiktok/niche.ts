@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue, RegisteredDevice } from '@git-agni/phone-farm-core';
+import type { JsonObject, JsonValue, RegisteredDevice } from '../types.js';
 
 import { TIKTOK_PLUGIN_ID } from './runtime-settings.js';
 

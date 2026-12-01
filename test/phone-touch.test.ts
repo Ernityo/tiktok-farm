@@ -6,22 +6,26 @@ import { fileURLToPath } from 'node:url';
 
 import { humanSwipe, humanTap, type PointerAction } from '../src/devices/humanize.js';
 import { isWdaConnectionLost } from '../src/devices/wda/connection-lost.js';
-import { RemoteDeviceError, WdaRemoteControl } from '../src/devices/wda-remote.js';
+import { WdaHands } from '../src/devices/hands/wda-hands.js';
+import { RemoteDeviceError, type PhoneTouch } from '../src/devices/phone.js';
+import { WdaClient } from '../src/devices/wda/wda-client.js';
 import { performSwipe, swipeCoordinates, tapCoordinate } from '../src/tiktok/actions.js';
 
 interface SentRequest { url: string; method?: string; body: unknown }
 
-function recordingRemote(udid = 'udid-1'): { remote: WdaRemoteControl; sent: SentRequest[] } {
+/** The touch screen flows get (touchOf in src/tiktok/actions.ts), on WDA hands. */
+function touchOn(fetchImpl: typeof fetch, udid = 'udid-1'): PhoneTouch {
+    const hands = new WdaHands(new WdaClient({ wdaUrl: 'http://127.0.0.1:8123/', mjpegUrl: 'http://127.0.0.1:9123', fetchImpl }), udid);
+    return { udid, perform: (actions) => hands.perform(actions) };
+}
+
+function recordingTouch(): { touch: PhoneTouch; sent: SentRequest[] } {
     const sent: SentRequest[] = [];
-    const remote = new WdaRemoteControl({
-        deviceUdid: udid,
-        wdaUrl: 'http://127.0.0.1:8123/',
-        fetchImpl: (async (url: string, init?: RequestInit) => {
-            sent.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
-            return new Response(JSON.stringify({ value: null }), { status: 200 });
-        }) as typeof fetch,
-    });
-    return { remote, sent };
+    const touch = touchOn((async (url: string, init?: RequestInit) => {
+        sent.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
+        return new Response(JSON.stringify({ value: null }), { status: 200 });
+    }) as typeof fetch);
+    return { touch, sent };
 }
 
 /** What WDA receives for `actions`: one touch finger, every move in viewport coordinates. */
@@ -46,9 +50,9 @@ function sequence(): () => number {
 }
 
 test('tapCoordinate plays the same humanTap actions on /wda/absolute-actions', async (t) => {
-    const { remote, sent } = recordingRemote();
+    const { touch, sent } = recordingTouch();
     t.mock.method(Math, 'random', sequence());
-    await tapCoordinate(remote.touch('udid-1'), 120, 640, 'Like', { radius: 4 });
+    await tapCoordinate(touch, 120, 640, 'Like', { radius: 4 });
 
     const expected = humanTap({ x: 120, y: 640 }, { radius: 4 }, sequence());
     assert.equal(sent.length, 1);
@@ -58,8 +62,7 @@ test('tapCoordinate plays the same humanTap actions on /wda/absolute-actions', a
 });
 
 test('swipeCoordinates and performSwipe send the planned swipe unchanged', async (t) => {
-    const { remote, sent } = recordingRemote();
-    const touch = remote.touch('udid-1');
+    const { touch, sent } = recordingTouch();
 
     const planned = humanSwipe({ x: 200, y: 700 }, { x: 200, y: 200 }, 300, {}, sequence());
     const returned = await performSwipe(touch, planned);
@@ -74,18 +77,10 @@ test('swipeCoordinates and performSwipe send the planned swipe unchanged', async
     assert.equal(sent.length, 2);
 });
 
-test('touch() only hands out the device the remote control is for', () => {
-    const { remote } = recordingRemote('udid-1');
-    assert.throws(() => remote.touch('someone-else'), RemoteDeviceError);
-});
-
 test('a closed WDA port forward during a tap counts as WDA lost', async () => {
     const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8123'), { code: 'ECONNREFUSED' });
-    const remote = new WdaRemoteControl({
-        deviceUdid: 'udid-1',
-        fetchImpl: (async () => { throw new TypeError('fetch failed', { cause: refused }); }) as typeof fetch,
-    });
-    const error = await tapCoordinate(remote.touch('udid-1'), 10, 10, 'x').then(() => undefined, (caught: unknown) => caught);
+    const touch = touchOn((async () => { throw new TypeError('fetch failed', { cause: refused }); }) as typeof fetch);
+    const error = await tapCoordinate(touch, 10, 10, 'x').then(() => undefined, (caught: unknown) => caught);
     assert.ok(error instanceof RemoteDeviceError);
     assert.equal(isWdaConnectionLost(error), true);
 });

@@ -18,12 +18,16 @@ export interface RegisteredDevice extends DeviceIdentity {
     mjpegRemotePort?: number;
     /** Compiled tap-layout key; canonical here, not in pluginData. */
     coordinateProfile?: string;
-    /** Screen capture mode: 'auto' (MJPEG + DVT/WDA lossless fallback) or 'dvt' (CoreDevice/DVT only, no MJPEG). */
+    /** Where screen images come from: 'wda' (MJPEG frame + lossless PNG) or 'dvt' (DVT PNG only). Default 'wda' on a WDA phone, 'dvt' on the others. */
+    eyes?: 'wda' | 'dvt';
+    /** Old name of `eyes` ('auto' = 'wda'); still read. */
     captureSource?: 'auto' | 'dvt';
     passcode?: string;
     coordinates?: Record<string, { x: number; y: number }>;
     disabled?: boolean;
-    /** 'wda' (default), 'coredevice' (USB HID, iOS 27+) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch); the last two have no WDA. */
+    /** What drives the phone: 'wda' (default), 'coredevice' (USB HID, iOS 27+) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch); the last two have no WDA. */
+    hands?: 'wda' | 'coredevice' | 'ble';
+    /** Old name of `hands`; still read. When both are set they must be the same. */
     controlBackend?: 'wda' | 'coredevice' | 'ble';
     /** BLE phones: the ESP32 serial port on the Mac. */
     bleSerialPort?: string;

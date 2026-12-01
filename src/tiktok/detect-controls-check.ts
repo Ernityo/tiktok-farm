@@ -1,6 +1,6 @@
 // Read-only check of TikTok like/save detection. Never taps the phone.
 //
-//   npm run detect:check                       # live screenshot from WDA
+//   npm run detect:check                       # live frame from the phone
 //   npm run detect:check -- --image shot.png   # offline, a saved screenshot
 //   npm run detect:check -- --image shot.png --scale 3
 //
@@ -12,9 +12,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 
-import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type PhoneControl,
-} from '@git-agni/phone-farm-core';
+import { resolveDeviceCoordinates } from '../devices/coordinates.js';
+import { openPhone } from '../devices/open-phone.js';
+import { loadRegisteredDevices } from '../devices/registry.js';
+import { imageExtension } from '../devices/phone.js';
 import { detectAd } from './ad-detection.js';
 import { detectEngagementControls, MIN_RAIL_CONFIDENCE } from './engagement-controls.js';
 import { coordinateProfile } from './runtime-settings.js';
@@ -39,16 +40,14 @@ if (imagePath) {
     console.log(`Using image ${imagePath} (scale ${scale})`);
 } else {
     if (!udid) throw new Error('Pass --udid or set IOS_UDID (more than one device is registered).');
-    const remote: PhoneControl = phoneControlForDevice(device, udid, {
-        wda: {
-            wdaUrl: process.env.WDA_URL ?? `http://127.0.0.1:${device?.wdaLocalPort ?? 8100}`,
-            mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device?.mjpegLocalPort ?? 9100}`,
-        },
-    });
+    if (!device) throw new Error(`Device ${udid} is not registered in devices.json`);
+    // Read-only: no app is opened, the stream settings stay as they are.
+    const phone = await openPhone(device, { wda: { stream: 'off' } });
     try {
-        [screenshot, { scale }] = await Promise.all([remote.captureScreen(udid), remote.getScreenInfo(udid)]);
+        screenshot = await phone.eyes.frame();
+        scale = phone.screen.scale;
     } finally {
-        await remote.close();
+        await phone.close();
     }
     console.log(`Took live screenshot from ${udid} (scale ${scale})`);
 }

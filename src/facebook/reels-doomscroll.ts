@@ -2,11 +2,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type AppSession, type PhoneControl,
-} from '@git-agni/phone-farm-core';
+import { resolveDeviceCoordinates } from '../devices/coordinates.js';
+import { openPhone } from '../devices/open-phone.js';
+import { imageExtension, type AppSession, type Phone } from '../devices/phone.js';
+import { loadRegisteredDevices } from '../devices/registry.js';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
-import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
+import { performSwipe, swipeCoordinates, tapCoordinate, touchOf, unlockPhone } from '../tiktok/actions.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
@@ -62,7 +63,6 @@ const likeEnabled = booleanEnv('DOOMSCROLL_LIKE_ENABLED', true);
 // usual watch time.
 const fullWatchPercent = percentEnv('DOOMSCROLL_FULL_WATCH_PERCENT', 20);
 const facebookBundleId = process.env.FACEBOOK_BUNDLE_ID ?? 'com.facebook.Facebook';
-const wdaUrl = process.env.WDA_URL;
 
 const registeredDevice = (await loadRegisteredDevices()).find((device) => device.udid === udid);
 const coordinates = resolveDeviceCoordinates(coordinateProfile(registeredDevice), registeredDevice?.coordinates);
@@ -111,8 +111,8 @@ const interactionPauseMs = () => Math.round(200 + Math.random() * 400);
 const glanceMs = () => Math.round(700 + Math.random() * 800);
 
 let app: AppSession | undefined;
-// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
-let control: PhoneControl | undefined;
+// Closed at the end: a phone's device helper would otherwise keep this process alive.
+let phone: Phone | undefined;
 let reelsViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -129,15 +129,18 @@ const runStartedAt = Date.now();
 console.log(`Starting Facebook Reels doomscroll: profile=${personality} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} fullWatchPercent=${fullWatchPercent}`);
 
 try {
-    const remoteControl: PhoneControl = control = phoneControlForDevice(registeredDevice, udid, { wda: { wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad } });
+    if (!registeredDevice) throw new Error(`Device ${udid} is not registered in devices.json`);
+    // openPhone picks the hands and eyes from devices.json. On a WDA phone it also checks that the WDA
+    // answering is this phone's. The stream settings stay as they are (as before this script used openPhone).
+    const opened = phone = await openPhone(registeredDevice, { wda: { stream: 'off' } });
     console.log('Checking device lock state');
-    await remoteControl.unlock(udid);
+    await unlockPhone(opened);
 
     console.log(`Opening Facebook on ${udid}`);
-    app = await remoteControl.openApp(udid, facebookBundleId, { launch: true });
-    const touch = remoteControl.touch(udid);
+    app = await opened.hands.openApp(facebookBundleId, { launch: true });
+    const touch = touchOf(opened);
     await delay(4000);
-    const { scale } = await remoteControl.getScreenInfo(udid);
+    const { scale } = opened.screen;
 
     // Debug mode (DOOMSCROLL_DEBUG_DIR=<folder>): saves every screenshot the
     // script looks at, plus one after each like and swipe.
@@ -149,7 +152,7 @@ try {
             if (settleMs) await delay(settleMs);
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
-            const image = screenshot ?? await remoteControl.captureScreen(udid);
+            const image = screenshot ?? await opened.eyes.frame();
             const file = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-reel${reelsViewed}-${label}.${imageExtension(image)}`);
             await writeFile(file, image);
             console.log(`[debug] screenshot ${file}`);
@@ -160,7 +163,7 @@ try {
 
     const locateControls = async (label: string): Promise<ReelsControls | undefined> => {
         try {
-            const screenshot = await remoteControl.captureScreen(udid);
+            const screenshot = await opened.eyes.frame();
             await debugShot(label, screenshot);
             return await detectReelsControls(screenshot, scale);
         } catch (error) {
@@ -174,7 +177,7 @@ try {
     // French (keep watching) rather than skipping blindly.
     const isTranslated = async (): Promise<boolean> => {
         try {
-            const screenshot = await remoteControl.captureScreen(udid);
+            const screenshot = await opened.eyes.frame();
             await debugShot('caption', screenshot);
             const { translated, score } = await detectTranslatedCaption(screenshot, scale);
             if (translated) console.log(`Caption shows "Afficher l'original" (score ${score.toFixed(2)}): translated, not French`);
@@ -201,7 +204,7 @@ try {
             }
             let progress: number | undefined;
             try {
-                progress = await readReelProgress(await remoteControl.captureScreen(udid), scale);
+                progress = await readReelProgress(await opened.eyes.frame(), scale);
             } catch (error) {
                 console.log(`Progress read failed: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -346,5 +349,5 @@ try {
     console.log(`Finished Facebook Reels doomscroll: reelsViewed=${reelsViewed} swipes=${swipes} likes=${likes} alreadyLiked=${alreadyLiked} translatedSkipped=${translatedSkipped} elapsedMs=${Date.now() - runStartedAt} reason=${reason}`);
 } finally {
     if (app) await app.close();
-    await control?.close();
+    await phone?.close();
 }

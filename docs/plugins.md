@@ -85,7 +85,7 @@ export const likeTask: TaskDefinition<LikePayload> = {
         }
         return { exitCode: 0, stopped: false };
 
-        // Option B: hand off to a subprocess (WdaRemoteControl + openAppSession, OCR, ffmpeg …).
+        // Option B: hand off to a subprocess (openPhone, OCR, ffmpeg …).
         // return context.runProcess({
         //     entrypoint: fileURLToPath(new URL('./like-feed.ts', import.meta.url)),
         //     env: { LIKE_COUNT: String(payload.count) },
@@ -103,7 +103,7 @@ export const likeTask: TaskDefinition<LikePayload> = {
 | `executionId`, `attempt` | Identity / retry number |
 | `device` | `{ udid, name, osVersion?, productType? }` |
 | `devicePluginData` | `devices.json` → `pluginData[yourPluginId]` for this device |
-| `automation` | `activateApp` (bring to front, launching if needed), `terminateApp`, `pause(ms, signal)`, `screenshot`, `tap(x,y)`, `swipe(x1,y1,x2,y2,ms)` — points, via WDA |
+| `automation` | `activateApp` (bring to front, launching if needed), `terminateApp`, `pause(ms, signal)`, `screenshot`, `tap(x,y)`, `swipe(x1,y1,x2,y2,ms)` — points, on any phone (built on a `Phone`) |
 | `assets` | `StoredAsset[]` — uploaded files for this task, already on disk (`asset.path`) |
 | `workspaceDirectory` | Private temp dir, deleted after the run |
 | `signal` | `AbortSignal` — fires on stop request or deadline. **Check it and return `{ stopped: true }` promptly.** |
@@ -117,31 +117,52 @@ boolean, error?: string }`. `exitCode === 0 && !error` is success.
 
 There is **no Appium server** (breaking change, see below). A subprocess
 started with `runProcess` gets `IOS_UDID`, `WDA_URL`, `MJPEG_URL` and
-`IOS_PASSCODE` (when set) in its environment and talks to the phone's
-WebDriverAgent directly with the core package's exports:
+`IOS_PASSCODE` (when the phone has a passcode) in its environment. It opens
+the phone with `openPhone` from the core package and gets a `Phone`: its
+eyes, its hands and the skills. The same code works on every phone, whatever
+drives it (WebDriverAgent, CoreDevice or the BLE mouse).
 
 ```ts
-import { openAppSession, WdaRemoteControl } from '@git-agni/phone-farm-core';
+import { humanTap, openPhoneByUdid } from '@git-agni/phone-farm-core';
 
-const udid = process.env.IOS_UDID!;
-const remote = new WdaRemoteControl({ deviceUdid: udid }); // WDA_URL / MJPEG_URL from the env
-await remote.unlock(udid);
-// Relaunch the app from cold; close() closes it again (launch: false attaches instead and leaves it open).
-const app = await openAppSession(remote, udid, 'com.burbn.instagram', { launch: true });
+// Looks the phone up in devices.json. On a WDA phone it uses WDA_URL / MJPEG_URL
+// from the environment and checks that the WDA there is this phone's.
+const phone = await openPhoneByUdid(process.env.IOS_UDID!);
 try {
-    const touch = remote.touch(udid);          // tap/swipe pointer actions (see humanTap / humanSwipe)
-    const frame = await remote.captureScreen(udid);
-    await remote.openUrl(udid, 'https://www.instagram.com/reels/', { bundleId: app.bundleId, sessionId: app.sessionId });
-    await app.typeKeys('hello');               // XCTest keyboard input into the focused field
+    if (phone.hands.can.unlock) await phone.unlock();
+    // Relaunch the app from cold; close() closes it again (launch: false attaches instead and leaves it open).
+    const app = await phone.hands.openApp('com.burbn.instagram', { launch: true });
+    try {
+        const frame = await phone.eyes.frame();            // the screen now (a JPEG or a PNG)
+        await phone.hands.perform(humanTap({ x: 200, y: 600 }).actions);   // see also humanSwipe, planTouchGesture
+        await phone.hands.openUrl('https://www.instagram.com/reels/', { bundleId: app.bundleId });
+        await phone.typeText('hello', { field: { x: 200, y: 800 } });      // taps the keys of the on-screen keyboard
+    } finally {
+        await app.close();
+    }
 } finally {
-    await app.close();
+    await phone.close();
 }
 ```
 
-`WdaRemoteControl` also has `launchApp`, `activateApp`, `terminateApp`,
-`appState`, `updateSettings` / `getSettings`, `typeText` (human typing on the
-on-screen keyboard), `lock` / `unlock` and `isLocked`. WDA keeps one session per
-phone: opening one ends the previous one, and sessions never time out.
+What a `Phone` has:
+
+- `phone.eyes`: `frame()` (fast, may be a JPEG) and `lossless()` (a PNG).
+- `phone.hands`: `perform(actions)`, `button(name)`, `goHome()`, `isLocked()`,
+  `openApp`, `activateApp`, `terminateApp`, `appState`, `openUrl`. Ask
+  `phone.hands.can` (`buttons`, `lockState`, `unlock`) before a button press
+  or an unlock: BLE hands press no button.
+- `phone.screen`: the screen size in points and the scale.
+- `phone.typeText(text, options)`, `phone.unlock()`, `phone.lock()`.
+- `performAction(phone, action)` plays one `RemoteAction` (`tap`, `swipe`,
+  `home`, `type`, ...).
+
+A plugin route gets `context.remote` (`PhoneRemote`) instead: `getScreenInfo`,
+`getScreenshot`, `captureScreen`, `performAction`, `isLocked` and `forget`,
+each with the phone's udid.
+
+On a WDA phone, WDA keeps one session: opening an app session ends the
+previous one, and sessions never time out.
 
 #### Breaking change: Appium removed
 
@@ -150,17 +171,17 @@ Up to this release the farm ran an Appium 3 server (`npm run appium`, port
 `webdriverio`. That server, the `webdriverio` dependency and `APPIUM_HOST` /
 `APPIUM_PORT` are gone, and the worker no longer waits for Appium before a
 task. A plugin that created a webdriverio session must switch to
-`openAppSession` / `WdaRemoteControl` as above:
+`openPhone` as above:
 
 | webdriverio / Appium | Now |
 | --- | --- |
-| `remote({ capabilities: { 'appium:bundleId', 'appium:forceAppLaunch', 'appium:shouldTerminateApp', 'appium:noReset': true } })` | `openAppSession(remote, udid, bundleId, { launch, terminateOnClose })` |
+| `remote({ capabilities: { 'appium:bundleId', 'appium:forceAppLaunch', 'appium:shouldTerminateApp', 'appium:noReset': true } })` | `phone.hands.openApp(bundleId, { launch, terminateOnClose })` |
 | `driver.deleteSession()` | `app.close()` |
-| `driver.activateApp` / `terminateApp` / `execute('mobile: queryAppState')` | `remote.activateApp` / `terminateApp` / `appState` |
-| `execute('mobile: deepLink', { url, bundleId })` | `remote.openUrl(udid, url, { bundleId })` |
-| `driver.keys(text)` | `app.typeKeys(text)` (or `remote.typeText` to tap keys like a person) |
-| `driver.updateSettings` / `getSettings` | `remote.updateSettings` / `getSettings` |
-| `driver.getWindowRect()` | `(await remote.getScreenInfo(udid)).screenSize` |
+| `driver.activateApp` / `terminateApp` / `execute('mobile: queryAppState')` | `phone.hands.activateApp` / `terminateApp` / `appState` |
+| `execute('mobile: deepLink', { url, bundleId })` | `phone.hands.openUrl(url, { bundleId })` |
+| `driver.keys(text)` | `phone.typeText(text)` (taps the keys like a person; there is no direct keyboard input) |
+| `driver.updateSettings` / `getSettings` | none needed for frames: the app session sets the MJPEG stream. WDA only: `WdaClient.setSessionSettings` / `sessionSettings` |
+| `driver.getWindowRect()` | `phone.screen.screenSize` |
 | `driver.pause(ms)` | `setTimeout` from `node:timers/promises` |
 | `newCommandTimeout` | none: a session lasts until `close()` (close it in `finally`) |
 
@@ -168,6 +189,26 @@ Element lookups (`$`, accessibility tree) have no replacement on purpose: the
 farm reads the screen with captures and OCR. `TaskExecutionContext` itself is
 unchanged; `automation.activateApp` now really activates the app through a WDA
 session (it used to call a session-less WDA route).
+
+#### Breaking change: the control classes removed
+
+`WdaRemoteControl`, `openAppSession`, `PhoneControl`, `RemoteControl` and the
+`phoneControlFor` factory are no longer exported. Use `openPhone` /
+`openPhoneByUdid` and the `Phone` it returns:
+
+| Before | Now |
+| --- | --- |
+| `new WdaRemoteControl({ deviceUdid })`, `phoneControlFor(udid)` | `await openPhoneByUdid(udid)` (or `openPhone(device)`); `await phone.close()` at the end |
+| `openAppSession(remote, udid, bundleId, options)`, `remote.openApp(udid, …)` | `phone.hands.openApp(bundleId, options)` |
+| `remote.touch(udid).perform(actions)` | `phone.hands.perform(actions)` |
+| `remote.captureScreen(udid)` / `getLosslessScreenshot(udid)` / `getScreenshot(udid)` | `phone.eyes.frame()` / `phone.eyes.lossless()` |
+| `remote.getScreenInfo(udid)` | `phone.screen` |
+| `remote.performAction(udid, action)` | `performAction(phone, action)` |
+| `remote.typeText(udid, text, options)`, `unlock(udid)`, `lock(udid)` | `phone.typeText(text, options)`, `phone.unlock()`, `phone.lock()` |
+| `remote.isLocked(udid)`, `activateApp(udid, id)`, `terminateApp`, `appState`, `openUrl` | the same names on `phone.hands`, without the udid |
+| `remote.getMjpegStream(udid)` | none: no phone gives a video stream to brain code. WDA only: `WdaClient.mjpegStream()` |
+| `remote.updateSettings` / `getSettings` | WDA only: `WdaClient.withSession((id) => client.setSessionSettings(id, …))` |
+| `IOS_PASSCODE_<UDID>` in the environment | `passcode` on the phone's `devices.json` entry (or `IOS_PASSCODE`) |
 
 ## Versioning (the one rule that matters)
 
@@ -240,7 +281,8 @@ Run during the device registration wizard.
 ```ts
 registerRoutes(ctx) {
     // ctx.app, ctx.routePrefix === `/plugins/${plugin.id}`
-    // ctx.scheduler, ctx.remote, ctx.loadDevices(), ctx.saveDevices(),
+    // ctx.scheduler, ctx.remote (PhoneRemote: getScreenInfo, captureScreen, getScreenshot,
+    // performAction, isLocked by udid, the same on every phone), ctx.loadDevices(), ctx.saveDevices(),
     // ctx.renderActivity(udid, message?)
     ctx.app.post(`${ctx.routePrefix}/enqueue`, async (req, reply) => {
         await ctx.scheduler.createTask(/* CreateTaskInput */, devicePluginData);

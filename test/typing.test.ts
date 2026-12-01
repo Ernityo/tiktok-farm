@@ -5,7 +5,7 @@ import type { PointerAction } from '../src/devices/humanize.js';
 import {
     cachedKeyboard, describeKeyboard, keyIntervalMs, keyPressPoint, shiftKey, spaceKey, typeOnKeyboard,
     type KeyboardDevice, type KeyboardKey, type KeyboardLayerCache,
-} from '../src/devices/typing.js';
+} from '../src/devices/skills/typing-engine.js';
 
 function seeded(seed: number): () => number {
     let state = seed >>> 0;

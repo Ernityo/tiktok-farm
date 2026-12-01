@@ -1,6 +1,5 @@
 import { discoverConnectedDeviceUdids } from '../discovery.js';
-import type { ControlBackend } from '../phone-control.js';
-import { loadRegisteredDevices } from '../registry.js';
+import { controlBackendOf, loadRegisteredDevices, type ControlBackend } from '../registry.js';
 
 export interface ResolveTargetOptions {
     /** Defaults to `process.argv`. */
@@ -13,18 +12,18 @@ export interface ResolveTargetOptions {
     loadConnected?: () => Promise<string[]>;
 }
 
-interface RegisteredTarget { udid: string; name: string; controlBackend?: ControlBackend }
+interface RegisteredTarget { udid: string; name: string; hands?: ControlBackend; controlBackend?: ControlBackend }
 
-/** Only phones driven through WDA get WDA built, installed or launched ("controlBackend" absent or "wda"). */
+/** Only phones driven through WDA get WDA built, installed or launched (`hands`, or its old name `controlBackend`, absent or "wda"). */
 function onWda(device: RegisteredTarget): boolean {
-    return (device.controlBackend ?? 'wda') === 'wda';
+    return controlBackendOf(device) === 'wda';
 }
 
 function refuseNonWda(udid: string, registered: readonly RegisteredTarget[]): string {
     const device = registered.find((entry) => entry.udid === udid);
     if (device && !onWda(device)) {
-        throw new Error(`${udid} (${device.name}) is driven over ${device.controlBackend === 'coredevice' ? 'CoreDevice' : device.controlBackend} `
-            + '("controlBackend" in devices.json) and never runs WDA; remove that field to use WDA on it');
+        throw new Error(`${udid} (${device.name}) is driven over ${controlBackendOf(device) === 'coredevice' ? 'CoreDevice' : controlBackendOf(device)} `
+            + '("hands" in devices.json; old name "controlBackend") and never runs WDA; remove that field to use WDA on it');
     }
     return udid;
 }

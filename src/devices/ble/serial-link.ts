@@ -1,6 +1,6 @@
 // Serial link to the ESP32 BLE HID mouse (firmware/ble-hid/BleHid.ino), hardened against UART and BLE
 // hiccups. Ported from iphone-research/control/red/ble/ble_hid.py (the transport half; path planning,
-// cursor tracking and the RemoteControl live in later files under src/devices/ble/).
+// cursor tracking and the hands live in later files under src/devices/ble/).
 //
 // What this layer guarantees:
 // - Every command is checked against the firmware's "#ok|<line>" echo. A lost or garbled UART byte would

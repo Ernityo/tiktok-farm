@@ -26,7 +26,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { seededRandom } from '../../bench/feed-order.js';
-import { DvtScreenCapture } from '../dvt-capture.js';
+import { HelperEyes } from '../eyes/helper-eyes.js';
 import type { Point } from '../humanize.js';
 import { loadRegisteredDevices, saveRegisteredDevices } from '../registry.js';
 import { arg, pointerStyleFromArgs } from './cli-args.js';
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
     const random = seededRandom(seed);
 
     console.log(`starting CoreDevice capture on ${udid} ...`);
-    const capture = await DvtScreenCapture.start({ udid, service: 'coredevice' });
+    const capture = new HelperEyes({ udid, service: 'coredevice' });
     const link = await openBleSerialLink(port, { log: (m) => console.log(m) });
     const tracker = new CursorTracker({ link, ...(pointer ? { radiusPt: pointer.radiusPt } : {}), ...(border ? { border } : {}) });
     const results: Record<string, unknown[]> = { pacing: [], angles: [], moves: [], rest: [] };
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
             await delay(SETTLE_MS);
             let nudged = false;
             for (let attempt = 0; attempt < 6; attempt += 1) {
-                const observation = await tracker.observe(await capture.grab());
+                const observation = await tracker.observe(await capture.frame());
                 if (observation.detection && observation.detection.confidence >= 0.7) {
                     return { x: observation.detection.x, y: observation.detection.y, nudged };
                 }
@@ -204,7 +204,7 @@ async function main(): Promise<void> {
             for (let round = 1; round <= 3; round += 1) {
                 for (const [label, from, to] of legs) {
                     if (Math.hypot(at.x - from.x, at.y - from.y) > 3) await goTo(from);
-                    // The pointer has been still for the frame (~1.4 s): plan from rest, as BleRemoteControl does.
+                    // The pointer has been still for the frame (~1.4 s): plan from rest, as BleHands does.
                     const plan = planPointerMove(at, to, cal, { random, reportIntervalMs: link.reportIntervalMs, fromRest: true });
                     const start = { ...at };
                     let ok = true;
@@ -292,7 +292,7 @@ async function main(): Promise<void> {
         aborted = error instanceof Error ? error.message : String(error);
         throw error;
     } finally {
-        capture.close();
+        await capture.close();
         await link.close({ release: false }).catch(() => undefined); // moves only: never send a button report
         await writeFile(out, `${JSON.stringify({ udid, seed, calibration: cal, reportIntervalMs: link.reportIntervalMs, counters, skipped, ...(aborted ? { aborted } : {}), results }, null, 2)}\n`);
         console.log(`saved ${out}${aborted ? ' (partial: the run stopped early)' : ''}`);

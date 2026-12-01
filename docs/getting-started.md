@@ -168,9 +168,15 @@ Registered devices live in `devices.json` (git‑ignored):
 - `coordinateProfile` selects a compiled tap layout — see
   [coordinates.md](coordinates.md).
 - `pluginData[<pluginId>]` is per‑device plugin config (never secrets).
-- `controlBackend: "ble"` (plus `bleSerialPort`, `bleCalibration`, `blePointer`) drives
-  the phone with the ESP32 BLE mouse instead of WebDriverAgent — see
-  [ble-backend.md](ble-backend.md).
+- `hands` says what drives the phone: `"wda"` (WebDriverAgent, the default when
+  the field is missing), `"coredevice"` (USB cable, iOS 27+, no WebDriverAgent)
+  or `"ble"` (the ESP32 BLE mouse, with `bleSerialPort`, `bleCalibration`,
+  `blePointer`; see [ble-backend.md](ble-backend.md)). `controlBackend` is the
+  old name of this field and still works.
+- `eyes` says where screen images come from: `"wda"` (the default on a WDA
+  phone) or `"dvt"` (the only value on the other phones, and their default).
+  `captureSource` is the old name of this field and still works.
+  See [architecture.md](architecture.md), "Hands, eyes, brain".
 - `disabled: true` keeps the entry but stops the farm supervising it — no
   WebDriverAgent, no scheduler worker, no discovery polling. Toggle it from the
   dashboard ("Disconnect" on a device card, "Reconnect" under **Disconnected
@@ -181,8 +187,9 @@ Registered devices live in `devices.json` (git‑ignored):
   `0600`. It is **never** returned by the API — `GET /api/devices` reports
   `hasPasscode: true/false` instead. Set it in the registration wizard, with
   `PATCH /api/devices/:udid` (`{"passcode":"…"}`, `""` clears it), or by editing
-  the file. `IOS_PASSCODE` / `IOS_PASSCODE_<UDID>` in the environment still work
-  as a deprecated fallback.
+  the file. `IOS_PASSCODE` in the environment is still read when the entry has
+  no passcode. The per-phone variable `IOS_PASSCODE_<UDID>` is no longer read:
+  put the passcode in the entry.
 
 ## Health & troubleshooting
 

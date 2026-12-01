@@ -1,5 +1,10 @@
 # Farm Bench, round 2
 
+> Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
+> (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
+> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
+> `docs/architecture.md`.
+
 Branch: `farm-bench`. Phone: iPhone XR only. Same way of working as [farm-bench-plan.md](farm-bench-plan.md):
 the coordinator runs one subagent per step; each subagent stays in scope, runs `npm run check`
 (and the iOS compile check when it touched Swift) before each commit, makes its own commits, and

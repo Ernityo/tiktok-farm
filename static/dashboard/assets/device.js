@@ -226,7 +226,7 @@ async function jsonRequest(url, options) {
 }
 // ---- Last frame ---------------------------------------------------------
 // The page shows the last image any process captured from the phone (a file
-// the server keeps, see src/devices/last-frame.ts) and re-reads it every few
+// the server keeps, see src/devices/eyes/last-frame.ts) and re-reads it every few
 // seconds, which costs the phone nothing. Only "Take new frame" asks the
 // phone for an image.
 const LAST_FRAME_POLL_MS = 3_000;

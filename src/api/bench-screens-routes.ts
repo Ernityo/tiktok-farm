@@ -11,7 +11,7 @@ import {
     BENCH_DECISIONS, BENCH_DEVICES, BENCH_GESTURES, BENCH_SCREENS_DIR, canReplay, imagePath, KNOWN_SCREENS, loadManifest, ManifestError,
     parseEntry, saveManifest, today, withManifestLock, type BenchScreen,
 } from '../bench/screens.js';
-import { imageMimeType } from '../devices/screen-capture.js';
+import { imageMimeType } from '../devices/phone.js';
 
 /** The labels the review page may change. Everything else (id, image, size, source) stays as it is. */
 const LABELS = ['screen', 'controls', 'expect', 'next', 'note'] as const;

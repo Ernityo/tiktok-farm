@@ -19,6 +19,7 @@ import {
 } from '../src/bench/e2e.js';
 import type { DevicectlCommand } from '../src/bench/scenario.js';
 import { saveManifest, type BenchScreen } from '../src/bench/screens.js';
+import { fakePhone } from './fake-phone.js';
 
 const FIXTURE = path.resolve('test/fixtures/bench-replay/results-20261130-130500.json');
 const UDID = '00008020-00012DD93CD9002E';
@@ -361,24 +362,15 @@ test('BenchRecorder times captures and touches and keeps where each touch went d
 test('BenchRecorder times the comment flow\'s typing as one tap on the text box', async () => {
     let now = 1000;
     const recorder = new BenchRecorder(() => (now += 10));
-    const typed: string[] = [];
-    const remote = {
-        udid: 'u',
-        async typeText(_udid: string, text: string) {
-            typed.push(text);
-            return { text, keystrokes: text.length, typos: 0, durationMs: 1, wpm: 40 };
-        },
-        name() {
-            return this.udid;
-        },
-    };
-    const context = recorder.wrap({ screenshot: async () => Buffer.from('x'), touch: { udid: 'u', perform: async () => undefined }, remoteControl: remote } as unknown as AppContext);
-    const report = await context.remoteControl.typeText('u', 'trop bien', { field: { x: 160, y: 838 } });
+    const phone = fakePhone({ udid: 'u' });
+    const context = recorder.wrap({ screenshot: async () => Buffer.from('x'), touch: { udid: 'u', perform: async () => undefined }, phone } as unknown as AppContext);
+    const report = await context.phone.typeText('trop bien', { field: { x: 160, y: 838 } });
     assert.equal(report.text, 'trop bien');
-    assert.deepEqual(typed, ['trop bien']);
+    assert.deepEqual(phone.typed, [{ text: 'trop bien', field: { x: 160, y: 838 } }]);
     assert.deepEqual(recorder.touches, [{ startedAt: 1010, endedAt: 1020, typing: true, first: { x: 160, y: 838 }, points: [{ x: 160, y: 838 }], travelPt: 0 }]);
-    // Everything else on the remote control is the original, bound to it.
-    assert.equal((context.remoteControl as unknown as typeof remote).name(), 'u');
+    // Everything else on the phone is the original.
+    assert.equal(context.phone.hands, phone.hands);
+    assert.equal(context.phone.eyes, phone.eyes);
 });
 
 test('phone details, patch hash and agent:bench summary lines', async () => {

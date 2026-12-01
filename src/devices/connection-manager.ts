@@ -2,8 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { discoverConnectedDeviceUdids } from './discovery.js';
-import type { ControlBackend } from './phone-control.js';
-import { activeDevices, controlBackendOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
+import { activeDevices, controlBackendOf, loadRegisteredDevices, type ControlBackend, type RegisteredDevice } from './registry.js';
 
 export type DeviceConnectionPhase = 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
 
@@ -39,7 +38,7 @@ export const BLE_READY_MESSAGE = 'Connected over USB; driven by the BLE HID mous
 /**
  * A phone that isn't on WDA: never launched, forwarded or health-checked
  * through WDA. CoreDevice phones are ready while plugged in (each control
- * process opens its own HID helper when it first touches the phone). BLE
+ * process opens its own device helper when it first touches the phone). BLE
  * phones too: USB carries their screen frames and app launches (devicectl),
  * the ESP32 mouse their touches.
  */

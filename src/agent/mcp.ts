@@ -22,9 +22,9 @@ import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
 import type { Niche } from '../tiktok/niche.js';
 import { SWIPE_STYLES } from '../devices/swipe-profiles.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
-import { RegistryRemoteControl } from '../devices/registry-remote.js';
-import { BleRemoteControl } from '../devices/ble/ble-remote.js';
-import { MAX_TYPING_LENGTH } from '../devices/typing.js';
+import { PhonePool } from '../devices/phone-pool.js';
+import { MAX_TYPING_LENGTH } from '../devices/skills/typing.js';
+import { typeOnPhone, typingText, unlockPhoneTool } from './phone-tools.js';
 import { closeExplore, exploreContext, look, saveScreenshot, swipe, tap } from './explore.js';
 
 // MCP server for agentic doomscroll (TikTok, Facebook Reels or Instagram
@@ -222,7 +222,8 @@ server.registerTool('doomscroll_stop', {
     return { content: [{ type: 'text' as const, text: summaryText(summary) }] };
 });
 
-const remotes = new RegistryRemoteControl();
+// One open Phone per udid for the tools that need no app session (type_text, unlock_phone).
+const phones = new PhonePool();
 
 server.registerTool('type_text', {
     title: 'Type text on the phone',
@@ -244,14 +245,8 @@ server.registerTool('type_text', {
     try {
         const device = resolveDevice(await loadRegisteredDevices(), udid);
         const field = field_x !== undefined && field_y !== undefined ? { x: field_x, y: field_y } : undefined;
-        const report = await remotes.typeText(device.udid, text, { field, wpm, typoRate: typo_rate });
-        const seconds = (report.durationMs / 1000).toFixed(1);
-        return {
-            content: [{
-                type: 'text' as const,
-                text: `Typed ${JSON.stringify(report.text)} in ${seconds}s (${report.keystrokes} taps, ${report.typos} corrected slip${report.typos === 1 ? '' : 's'}, ~${report.wpm} WPM including keyboard reads)`,
-            }],
-        };
+        const report = await typeOnPhone(phones, device, text, { field, wpm, typoRate: typo_rate });
+        return { content: [{ type: 'text' as const, text: typingText(report) }] };
     } catch (error) {
         return failure(error);
     }
@@ -296,7 +291,8 @@ server.registerTool('comment_reel', {
 
 server.registerTool('unlock_phone', {
     title: 'Unlock the phone',
-    description: 'Wakes the phone and unlocks it with its saved passcode (devices.json, else IOS_PASSCODE), the same as the dashboard\'s Unlock button. '
+    description: 'Wakes the phone and unlocks it with its saved passcode (devices.json, else IOS_PASSCODE). Works on every phone: a WDA or CoreDevice phone '
+        + 'through its own controls, a BLE phone through a short USB helper that is open only for the unlock (the mouse cannot work the lock screen). '
         + 'Does nothing if it is already unlocked. Use it before reading or driving the screen when the phone may have gone to sleep.',
     inputSchema: {
         udid: z.string().optional().describe('Device UDID; only needed when several phones are registered'),
@@ -305,16 +301,8 @@ server.registerTool('unlock_phone', {
     if (session) return failure('A doomscroll session is running on the phone; it keeps the phone awake');
     try {
         const device = resolveDevice(await loadRegisteredDevices(), udid);
-        const remote = await remotes.control(device.udid);
-        if (remote instanceof BleRemoteControl) return failure('A BLE phone cannot be unlocked over the mouse: unlock it by hand');
-        if (!await remote.isLocked(device.udid)) {
-            return { content: [{ type: 'text' as const, text: `${device.name.trim() || device.udid} is already unlocked` }] };
-        }
-        const started = Date.now();
-        await remote.unlock(device.udid);
-        const locked = await remote.isLocked(device.udid);
-        if (locked) return failure('Unlock ran but the phone still reports locked; check its passcode on the device page');
-        return { content: [{ type: 'text' as const, text: `Unlocked ${device.name.trim() || device.udid} in ${((Date.now() - started) / 1000).toFixed(1)}s` }] };
+        const outcome = await unlockPhoneTool(phones, device);
+        return outcome.ok ? { content: [{ type: 'text' as const, text: outcome.text }] } : failure(outcome.text);
     } catch (error) {
         return failure(error);
     }
@@ -431,6 +419,7 @@ async function shutdown(): Promise<void> {
     session = undefined;
     await running?.stop('stopped').catch(() => undefined);
     await closeExplore();
+    await phones.close();
     process.exit(0);
 }
 

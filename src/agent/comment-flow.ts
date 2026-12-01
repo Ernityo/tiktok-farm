@@ -220,7 +220,7 @@ export async function leaveComment(context: AppContext, spec: CommentSheetSpec, 
         await sleep(between(800, 2200));
         step('readPause');
 
-        const report = await context.remoteControl.typeText(context.device.udid, text, { field: centre(composer) });
+        const report = await context.phone.typeText(text, { field: centre(composer) });
         step('typing');
         console.log(`[comment] typed ${JSON.stringify(report.text)} (${report.keystrokes} taps, ${report.typos} slips)`);
 

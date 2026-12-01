@@ -1,5 +1,8 @@
 # Handoff 3: finish Track 2 (BLE HID backend) — state on 2026-12-01
 
+> Note (2026-12-01): history. `src/devices/dvt/dvt_kill.py` is gone: the DVT kill is the `kill` command of the
+> device helper (`src/devices/helper/device_helper.py`, `dvtKillApp` in `src/devices/apps/devicectl.ts`).
+
 Read first: `docs/ble-handoff-prompt.md` (goals 1-7, hardware), `docs/ble-handoff-2.md` (rules, earlier facts),
 `docs/ble-backend.md` (how it works, all numbers). Worktree `/Users/JR/VSCode/tiktok-farm-ble`, branch
 `ble-hid-backend`. Never touch `/Users/JR/VSCode/tiktok-farm`. Commits end with

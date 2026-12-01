@@ -5,25 +5,24 @@ import os from 'node:os';
 import type { DeviceAutomation, PluginProcessSpecification, TaskExecutionContext } from '../plugin.js';
 import { discoverConnectedDevices, type Device } from '../devices/discovery.js';
 import { loadRegisteredDevices, type RegisteredDevice } from '../devices/registry.js';
+import { openPhone, phoneNotReady, wdaUrlsFor, type OpenPhoneOptions } from '../devices/open-phone.js';
+import type { Phone } from '../devices/phone.js';
 import { passcodeForDevice } from '../devices/secrets.js';
-import type { PhoneControl } from '../devices/phone-control.js';
-import { backendOfDevice, phoneControlForDevice } from '../devices/phone-control-factory.js';
-import { checkWdaTarget } from '../devices/verify-wda.js';
+import { performAction } from '../devices/skills/actions.js';
 import type { ExecutionRow } from '../database/schema.js';
 import type { PluginRegistry } from '../registry.js';
 import type { TaskExecutionResult } from '../types.js';
 import type { SchedulerRepository } from './repository.js';
 
 async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevice, signal: AbortSignal): Promise<Device> {
-    const wdaPort = registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100);
+    const { wdaUrl } = workerWdaUrls(registered);
     let lastProblem = 'device is offline';
     while (Date.now() <= execution.deadlineAt.getTime()) {
         if (signal.aborted) throw new Error('Execution stopped while waiting for the device');
         const device = (await discoverConnectedDevices()).find(({ udid }) => udid === execution.deviceUdid);
-        // Ready and verified as this phone's WDA, not just "something answers on the port".
-        // A CoreDevice phone has no WDA: being plugged in is enough.
-        const wdaProblem = device && backendOfDevice(registered) === 'wda'
-            ? await checkWdaTarget(device.udid, `http://127.0.0.1:${wdaPort}`) : undefined;
+        // A WDA phone: ready and verified as this phone's WDA, not just "something answers on the port".
+        // The other phones have no WDA: being plugged in is enough.
+        const wdaProblem = device ? await phoneNotReady(registered, { wdaUrl }) : undefined;
         if (!device) lastProblem = 'device is offline';
         else if (wdaProblem) lastProblem = wdaProblem;
         else return device;
@@ -32,33 +31,39 @@ async function waitForDevice(execution: ExecutionRow, registered: RegisteredDevi
     throw new Error(`Execution window expired: ${lastProblem}`);
 }
 
-function mjpegUrlFor(registered: RegisteredDevice): string {
-    return `http://127.0.0.1:${registered.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`;
+/**
+ * Where this phone's WDA and MJPEG server answer, from its devices.json ports. The worker runs tasks for
+ * several phones, so a WDA_URL in its own environment is not used.
+ */
+function workerWdaUrls(registered: RegisteredDevice): { wdaUrl: string; mjpegUrl: string } {
+    const { WDA_URL: _wda, MJPEG_URL: _mjpeg, ...env } = process.env;
+    return wdaUrlsFor(registered, env);
 }
 
 /**
- * The phone controls a plugin task gets in the worker, on the phone's backend
- * (WDA or CoreDevice). Built on first use; close() releases them (a CoreDevice
- * phone's HID helper) once the task is over.
+ * What a plugin task gets to drive the phone in the worker (DeviceAutomation in plugin.ts): a small,
+ * stable set of calls built on a Phone, whatever drives it. The phone is opened on first use (openPhone);
+ * close() releases it (a phone's device helper) once the task is over.
  */
-export function deviceAutomation(registered: RegisteredDevice, passcode: string | undefined): DeviceAutomation & { close(): void } {
-    const udid = registered.udid;
-    let control: PhoneControl | undefined;
-    const controlNow = (): PhoneControl => control ??= phoneControlForDevice(registered, udid, {
-        wda: {
-            wdaUrl: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
-            mjpegUrl: mjpegUrlFor(registered),
-            passcode,
-        },
+export function deviceAutomation(
+    registered: RegisteredDevice, passcode: string | undefined,
+    open: (device: RegisteredDevice, options: OpenPhoneOptions) => Promise<Phone> = openPhone,
+): DeviceAutomation & { close(): Promise<void> } {
+    let opening: Promise<Phone> | undefined;
+    // No app session is opened through this phone, so a WDA phone's stream settings are left alone.
+    const phoneNow = (): Promise<Phone> => opening ??= open(registered, {
+        ...(passcode ? { passcode } : {}),
+        wda: { ...workerWdaUrls(registered), stream: 'off' },
     });
     return {
-        close: () => {
-            control?.close();
-            control = undefined;
+        close: async () => {
+            const opened = opening;
+            opening = undefined;
+            await opened?.then((phone) => phone.close()).catch(() => undefined);
         },
         // On WDA these use the open session or a short-lived one without an app.
-        activateApp: (bundleId) => controlNow().activateApp(udid, bundleId),
-        terminateApp: async (bundleId) => { await controlNow().terminateApp(udid, bundleId); },
+        activateApp: async (bundleId) => (await phoneNow()).hands.activateApp(bundleId),
+        terminateApp: async (bundleId) => { await (await phoneNow()).hands.terminateApp(bundleId); },
         pause: (milliseconds, signal) => new Promise((resolve, reject) => {
             if (signal?.aborted) return reject(signal.reason);
             const onAbort = () => { clearTimeout(timer); reject(signal!.reason); };
@@ -68,12 +73,12 @@ export function deviceAutomation(registered: RegisteredDevice, passcode: string 
             }, milliseconds);
             signal?.addEventListener('abort', onAbort, { once: true });
         }),
-        screenshot: () => controlNow().captureScreen(udid),
+        screenshot: async () => (await phoneNow()).eyes.frame(),
         // Plugin taps/swipes stay exact; plugins that want variation can
         // randomize their own coordinates.
-        tap: (x, y) => controlNow().performAction(udid, { type: 'tap', x, y }),
-        swipe: (startX, startY, endX, endY, durationMs) =>
-            controlNow().performAction(udid, { type: 'swipe', startX, startY, endX, endY, durationMs }),
+        tap: async (x, y) => performAction(await phoneNow(), { type: 'tap', x, y }),
+        swipe: async (startX, startY, endX, endY, durationMs) =>
+            performAction(await phoneNow(), { type: 'swipe', startX, startY, endX, endY, durationMs }),
     };
 }
 
@@ -158,12 +163,13 @@ export async function executeAutomation(
         const definition = plugins.task(task);
         const passcode = await passcodeForDevice(device.udid);
         automation = deviceAutomation(registered, passcode);
+        const urls = workerWdaUrls(registered);
         const environment: NodeJS.ProcessEnv = {
             ...process.env,
             IOS_UDID: device.udid,
-            WDA_URL: `http://127.0.0.1:${registered.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
-            // This phone's stream, for the plugin scripts' screen captures (WdaRemoteControl's default otherwise).
-            MJPEG_URL: mjpegUrlFor(registered),
+            // This phone's WDA and stream, for the plugin scripts (openPhone reads both from the environment).
+            WDA_URL: urls.wdaUrl,
+            MJPEG_URL: urls.mjpegUrl,
             WDA_REMOTE_PORT: String(registered.wdaRemotePort ?? Number(process.env.WDA_REMOTE_PORT ?? 8100)),
             ...(passcode ? { IOS_PASSCODE: passcode } : {}),
         };
@@ -185,7 +191,7 @@ export async function executeAutomation(
     } finally {
         clearInterval(stopPoll);
         signal.removeEventListener('abort', forwardAbort);
-        automation?.close();
+        await automation?.close();
         await rm(workspaceDirectory, { recursive: true, force: true });
     }
 }

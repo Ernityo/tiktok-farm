@@ -31,7 +31,7 @@ export function serviceVerdict(udid: string, wdaUrl: string, service: ServiceAns
     const status = service.status;
     if (!status) return { problem: `The WDA service does not supervise ${udid}; is it registered and enabled in devices.json?` };
     if (status.controlBackend && status.controlBackend !== 'wda') {
-        return { problem: `${udid} has no WDA: it is driven over ${status.controlBackend === 'coredevice' ? 'CoreDevice' : status.controlBackend} ("controlBackend" in devices.json)` };
+        return { problem: `${udid} has no WDA: it is driven over ${status.controlBackend === 'coredevice' ? 'CoreDevice' : status.controlBackend} ("hands" in devices.json)` };
     }
     if (status.wda !== 'ready') return { problem: `WDA for ${udid} is not ready (${status.wda}): ${status.message}` };
     if (!status.wdaLaunchMarker) {

@@ -12,12 +12,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
+import { loadRegisteredDevices } from '../devices/registry.js';
 import sharp from 'sharp';
 
-import { requireWdaBackend } from '../devices/phone-control-factory.js';
+import { wdaUrlsFor } from '../devices/open-phone.js';
+import { requireWdaBackend } from '../devices/require-wda.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
-import { WdaRemoteControl } from '../devices/wda-remote.js';
+import { WdaClient } from '../devices/wda/wda-client.js';
 import { detectReelsControls, detectTranslatedCaption } from '../facebook/reels-controls.js';
 import { readReelProgress } from '../facebook/reels-progress.js';
 import { readCaptionWords } from '../tiktok/ad-detection.js';
@@ -44,14 +45,11 @@ const device = resolveDevice(await loadRegisteredDevices(), values.udid);
 // It compares WDA's /screenshot with its MJPEG stream: nothing to compare on a CoreDevice phone.
 requireWdaBackend(device, 'frame-check (WDA /screenshot vs MJPEG)');
 const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
-const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
+const { wdaUrl, mjpegUrl } = wdaUrlsFor(device);
 await verifyWdaTarget(device.udid, wdaUrl);
-const remote = new WdaRemoteControl({
-    deviceUdid: device.udid,
-    wdaUrl,
-    mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
-});
-const { scale } = await remote.getScreenInfo(device.udid);
+// A WDA-only tool: it talks to the WDA client itself, not to a Phone.
+const wda = new WdaClient({ wdaUrl, mjpegUrl });
+const { scale } = await wda.screenInfo();
 const expectedGapPt = coordinates.tiktok.save.y - coordinates.tiktok.like.y;
 const outDirectory = path.resolve('.agent-runs', `frame-check-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await mkdir(outDirectory, { recursive: true });
@@ -93,17 +91,18 @@ async function read(frame: Buffer) {
 
 // The MJPEG settings are process-wide in WDA: note them now and put them back at the end.
 const mjpegKeys = ['mjpegScalingFactor', 'mjpegServerScreenshotQuality', 'mjpegServerFramerate'];
-const before = await remote.getSettings(device.udid);
+const before = await wda.withSession((sessionId) => wda.sessionSettings(sessionId));
+const setSettings = (settings: Record<string, unknown>) => wda.withSession((sessionId) => wda.setSessionSettings(sessionId, settings));
 const mjpegRestore = Object.fromEntries(mjpegKeys.filter((key) => before[key] !== undefined).map((key) => [key, before[key]]));
 
 let mismatches = 0;
 try {
     for (const quality of qualities) {
-        await remote.updateSettings(device.udid, { mjpegScalingFactor: 100, mjpegServerScreenshotQuality: quality, mjpegServerFramerate: 30 });
+        await setSettings({ mjpegScalingFactor: 100, mjpegServerScreenshotQuality: quality, mjpegServerFramerate: 30 });
         console.log(`\n=== ${app}, MJPEG quality ${quality}`);
         for (let round = 1; round <= rounds; round += 1) {
-            const [png, pngMs] = await timed(() => remote.getScreenshot(device.udid));
-            const [jpeg, jpegMs] = await timed(() => remote.getStreamFrame(device.udid, 3000));
+            const [png, pngMs] = await timed(() => wda.screenshot());
+            const [jpeg, jpegMs] = await timed(() => wda.streamFrame(3000));
             await writeFile(path.join(outDirectory, `q${quality}-${round}-screenshot.png`), png);
             await writeFile(path.join(outDirectory, `q${quality}-${round}-mjpeg.jpg`), jpeg);
             const [a, b] = await Promise.all([read(png), read(jpeg)]);
@@ -118,7 +117,7 @@ try {
         }
     }
 } finally {
-    if (Object.keys(mjpegRestore).length) await remote.updateSettings(device.udid, mjpegRestore).catch(() => undefined);
+    if (Object.keys(mjpegRestore).length) await setSettings(mjpegRestore).catch(() => undefined);
 }
 console.log(`\n${mismatches} mismatch(es). Frames in ${outDirectory}`);
 console.log('A playing video changes between the two grabs (progress, sometimes the caption); pause it for a clean comparison.');

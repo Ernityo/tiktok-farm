@@ -1,5 +1,10 @@
 # Handoff 2: finish Track 2 (BLE HID backend) — state on 2026-11-30 evening
 
+> Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
+> (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
+> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
+> `docs/architecture.md`.
+
 Read first: `docs/ble-handoff-prompt.md` (the original goals 1–7, hardware, limits) and `docs/ble-backend.md`.
 Worktree `/Users/JR/VSCode/tiktok-farm-ble`, branch `ble-hid-backend`. Never touch `/Users/JR/VSCode/tiktok-farm`.
 Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.

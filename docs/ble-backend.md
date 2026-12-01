@@ -20,10 +20,10 @@ Menu paths in English / French.
      pointeur): bigger. The tracker then finds the coloured ring exactly. Measured on the iPhone 11 Pro Max:
      outer radius 36.7 pt, border 7.7 pt, colour rgb(175, 34, 14).
    - Even with auto-hide off, iOS hides an idle pointer (and after the link reopens). The tools and
-     BleRemoteControl wake it with a tiny out-and-back nudge before they look for it.
+     `BleHands` wake it with a tiny out-and-back nudge before they look for it.
 3. Settings > General > Keyboard (Réglages > Général > Clavier): *Slide to Type* (Balayer pour taper) off.
 4. Pair the ESP32 ("RB HID") in Settings > Bluetooth; `npm run ble:ping` must show `mouse_sub=1`.
-5. Stop / uninstall WDA on this phone. wda-service skips phones whose `controlBackend` is `"ble"`.
+5. Stop / uninstall WDA on this phone. wda-service skips phones whose `hands` is `"ble"`.
 
 ## 2. Developer Disk Image (after every reboot)
 
@@ -42,7 +42,7 @@ Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600
 {
   "name": "iPhone 11 Pro Max (BLE)",
   "udid": "00008030-00096C380238802E",
-  "controlBackend": "ble",
+  "hands": "ble",
   "bleSerialPort": "/dev/cu.usbserial-0001",
   "bleCalibration": { "offsetPt": 2.8, "gainPerUnit": 1.09, "maxStep": 22, "minStep": 8, "homeX": 38.85, "homeY": -0.35, "gainModel": "vector" },
   "blePointer": { "radiusPt": 36.7, "border": { "color": [175, 34, 14], "widthPt": 7.7 } },
@@ -52,7 +52,7 @@ Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600
 
 | Field | Meaning |
 | --- | --- |
-| `controlBackend` | `"wda"` (default when missing) or `"ble"`. |
+| `hands` | `"ble"` for this backend (`"wda"` is the default when missing, `"coredevice"` the third value). `controlBackend` is the old name of this field and still works. |
 | `bleSerialPort` | The ESP32's serial port on the Mac. Missing: env `BLE_SERIAL_PORT`. |
 | `bleCalibration` | Written by `npm run ble:calibrate` (`planGain` / `restBonusPt` by `ble:gain-probe --write`). One report of s units moves `gainPerUnit * s - offsetPt` points for `minStep <= s <= maxStep` (each non-zero component >= `minStep`). Missing: the iPhone 11 Pro Max numbers above. A calibration without `gainPerUnit` uses slope 1; without `minStep`, 8. |
 | `blePointer` | The pointer look from step 1 (`radiusPt` = outer radius; `border.color`, `border.widthPt`, optional `border.tolerance`). Missing: the stock pointer. |
@@ -114,7 +114,7 @@ first report when the pointer was still >= 1 s, default 0). `ble:calibrate` keep
 ## Swipe timing and radio rationing (Farm Bench, 2026-11-30/12-01)
 
 `runs/bench-swipes.ts N` (gitignored) swipes N times on Farm Bench replay and compares what the Mac sent
-(`BleRemoteControl.lastDrag`) with what iOS recorded.
+(`BleHands.lastDrag`) with what iOS recorded.
 
 | | Mac sent / planned | iOS duration / planned | release speed (iOS) |
 | --- | --- | --- | --- |
@@ -136,9 +136,11 @@ display; decoded `bluetoothd` `time` = 37-39 ms at `lat=4` vs 20 ms at `lat=0`).
 and adds `i` / `C` serial telemetry/override commands. Keep the 4 %/pt drift in the verify policy until longer
 runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 
-## How BleRemoteControl works
+## How BleHands works
 
-`src/devices/ble/ble-remote.ts`, selected per phone by `RegistryRemoteControl` (`src/devices/registry-remote.ts`).
+`src/devices/ble/ble-hands.ts` (`BleHands`) is the hands of a BLE phone. `openPhone` (`src/devices/open-phone.ts`)
+builds them for an entry with `"hands": "ble"`, with `HelperEyes` (DVT screenshots) as the phone's eyes. See "Hands, eyes, brain" in
+`docs/architecture.md`.
 
 - **Gestures.** Every tap / swipe / key press is a list of `humanize.ts` pointer actions, the same lists WDA
   plays. Button up: a curved glide in linear-range reports (`pointer-planner.ts`). Press: settle 80-140 ms,
@@ -167,12 +169,12 @@ runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 - **Link errors.** A recovered hiccup (`BleLinkError`, nothing pressed) re-runs the stroke after finding the
   pointer again. `BlePressUncertainError` is never retried: `BleRemoteError` kind `press-uncertain`.
   `BleLinkDownError`: kind `link-down`, the port is closed and reopened on the next call.
-- **Screens.** `captureScreen` / `getScreenshot` (flows, keyboard matching) come from DVT; pointer frames
-  come from CoreDevice. Neither needs WDA. On iOS 27.2.1 DVT frames DO show the pointer from ~2 s to ~15 s after
+- **Screens.** The phone's eyes (`phone.eyes.frame()` / `lossless()`: flows, keyboard matching) are DVT; the
+  hands' private pointer frames come from CoreDevice. Neither needs WDA. On iOS 27.2.1 DVT frames DO show the pointer from ~2 s to ~15 s after
   the last move, so keyboard matching leaves the keys under the pointer out, and taps right of 72 % width glide
   the pointer back toward the middle afterwards. `BLE_FRAME_DIR=<dir>` keeps every pointer frame (debugging),
   `BLE_VERIFY_LOG=1` logs each pre-press check (miss vs expected uncertainty).
-- **Typing** reuses `screen-keyboard.ts` + `typing.ts`; each key is a mouse press. References for iOS 27's
+- **Typing** is the typing skill (`src/devices/skills/`: `typing.ts`, `typing-engine.ts`, `screen-keyboard.ts`); each key is a mouse press. References for iOS 27's
   glass keyboard on the 11 Pro Max: `keyboards/iphone1242-fr-azerty-glass` (system keyboard, bottom row
   123 | emoji | espace | envoyer, calibrated on Farm Bench) and `...-glass-tiktok` (TikTok's comment box: no
   emoji key in the bottom row). After a layer toggle the engine looks again up to 3 x 300 ms if the frame
@@ -182,21 +184,24 @@ runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 - **Typing results.** Farm Bench: "trop bien cette video" exact (Farm Bench's own text log). Real TikTok
   (2026-12-01, not sent): "j'adore cette ambiance" typed with every key right (iOS capitalized the J), the
   pink send button found at (376, 552), the text deleted with a held delete key, the sheet closed by a swipe.
-- **Apps.** `launchApp` (cold), `activateApp`, `terminateApp`, `openUrl` over `xcrun devicectl`
-  (`src/devices/devicectl.ts`). "Failed to allocate RSD device" restarts CoreDeviceService and retries once.
-  `terminateApp` gives devicectl 25 s, then kills the app over DVT (`src/devices/dvt/dvt_kill.py`): a hung
+- **Apps.** `openApp`, `launchApp` (cold), `activateApp`, `terminateApp`, `openUrl` over `xcrun devicectl`
+  (`src/devices/apps/devicectl.ts`). "Failed to allocate RSD device" restarts CoreDeviceService and retries once.
+  `terminateApp` gives devicectl 25 s, then kills the app over DVT (the `kill` command of the phone's device helper, `src/devices/helper/device_helper.py`): a hung
   devicectl once left TikTok playing for minutes after a test.
 - **Serial port.** Opened on the first input, closed after 20 s without input, so only the process that is
   driving the phone holds it.
 
 ## Not available on a BLE phone
 
-- Home / lock / unlock / wake / volume (hardware buttons; a mouse can't press them) and `isLocked`. Unlock the
-  phone by hand before automation.
-- The dashboard's live MJPEG view (no WDA). "Take new frame" works.
-- Posting (media import needs WDA). The doomscroll scripts, the agent session, the dashboard and the MCP
-  tools go through the per-device dispatcher (`src/devices/flow-control.ts`); the scheduler executor and
-  `registration.ts` still build WDA clients.
+- Home / wake / volume (hardware buttons; a mouse can't press them): `hands.can.buttons` is false.
+- Unlock, lock and `isLocked` do work since 2026-12-01, but not through the mouse: the touch, button and
+  lock-state services of the phone's device helper (the process its eyes use, over the USB cable) are opened
+  only for them and closed after (`src/devices/helper/lock-screen-helper.ts`, "Step 5 notes" and "Step 3
+  notes" in `docs/hands-eyes-brain-plan.md`). The passcode must be saved in `devices.json`.
+- A video stream (no WDA). The dashboard shows the last frame, and "Take new frame" works.
+- Posting (the media import needs WDA) and the registration wizard (a WDA-only tool). The doomscroll
+  scripts, the agent session, the task executor, the dashboard and the MCP tools all get the phone from
+  `openPhone` and work on it.
 - Detection tells Farm Bench sees on BLE: a mouse is connected (`mice=1`), hover events (~400-700 per run),
   touch radius constant (44.80, tolerance 0), no predicted touches, and 42 accessibility reads during typing
   (cause not known yet).

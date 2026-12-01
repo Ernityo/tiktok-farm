@@ -9,12 +9,10 @@ import path from 'node:path';
 
 import { discoverConnectedDevices } from '../devices/discovery.js';
 import { controlBackendOf, loadRegisteredDevices, mutateRegisteredDevices, saveRegisteredDevices, redactDevice, validatePhonePorts, PASSCODE_PATTERN, type RegisteredDevice } from '../devices/registry.js';
-import type { ControlBackend } from '../devices/phone-control.js';
-import { MIN_COREDEVICE_IOS_MAJOR, iosMajor } from '../devices/coredevice/hid-link.js';
-import { LastFrameStore, sharedLastFrameStore } from '../devices/last-frame.js';
-import { RegistryRemoteControl } from '../devices/registry-remote.js';
-import { imageMimeType } from '../devices/screen-capture.js';
-import type { RemoteControl } from '../devices/wda-remote.js';
+import { imageMimeType, type PhoneBackend } from '../devices/phone.js';
+import { PhonePool, phoneRemote, type PhoneRemote } from '../devices/phone-pool.js';
+import { MIN_COREDEVICE_IOS_MAJOR, iosMajor } from '../devices/helper/device-helper-link.js';
+import { LastFrameStore, sharedLastFrameStore } from '../devices/eyes/last-frame.js';
 import { registerBenchScreenRoutes } from './bench-screens-routes.js';
 import type {
     DeviceRegistrationManager, RegistrationAction, RegistrationUpdate,
@@ -32,8 +30,8 @@ export interface CreateAppOptions {
     authProvider?: AuthProvider | null;
     dashboardTheme?: DashboardTheme;
     registrations?: DeviceRegistrationManager;
-    /** Phone access for the dashboard; tests pass a stub. Default: a RegistryRemoteControl (WDA, CoreDevice or BLE per devices.json controlBackend). */
-    remote?: RemoteControl & { forget(udid: string): void };
+    /** Phone access for the dashboard and the plugins' routes; tests pass a stub. Default: one open Phone per udid (PhonePool), whatever drives it. */
+    remote?: PhoneRemote;
     /** Where the last frame of each phone is read from. Default: the store every capture writes to. */
     lastFrames?: LastFrameStore;
     /** Folder of the bench screens manifest (Screens page). Default: test/bench-screens. */
@@ -183,7 +181,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         });
     }
 
-    const remote = options.remote ?? new RegistryRemoteControl();
+    const remote = options.remote ?? phoneRemote(new PhonePool());
     const lastFrames = options.lastFrames ?? sharedLastFrameStore()
         ?? new LastFrameStore({ directory: path.resolve('.wda/last-frame') });
     const logoutPath = options.authProvider?.logoutPath;
@@ -310,9 +308,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         await options.registrations.cancel(request.params.id);
         return reply.code(204).send();
     });
-    app.post<{ Body: { name?: string; udid?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; coordinateProfile?: string; controlBackend?: ControlBackend; pluginData?: Record<string, JsonObject> } }>(
+    app.post<{ Body: { name?: string; udid?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; coordinateProfile?: string; hands?: PhoneBackend; controlBackend?: PhoneBackend; pluginData?: Record<string, JsonObject> } }>(
         '/api/devices', async (request, reply) => {
-            const { name, udid, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, passcode, coordinateProfile, controlBackend, pluginData } = request.body;
+            const { name, udid, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, passcode, coordinateProfile, hands, controlBackend, pluginData } = request.body;
             if (!udid) return reply.code(400).send({ error: 'A device UDID is required' });
             if (passcode !== undefined && !PASSCODE_PATTERN.test(passcode)) {
                 return reply.code(400).send({ error: 'Device passcode must contain at least four digits' });
@@ -328,8 +326,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                     ...(mjpegRemotePort !== undefined ? { mjpegRemotePort } : {}),
                     ...(coordinateProfile !== undefined ? { coordinateProfile: coordinateProfile as RegisteredDevice['coordinateProfile'] } : {}),
                     ...(passcode !== undefined ? { passcode } : {}),
-                    // 'coredevice': driven over USB without WDA (iOS 27+); saveRegisteredDevices validates it.
-                    ...(controlBackend !== undefined ? { controlBackend } : {}),
+                    // What drives the phone ('coredevice': over USB without WDA, iOS 27+); saveRegisteredDevices validates it.
+                    // `hands` is the field's name; `controlBackend` is its old name and is saved as given.
+                    ...(hands !== undefined ? { hands } : controlBackend !== undefined ? { controlBackend } : {}),
                 };
                 devices.push(device);
                 assertPhonePorts(devices);
@@ -338,9 +337,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
             return reply.code(201).send(redactDevice(created));
         },
     );
-    app.patch<{ Params: { udid: string }; Body: { name?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; disabled?: boolean; coordinateProfile?: string; controlBackend?: ControlBackend | null; pluginData?: Record<string, JsonObject> } }>(
+    app.patch<{ Params: { udid: string }; Body: { name?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; disabled?: boolean; coordinateProfile?: string; hands?: PhoneBackend | null; controlBackend?: PhoneBackend | null; pluginData?: Record<string, JsonObject> } }>(
         '/api/devices/:udid', async (request, reply) => {
-            const { passcode, name, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, disabled, coordinateProfile, controlBackend, pluginData } = request.body;
+            const { passcode, name, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, disabled, coordinateProfile, hands, controlBackend, pluginData } = request.body;
             if (passcode !== undefined && passcode !== '' && !PASSCODE_PATTERN.test(passcode)) {
                 return reply.code(400).send({ error: 'Device passcode must contain at least four digits' });
             }
@@ -348,7 +347,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                 return reply.code(409).send({ error: 'Stop the running automation before disconnecting this device' });
             }
             // New in-phone ports relaunch WDA, which would kill a running task.
-            if ((wdaRemotePort !== undefined || mjpegRemotePort !== undefined || controlBackend !== undefined)
+            if ((wdaRemotePort !== undefined || mjpegRemotePort !== undefined || hands !== undefined || controlBackend !== undefined)
                 && await options.scheduler.activeExecution(request.params.udid)) {
                 return reply.code(409).send({ error: 'Stop the running automation before changing this device’s ports' });
             }
@@ -362,9 +361,14 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                 if (mjpegRemotePort !== undefined) device.mjpegRemotePort = mjpegRemotePort;
                 if (coordinateProfile !== undefined) device.coordinateProfile = coordinateProfile as RegisteredDevice['coordinateProfile'];
                 if (pluginData !== undefined) device.pluginData = pluginData;
-                // null (or 'wda') puts the phone back on WDA.
-                if (controlBackend === null || controlBackend === 'wda') delete device.controlBackend;
-                else if (controlBackend !== undefined) device.controlBackend = controlBackend;
+                // `hands` (or its old name `controlBackend`; `hands` wins when a request has both). null (or 'wda')
+                // puts the phone back on WDA. The entry keeps one of the two fields: the one the request named.
+                const wanted = hands !== undefined ? hands : controlBackend;
+                if (wanted !== undefined) {
+                    delete device.hands;
+                    delete device.controlBackend;
+                    if (wanted !== null && wanted !== 'wda') device[hands !== undefined ? 'hands' : 'controlBackend'] = wanted;
+                }
                 if (disabled === true) device.disabled = true;
                 else if (disabled === false) delete device.disabled;
                 // passcode: a value sets it, '' clears it, omitting it leaves it
@@ -413,7 +417,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         if (!device) return reply.code(404).send({ error: 'Device is not connected' });
         return { device, screen: await remote.getScreenInfo(device.udid) };
     });
-    // The last image any process captured from the phone (last-frame.ts): a
+    // The last image any process captured from the phone (devices/eyes/last-frame.ts): a
     // local file, so the dashboard can re-read it as often as it likes
     // without asking the phone for anything.
     app.get<{ Params: { udid: string } }>('/api/devices/:udid/last-frame', async (request, reply) => {
@@ -426,7 +430,8 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
     });
     // Takes one new frame from the phone (which also becomes its last frame).
     // Refused (503) when its WDA is not verified as this phone's: the
-    // identity check runs inside remote.captureScreen before anything is sent.
+    // identity check runs when the phone is opened (and again at most once a
+    // minute while it stays open), before anything is sent.
     app.post<{ Params: { udid: string } }>('/api/devices/:udid/frame', async (request, reply) => {
         const device = (await loadRegisteredDevices()).find(({ udid }) => udid === request.params.udid);
         if (!device) return reply.code(404).send({ error: 'Device is not registered' });

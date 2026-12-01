@@ -2,11 +2,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type AppSession, type PhoneControl,
-} from '@git-agni/phone-farm-core';
+import { resolveDeviceCoordinates } from '../devices/coordinates.js';
+import { openPhone } from '../devices/open-phone.js';
+import { imageExtension, type AppSession, type Phone } from '../devices/phone.js';
+import { loadRegisteredDevices } from '../devices/registry.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
-import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
+import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate, touchOf, unlockPhone } from './actions.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
@@ -97,7 +98,6 @@ const {
 } = tiktokCoordinates.swipe;
 // The shorter ad swipe keeps the same finger speed as the normal one.
 const adSwipeDurationMs = Math.round(swipeDurationMs * (adSwipeStartY - swipeEndY) / (swipeStartY - swipeEndY));
-const wdaUrl = process.env.WDA_URL;
 const tiktokBundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
 
 
@@ -130,8 +130,8 @@ function interactionPauseMs(): number {
 }
 
 let app: AppSession | undefined;
-// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
-let control: PhoneControl | undefined;
+// Closed at the end: a phone's device helper would otherwise keep this process alive.
+let phone: Phone | undefined;
 let videosViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -141,28 +141,28 @@ const runStartedAt = Date.now();
 console.log(`Starting doomscroll: profile=${personality} swipeStyle=${swipeStyle ?? 'fixed'} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} saveEnabled=${saveEnabled}`);
 
 try {
-    // WDA, or CoreDevice when devices.json says so (no WDA URL used then).
-    const remoteControl: PhoneControl = control = phoneControlForDevice(registeredDevice, udid, {
-        wda: { wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad },
-    });
+    if (!registeredDevice) throw new Error(`Device ${udid} is not registered in devices.json`);
+    // openPhone picks the hands and eyes from devices.json. On a WDA phone it also checks that the WDA
+    // answering is this phone's. The stream settings stay as they are (as before this script used openPhone).
+    const opened = phone = await openPhone(registeredDevice, { wda: { stream: 'off' } });
     console.log('Checking device lock state');
-    await remoteControl.unlock(udid);
+    await unlockPhone(opened);
 
     console.log(`Opening TikTok on ${udid}`);
-    app = await remoteControl.openApp(udid, tiktokBundleId, { launch: true });
-    const touch = remoteControl.touch(udid);
+    app = await opened.hands.openApp(tiktokBundleId, { launch: true });
+    const touch = touchOf(opened);
     await delay(appLaunchSettleMs()); // let a launch ad settle
 
     if (switchAccountName) {
         console.log(`Switching to TikTok account "${switchAccountName}"`);
-        await switchTikTokAccount(remoteControl, udid, switchAccountName, accountSwitchCoords);
+        await switchTikTokAccount({ udid, touch, scale: opened.screen.scale, screenshot: () => opened.eyes.frame() }, switchAccountName, accountSwitchCoords);
         // switchTikTokAccount leaves the app on the Profile tab; the loop
         // below expects the Home feed.
         await tapCoordinate(touch, homeTabX, homeTabY, 'Home tab');
         await delay(1500);
     }
 
-    const { scale } = await remoteControl.getScreenInfo(udid);
+    const { scale } = opened.screen;
 
     // Locates the like/save buttons on the video currently on screen.
     // Undefined means "not confident" — the caller skips the tap rather than
@@ -178,7 +178,7 @@ try {
             if (settleMs) await delay(settleMs);
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
-            const image = screenshot ?? await remoteControl.captureScreen(udid);
+            const image = screenshot ?? await opened.eyes.frame();
             const file = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-video${videosViewed}-${label}.${imageExtension(image)}`);
             await writeFile(file, image);
             console.log(`[debug] screenshot ${file}`);
@@ -189,7 +189,7 @@ try {
 
     const locateControls = async (): Promise<EngagementControls | undefined> => {
         try {
-            const screenshot = await remoteControl.captureScreen(udid);
+            const screenshot = await opened.eyes.frame();
             await debugShot('detect', screenshot);
             const detected = await detectEngagementControls(
                 screenshot, scale, { expectedGapPt: expectedRailGapPt },
@@ -215,7 +215,7 @@ try {
         await cancellableDelay(1000);
         if (stopRequested) return { isAd: false };
         try {
-            const result = await detectAd(await remoteControl.captureScreen(udid));
+            const result = await detectAd(await opened.eyes.frame());
             if (result.isAd) console.log(`Ad detected (label "${result.label}")`);
             return result;
         } catch (error) {
@@ -290,5 +290,5 @@ try {
     console.log(`Finished doomscroll: videosViewed=${videosViewed} swipes=${swipes} likes=${likes} saves=${saves} elapsedMs=${elapsedMs} reason=${reason}`);
 } finally {
     if (app) await app.close();
-    await control?.close();
+    await phone?.close();
 }

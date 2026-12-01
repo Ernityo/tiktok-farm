@@ -6,9 +6,9 @@ import sharp from 'sharp';
 
 import {
     KeyboardLayoutMismatch, keyboardReferences, matchKeyboard, readKeyboardScreenshot, ScreenKeyboard, type KeyboardReference,
-} from '../src/devices/screen-keyboard.js';
+} from '../src/devices/skills/screen-keyboard.js';
 import type { PointerAction } from '../src/devices/humanize.js';
-import { typeOnKeyboard } from '../src/devices/typing.js';
+import { typeOnKeyboard } from '../src/devices/skills/typing-engine.js';
 
 // Keyboards of the Instagram (dark, with @ and #) and Facebook (light,
 // default) comment boxes, iPhone XR, French AZERTY, 2026-11-28. The
@@ -161,7 +161,7 @@ test('BLE pointer drawn over the keyboard: no match unless its area is left out'
         assert.equal(match?.layer.name, 'lower', `(${x}, ${y})`);
         const read = await readKeyboardScreenshot(image, references, 2, [{ x, y, radiusPt: 36.7 + 8 }]);
         assert.equal(read.state, 'matched');
-        // The widest area BleRemoteControl leaves out (radius + 20 pt uncertainty + 2).
+        // The widest area BleHands.occlusion() leaves out (radius + 20 pt uncertainty + 2).
         assert.equal((await matchKeyboard(image, references, [{ x, y, radiusPt: 36.7 + 22 }]))?.layer.name, 'lower', `(${x}, ${y}) wide`);
     }
     // Leaving out most of the keyboard is not a match.

@@ -9,14 +9,14 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { resolveDeviceCoordinates } from '@git-agni/phone-farm-core';
-
-import type { AppContext } from '../src/agent/session.js';
+import { appContext, type AppContext } from '../src/agent/session.js';
+import { resolveDeviceCoordinates } from '../src/devices/coordinates.js';
 import type { RegisteredDevice } from '../src/devices/registry.js';
 import type { PointerAction } from '../src/devices/humanize.js';
 import type { ReplayGesture, ReplayResults, ReplaySample } from '../src/bench/replay-results.js';
 import { SCENARIO_FILE, type CommandRunner, type DevicectlCommand, type Scenario, type ScenarioScreen } from '../src/bench/scenario.js';
 import { coordinateProfile } from '../src/tiktok/runtime-settings.js';
+import { fakePhone } from './fake-phone.js';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
@@ -279,8 +279,8 @@ export class FakeFarmBench {
         for (const done of strokes) this.emit(done);
     }
 
-    /** The farm's typing (WdaRemoteControl.typeText): a tap on the box opens the keyboard, then each letter. */
-    async typeText(_udid: string, text: string, options: { field?: { x: number; y: number } } = {}) {
+    /** The farm's typing (phone.typeText): a tap on the box opens the keyboard, then each letter. */
+    async typeText(text: string, options: { field?: { x: number; y: number } } = {}) {
         const started = Date.now();
         if (!this.keyboardOpen) {
             if (!options.field) throw new Error('The keyboard is not open; give the text field\'s point to tap');
@@ -302,22 +302,14 @@ export class FakeFarmBench {
 
     /** BenchSessionOptions.connect: the farm's app context on this fake phone. */
     readonly connect = async (device: RegisteredDevice): Promise<AppContext> => {
-        const remote = {
-            close: () => undefined,
-            setSessionSettings: async () => undefined,
-            typeText: (udid: string, text: string, options?: { field?: { x: number; y: number } }) => this.typeText(udid, text, options),
-            getScreenshot: async () => this.images.get(this.current)!,
-        };
-        return {
-            app: { sessionId: 'fake', remote, close: async () => undefined, isAlive: async () => true },
-            remoteControl: remote,
-            touch: { udid: device.udid, perform: (actions: readonly PointerAction[]) => this.perform(actions) },
+        const phone = fakePhone({
             device,
-            coordinates: resolveDeviceCoordinates(coordinateProfile(device), device.coordinates),
-            scale: 2,
-            window: { width: 414, height: 896 },
-            screenshot: async () => this.images.get(this.current)!,
-        } as unknown as AppContext;
+            frame: () => this.images.get(this.current)!,
+            hands: { perform: (actions) => this.perform(actions) },
+            typeText: (text, options) => this.typeText(text, options),
+        });
+        const app = await phone.hands.openApp('fake.farm-bench', { launch: false });
+        return appContext(phone, app, resolveDeviceCoordinates(coordinateProfile(device), device.coordinates));
     };
 
     /** The scenario folder that was pushed (tests). */

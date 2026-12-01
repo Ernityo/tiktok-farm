@@ -473,7 +473,7 @@ moment, within 40 pt of where the request put a finger down, and the same kind (
 The clocks are lined up like the screenshot-hiding check (Mac time minus the results' `startedAt`);
 the rest of the offset (the phone writes `startedAt` to the whole second, and its clock isn't the
 Mac's) is the offset most (request, gesture) pairs agree on. The comment flow's tap on the text
-box goes through the typing request (`remoteControl.typeText`), which is timed too and matched like
+box goes through the typing request (`phone.typeText`), which is timed too and matched like
 a tap (never used for action latency); the key taps land on the iOS keyboard, which Farm Bench
 doesn't see. Gestures no request explains are **not from the farm**: left out of the tap, swipe and
 touch-value checks, listed in their own small table in the report (time, kind, place, contact size) and in `scorecard.json` (`scorecard.touchMatch`),

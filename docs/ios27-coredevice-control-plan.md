@@ -1,5 +1,14 @@
 # iOS 27+ control without WDA (CoreDevice HID)
 
+> Note (2026-12-01): this plan is done and on `main`. Names changed since: the devices.json field is now
+> `hands` (`controlBackend` is its old name and still works), and `PhoneControl`, `CoreDeviceRemoteControl`,
+> `phone-control-factory.ts` and `registry-remote.ts` are gone. The code is `CoreDeviceHands`
+> (`src/devices/hands/coredevice-hands.ts`), `HelperEyes` and `openPhone` (`src/devices/open-phone.ts`); the
+> dashboard has no MJPEG live view. The HID helper (`coredevice/hid_helper.py`, `hid-link.ts`) and
+> `dvt/dvt_screenshot.py` are now one helper, `src/devices/helper/device_helper.py` with
+> `device-helper-link.ts`; it opens the HID touch service at the first touch, not at its start. See "Hands,
+> eyes, brain" in `docs/architecture.md`. The text below is kept as it was written.
+
 Branch `coredevice-control`, worktree `../tiktok-farm-ios27`, based on `af2c31d`.
 Phones: SE3 `00008110-0004189901FB801E` and 11 Pro Max `00008030-00096C380238802E` (both iOS 27).
 

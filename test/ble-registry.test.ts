@@ -11,7 +11,7 @@ delete process.env.WDA_REMOTE_PORT;
 delete process.env.MJPEG_REMOTE_PORT;
 
 const {
-    controlBackend, loadRegisteredDevices, saveRegisteredDevices, validateBleSettings, validatePhonePorts, wdaDevices,
+    controlBackend, eyesOf, loadRegisteredDevices, saveRegisteredDevices, validateBleSettings, validateEyesSetting, validatePhonePorts, wdaDevices,
 } = await import('../src/devices/registry.js');
 type Device = Parameters<typeof validateBleSettings>[0];
 
@@ -63,4 +63,35 @@ test('devices.json round-trips the BLE fields and load refuses a bad calibration
     await writeFile(configPath, JSON.stringify([{ ...ble, bleCalibration: { offsetPt: 'x' } }]));
     await assert.rejects(loadRegisteredDevices(), /bleCalibration/);
     await assert.rejects(saveRegisteredDevices([{ ...ble, controlBackend: 'nope' as never }]), /controlBackend/);
+});
+
+test('eyes default to wda on a WDA phone and dvt on the others; the old captureSource is still read', () => {
+    assert.equal(eyesOf(wda('a')), 'wda');
+    assert.equal(eyesOf(ble), 'dvt');
+    assert.equal(eyesOf({ ...wda('a'), controlBackend: 'coredevice' }), 'dvt');
+    assert.equal(eyesOf({ ...wda('a'), captureSource: 'dvt' }), 'dvt');
+    assert.equal(eyesOf({ ...wda('a'), captureSource: 'auto' }), 'wda');
+    assert.equal(eyesOf({ ...wda('a'), eyes: 'dvt' }), 'dvt');
+    assert.equal(eyesOf({ ...wda('a'), eyes: 'wda', captureSource: 'dvt' }), 'wda', 'eyes wins over the old name');
+
+    validateEyesSetting(wda('a'));
+    validateEyesSetting({ ...wda('a'), eyes: 'dvt' });
+    validateEyesSetting({ ...ble, eyes: 'dvt' });
+    assert.throws(() => validateEyesSetting({ ...wda('a'), eyes: 'mjpeg' as never }), /eyes must be one of wda, dvt/);
+    assert.throws(() => validateEyesSetting({ ...ble, eyes: 'wda' }), /eyes must be "dvt" on a ble phone/);
+    assert.throws(() => validateEyesSetting({ ...wda('a'), controlBackend: 'coredevice', eyes: 'wda' }), /eyes must be "dvt" on a coredevice phone/);
+});
+
+test('devices.json: eyes is checked on load and save; the old captureSource is read, never written for an entry that has eyes', async () => {
+    await saveRegisteredDevices([{ ...wda('w1'), eyes: 'dvt' }, { ...wda('w2'), wdaRemotePort: 8200, mjpegRemotePort: 9200, captureSource: 'dvt' }, ble]);
+    const loaded = await loadRegisteredDevices();
+    assert.deepEqual(loaded.map(eyesOf), ['dvt', 'dvt', 'dvt']);
+    assert.equal(loaded[0]!.captureSource, undefined, 'eyes is not copied into the old field');
+    assert.equal(loaded[1]!.captureSource, 'dvt', 'an old entry keeps its field');
+    assert.equal(loaded[1]!.eyes, undefined, 'an old entry is left as written');
+    assert.equal(loaded[2]!.captureSource, undefined);
+
+    await assert.rejects(saveRegisteredDevices([{ ...ble, eyes: 'wda' }]), /eyes must be "dvt"/);
+    await writeFile(configPath, JSON.stringify([{ ...wda('w1'), eyes: 'fast' }]));
+    await assert.rejects(loadRegisteredDevices(), /eyes must be one of/);
 });

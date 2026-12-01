@@ -25,7 +25,7 @@
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { DvtScreenCapture } from '../dvt-capture.js';
+import { HelperEyes } from '../eyes/helper-eyes.js';
 import type { Point } from '../humanize.js';
 import { loadRegisteredDevices, saveRegisteredDevices } from '../registry.js';
 import { buildCalibration, diagonalSizes, fitAxis, fitGainModel, type AxisSample, type DiagonalSample } from './calibration-fit.js';
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
     const border: PointerBorder | undefined = pointer?.border;
 
     console.log(`starting CoreDevice capture on ${udid} ...`);
-    const capture = await DvtScreenCapture.start({ udid, service: 'coredevice' });
+    const capture = new HelperEyes({ udid, service: 'coredevice' });
     const link = await openBleSerialLink(port, { log: (m) => console.log(m) });
     const tracker = new CursorTracker({ link, ...(pointer ? { radiusPt: pointer.radiusPt } : {}), ...(border ? { border } : {}) });
     try {
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
             await delay(SETTLE_MS);
             let nudged = false;
             for (let attempt = 0; attempt < 4; attempt += 1) {
-                const observation = await tracker.observe(await capture.grab());
+                const observation = await tracker.observe(await capture.frame());
                 if (observation.detection && observation.detection.confidence >= 0.7) return { ...observation.detection, nudged };
                 // iOS sometimes keeps an idle pointer hidden after the first nudge: nudge again and wait.
                 if (attempt >= 1) {
@@ -196,7 +196,7 @@ async function main(): Promise<void> {
         await saveRegisteredDevices(devices, devicesPath);
         console.log(`written to ${devicesPath} (${entry.name || udid})`);
     } finally {
-        capture.close();
+        await capture.close();
         await link.close({ release: false }); // moves only: never send a button report
     }
 }

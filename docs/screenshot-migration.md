@@ -1,5 +1,10 @@
 # Replacing the accessibility tree with screenshots
 
+> Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
+> (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
+> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
+> `docs/architecture.md`.
+
 WDA's page source (`mobile: source`, `/source`, `$('~id')` lookups) is slow
 on busy screens (4-15 s) and can hang WDA and the app. Screens are now read
 off screenshots (OCR, templates, pixels) everywhere; nothing in `src/` reads
