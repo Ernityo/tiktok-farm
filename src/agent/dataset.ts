@@ -12,12 +12,13 @@ import type { ModelRequestRecord } from './model.js';
 import type { ModelImageParams } from './model-images.js';
 import type { FrameEvidence, OcrPassRecord, PixelCheckRecord, TemplateMatchRecord } from './evidence.js';
 import type { AgentPlan } from './plan.js';
+import type { PhoneEyesKind } from '../devices/phone.js';
 import { imageExtension } from '../devices/screen-capture.js';
 
 export const DATASET_SCHEMA_VERSION = 2;
 
 export interface FrameRecord {
-    /** In the run folder: NNNN.jpg (an MJPEG frame) or NNNN.png (/screenshot), the bytes as captured. */
+    /** In the run folder: NNNN.jpg (an MJPEG frame) or NNNN.png (a lossless screenshot), the bytes as captured. */
     file: string;
     format: 'jpeg' | 'png';
     width: number;
@@ -25,14 +26,29 @@ export interface FrameRecord {
     bytes: number;
     /** Points → frame pixels (taps are in points, everything read off the frame in pixels). */
     scale: number;
-    source: 'mjpeg' | 'screenshot';
+    /**
+     * Where the frame came from: 'mjpeg' (a WDA stream frame), 'screenshot' (a WDA phone's lossless
+     * fallback), 'dvt' (a DVT PNG: BLE phones, WDA phones with eyes "dvt") or 'coredevice' (a PNG from the
+     * CoreDevice helper). Rows written before 2026-12-01 only have 'mjpeg' or 'screenshot'.
+     */
+    source: FrameSource;
     grabMs: number;
     capturedAt: string;
 }
 
-/** The frame's file name and description; `stem` is the video's number (0001). */
+export const FRAME_SOURCES = ['mjpeg', 'screenshot', 'dvt', 'coredevice'] as const;
+export type FrameSource = typeof FRAME_SOURCES[number];
+
+/** The source of a frame, from its format and the phone's eyes (`eyes` unset: a WDA phone, as before). */
+export function frameSource(extension: 'jpg' | 'png', eyes: PhoneEyesKind = 'wda'): FrameSource {
+    // Only WDA's stream hands out a JPEG.
+    if (extension === 'jpg') return 'mjpeg';
+    return eyes === 'dvt' ? 'dvt' : eyes === 'helper' ? 'coredevice' : 'screenshot';
+}
+
+/** The frame's file name and description; `stem` is the video's number (0001). `eyes`: the phone's eyes kind. */
 export function frameRecord(
-    frame: Buffer, stem: string, info: { width: number; height: number; scale: number; grabMs: number; capturedAt: number },
+    frame: Buffer, stem: string, info: { width: number; height: number; scale: number; grabMs: number; capturedAt: number; eyes?: PhoneEyesKind },
 ): FrameRecord {
     const extension = imageExtension(frame);
     return {
@@ -42,8 +58,7 @@ export function frameRecord(
         height: info.height,
         bytes: frame.length,
         scale: info.scale,
-        // ScreenCapture only hands out a JPEG from the stream; /screenshot is a PNG.
-        source: extension === 'jpg' ? 'mjpeg' : 'screenshot',
+        source: frameSource(extension, info.eyes),
         grabMs: info.grabMs,
         capturedAt: new Date(info.capturedAt).toISOString(),
     };

@@ -1,7 +1,7 @@
 // Hands-on screen tools for the MCP server: look at the phone (screenshot
 // plus the text on it, read with OCR), tap, swipe. Used
 // to work out a new flow on the real app (e.g. account switching) before
-// it is scripted. One WDA session on the app is kept open between
+// it is scripted. One app session is kept open between
 // calls and reopened when the app changes.
 
 import { mkdir } from 'node:fs/promises';
@@ -64,13 +64,13 @@ export async function look(context: AppContext, { words = true }: { words?: bool
 
 /**
  * Writes a full-resolution screenshot to `path` (PNG or JPEG by extension); returns where, its size and a small preview.
- * A .png comes from /screenshot, lossless: such files become test fixtures and keyboard references
+ * A .png is a lossless screenshot (phone.eyes.lossless()): such files become test fixtures and keyboard references
  * (keyboard:calibrate), which JPEG artefacts would spoil. A .jpg is a normal capture (a stream frame).
  */
 export async function saveScreenshot(context: AppContext, path: string) {
     const format = /\.jpe?g$/i.test(path) ? 'jpeg' : /\.png$/i.test(path) ? 'png' : undefined;
     if (!format) throw new Error(`Screenshot path must end in .png or .jpg: ${path}`);
-    const screenshot = sharp(format === 'png' ? await context.remoteControl.getScreenshot(context.device.udid) : await context.screenshot());
+    const screenshot = sharp(format === 'png' ? await context.phone.eyes.lossless() : await context.screenshot());
     const file = resolve(path);
     await mkdir(dirname(file), { recursive: true });
     const { width, height } = await (format === 'png' ? screenshot.clone().png() : screenshot.clone().jpeg({ quality: 95 })).toFile(file);

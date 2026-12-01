@@ -17,8 +17,9 @@
 //
 // phone.close() releases all of it and may be called twice.
 //
-// The old factory (phone-control-factory.ts, registry-remote.ts) still serves
-// the flows until step 7 of docs/hands-eyes-brain-plan.md moves them here.
+// Every flow gets its phone here (or from phone-pool.ts, which calls this).
+// The old factory (phone-control-factory.ts, registry-remote.ts) has no
+// callers left in brain code; step 8 of docs/hands-eyes-brain-plan.md deletes it.
 
 import sharp from 'sharp';
 
@@ -37,7 +38,7 @@ import { RemoteDeviceError, type Eyes, type Hands, type Phone, type PhoneBackend
 import { controlBackendOf, eyesOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { typeText } from './skills/typing.js';
 import { lock, unlock } from './skills/unlock.js';
-import { verifyWdaTarget } from './verify-wda.js';
+import { checkWdaTarget, verifyWdaTarget } from './verify-wda.js';
 import { frameQualityFromEnv, WdaStreamTuning } from './wda/stream-settings.js';
 import { WdaClient } from './wda/wda-client.js';
 
@@ -99,6 +100,20 @@ export function wdaUrlsFor(
         wdaUrl: env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(env.WDA_LOCAL_PORT ?? 8100)}`,
         mjpegUrl: env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(env.MJPEG_LOCAL_PORT ?? 9100)}`,
     };
+}
+
+/**
+ * Why the phone cannot be opened right now, or undefined when it can. A WDA phone: its WDA is not up, or
+ * is not confirmed as this phone's (verify-wda.ts). The other phones have nothing to wait for. Nothing is
+ * sent to the phone.
+ */
+export async function phoneNotReady(
+    device: RegisteredDevice,
+    options: { env?: NodeJS.ProcessEnv; wdaUrl?: string; check?: (udid: string, wdaUrl: string) => Promise<string | undefined> } = {},
+): Promise<string | undefined> {
+    if (controlBackendOf(device) !== 'wda') return undefined;
+    const wdaUrl = options.wdaUrl ?? wdaUrlsFor(device, options.env).wdaUrl;
+    return (options.check ?? ((udid, url) => checkWdaTarget(udid, url)))(device.udid, wdaUrl);
 }
 
 /** Opens the phone of a devices.json entry. Close it when done. */

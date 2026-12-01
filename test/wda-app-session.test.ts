@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { appSessionCapabilities, openAppSession } from '../src/devices/wda-app-session.js';
 import { AppState, RemoteDeviceError, WdaRemoteControl } from '../src/devices/wda-remote.js';
+import { openPhone } from '../src/devices/open-phone.js';
 import { deviceAutomation } from '../src/scheduler/executor.js';
 
 interface Sent { method: string; path: string; body: unknown }
@@ -211,10 +212,17 @@ test('the plugin automation activates and terminates apps through a WDA session'
         if (pathname === '/status') return Response.json({ value: {}, sessionId: 'S1' });
         return Response.json({ value: true });
     });
-    const automation = deviceAutomation({ udid: 'udid-1', wdaLocalPort: 8310 } as never, undefined);
+    const verified: string[] = [];
+    const automation = deviceAutomation({ udid: 'udid-1', wdaLocalPort: 8310 } as never, undefined, (device, options) => openPhone(device, {
+        ...options, wda: { ...options.wda, verify: async (udid, wdaUrl) => { verified.push(`${udid} ${wdaUrl}`); } },
+    }));
     await automation.activateApp('com.example.app');
     await automation.terminateApp('com.example.app');
+    await automation.close();
+    // The phone is opened once (identity check, screen size), on its own port; no stream setting is touched.
+    assert.deepEqual(verified, ['udid-1 http://127.0.0.1:8310']);
     assert.deepEqual(calls(sent), [
+        'GET /wda/screen',
         'GET /status', 'POST /session/S1/wda/apps/activate',
         'GET /status', 'POST /session/S1/wda/apps/terminate',
     ]);

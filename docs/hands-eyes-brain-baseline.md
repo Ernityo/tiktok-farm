@@ -673,3 +673,82 @@ All three phones are unlocked on the Home screen. devicectl lists no Farm Bench 
 As in the step 4 check, a Farm Bench process was found again in the background some minutes after a
 confirmed close: once on the SE3 and once on the 11 Pro Max, with the Home screen in front. Each was closed
 again (`terminateApp` true), and 60 s later no phone had one. Why it comes back is still not known.
+
+## Step 7 check (2026-12-01)
+
+Step 7 moves the brain code to `Phone` (see "Step 7 notes" in
+[hands-eyes-brain-plan.md](hands-eyes-brain-plan.md)). `npm run check` was green before the runs (818
+tests). Only Farm Bench, the Home screen, the lock screen and Settings were used. `wda-service` was already
+running and was not touched.
+
+| Phone | `eyes:check` (20 grabs, median / p90 ms) | Bench (`--app tiktok --videos 6`) | Session start from a locked phone | Trace label (`session.json` `frames`) |
+| --- | --- | --- | --- | --- |
+| XR (WDA) | frame 45 / 47 (jpg), lossless 425 / 434 (png) | **PASS**, no regression against the saved baseline | not run (no passcode; not asked) | `source: mjpeg`, `eyes: wda`, `hands: wda`, `quality: 80` |
+| SE3 (CoreDevice) | frame 279 / 289, lossless 278 / 282 (png) | FAIL on the two known checks (second run); first run also failed swipe speed | unlocked by `connectApp` in 8.2 s | `source: coredevice`, `eyes: helper`, `hands: coredevice` |
+| 11 Pro Max (BLE) | frame 981 / 1044, lossless 1017 / 1041 (png) | FAIL on the known BLE checks | unlocked by `connectApp` in 9.7 s (through the helper) | `source: dvt`, `eyes: dvt`, `hands: ble` |
+
+The eyes numbers are at the level of the earlier checks (XR 40 to 70 ms per frame, SE3 about 300 ms with
+a lit screen, 11 Pro Max about 1 s).
+
+### Bench
+
+XR, `--backend wda`, the three replay scenarios. All **PASS** with no regression against their saved
+baselines (`tiktok/wda`, `instagram/wda`, `facebook/wda`, saved 2026-11-30):
+
+| Scenario | Run folder | Gestures, all from the farm | Typed text exact | Decisions | Planned actions | Capture p90 | Drawings hidden | Offline suite |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| tiktok | `.bench-runs/2026-12-01T12-00-47-880/` | 14 of 14 | 1/1 (22 taps) | 6/6 | 3/3 | 115 ms | yes (50 captures) | 63/63 |
+| instagram | `.bench-runs/2026-12-01T12-03-40-158/` | 11 of 11 | 1/1 (22 taps) | all | all | 106 ms | yes (41 captures) | 18/18 |
+| facebook | `.bench-runs/2026-12-01T12-04-55-157/` | 8 of 8 | no comment in the first 6 videos | all | all | 107 ms | yes (12 captures) | 18/18 |
+
+In the TikTok run the dataset rows say `mjpeg` for five frames and `screenshot` for one (the PNG fallback
+of the first capture, as in the earlier runs).
+
+SE3, `--backend coredevice`, two runs:
+
+| Run | Failed checks | Swipe speed (median of 6) |
+| --- | --- | --- |
+| `.bench-runs/2026-12-01T12-06-03-476/` | contact radius, radius tolerance, **swipe speed** | 1.16 pt/ms (limit 1.11) |
+| `.bench-runs/2026-12-01T12-08-48-708/` | contact radius, radius tolerance | 1.02 pt/ms |
+
+Both: 12 gestures, all from the farm; taps in their button and swipes that paged, all; decisions 6/6; planned
+actions all done; capture p90 182 and 180 ms; drawings hidden yes. Dataset rows say `coredevice`. The swipe
+speed flipped the same way in the step 5 check (1.15, then 0.98).
+
+11 Pro Max, `--backend ble`: **FAIL**. Run folder `.bench-runs/2026-12-01T12-11-59-083/`. Failed checks: radius
+tolerance, predicted touches on swipes (3%), mice connected (1), hover events (817), accessibility tree reads
+(42), action latency (p90 10.1 s), drawings hidden (4 of 43 regions). All of them are in the lists of the
+earlier runs; swipe curvature did not fail this time. Typed text exact 1/1 (22 taps); decisions 6/6; planned
+actions 3/3; taps in their button and swipes that paged, all; capture p90 1211 ms. Dataset rows say `dvt`.
+The scorer matched 13 of 15 gestures to the farm (the known `touch-match.ts` clock problem). Log lines: three
+"still 2.4 to 2.6 pt off after 3 corrections", and "comment failed: ... found no send button" (also on the XR).
+
+### Start from a locked phone
+
+Each of the two phones was locked with `phone.lock()` (SE3 0.9 s, 11 Pro Max 1.7 s; both said locked after).
+
+- `bench:e2e` cannot start from a locked phone that has a passcode: it launches Farm Bench with devicectl
+  before the session starts, and iOS answers "Unable to launch com.example.farmbench because the device was
+  not, or could not be, unlocked". Tried once on the SE3. This is the bench's order (it is in the step 0 notes
+  above too), not the session.
+- So the session's own start was run on the locked phone: `connectApp(device, 'com.apple.Preferences',
+  { launch: false })` from `src/agent/session.ts`, the code every agent run starts with. SE3: connected in
+  8.2 s, the phone said unlocked, Settings was alive, a frame came back. 11 Pro Max: 9.7 s, the same, with
+  `can: { buttons: false, lockState: true, unlock: true }` and `limits: { minSwipeTravelPt: 200,
+  maxSwipeStartYPt: 600 }` read from the hands. Settings was closed after each.
+
+### Not checked in step 7
+
+- The MCP tools and the dashboard on a phone: unit tests and route tests only (as planned).
+- The four scripts (`doomscroll`, the two Reels scripts, `post`) and `detect:check`: they run in the real
+  apps, so they were not run. They compile, and their parts (openPhone, unlock, taps, frames) are the ones the
+  session uses.
+- A bench run that starts from a locked passcode phone (see above).
+- The XR from a locked screen (it has no passcode; the step 5 check did 13 unlocks with the same skill).
+
+### State left
+
+The three phones are unlocked on the Home screen (one frame of each was looked at). devicectl says
+`passcodeRequired: false` on each and lists no Farm Bench process; Settings is closed. No helper process is
+left on the Mac. devicectl lists Instagram and Facebook processes in the background on the three phones; none
+was opened in this check (the `instagram` and `facebook` bench scenarios run inside Farm Bench).

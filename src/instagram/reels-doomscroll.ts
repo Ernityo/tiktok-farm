@@ -2,11 +2,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type AppSession, type PhoneControl,
-} from '@git-agni/phone-farm-core';
+import { resolveDeviceCoordinates } from '../devices/coordinates.js';
+import { openPhone } from '../devices/open-phone.js';
+import type { AppSession, Phone } from '../devices/phone.js';
+import { loadRegisteredDevices } from '../devices/registry.js';
+import { imageExtension } from '../devices/screen-capture.js';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
-import { performSwipe, swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
+import { performSwipe, swipeCoordinates, tapCoordinate, touchOf, unlockPhone } from '../tiktok/actions.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import {
     PROFILES,
@@ -62,7 +64,6 @@ const likeEnabled = booleanEnv('DOOMSCROLL_LIKE_ENABLED', true);
 // profile's usual watch time.
 const fullWatchPercent = percentEnv('DOOMSCROLL_FULL_WATCH_PERCENT', 20);
 const instagramBundleId = process.env.INSTAGRAM_BUNDLE_ID ?? 'com.burbn.instagram';
-const wdaUrl = process.env.WDA_URL;
 
 // Only the passcode keypad comes from the coordinate profile: everything on
 // Instagram is read off screenshots (reels-screen.ts), and the swipe is
@@ -117,7 +118,7 @@ const cardLookMs = () => Math.round(1000 + Math.random() * 1500);
 
 let app: AppSession | undefined;
 // Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
-let control: PhoneControl | undefined;
+let phone: Phone | undefined;
 let reelsViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -138,15 +139,18 @@ const runStartedAt = Date.now();
 console.log(`Starting Instagram Reels doomscroll: profile=${personality} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} fullWatchPercent=${fullWatchPercent}`);
 
 try {
-    const remoteControl: PhoneControl = control = phoneControlForDevice(registeredDevice, udid, { wda: { wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad } });
+    if (!registeredDevice) throw new Error(`Device ${udid} is not registered in devices.json`);
+    // openPhone picks the hands and eyes from devices.json. On a WDA phone it also checks that the WDA
+    // answering is this phone's. The stream settings stay as they are (as before this script used openPhone).
+    const opened = phone = await openPhone(registeredDevice, { wda: { stream: 'off' } });
     console.log('Checking device lock state');
-    await remoteControl.unlock(udid);
+    await unlockPhone(opened);
 
     console.log(`Opening Instagram on ${udid}`);
-    app = await remoteControl.openApp(udid, instagramBundleId, { launch: true });
-    const touch = remoteControl.touch(udid);
+    app = await opened.hands.openApp(instagramBundleId, { launch: true });
+    const touch = touchOf(opened);
     await delay(4000);
-    const { screenSize: window, scale } = await remoteControl.getScreenInfo(udid);
+    const { screenSize: window, scale } = opened.screen;
 
     // Debug mode (DOOMSCROLL_DEBUG_DIR=<folder>): saves every screenshot the
     // script reads, with what was read off it, plus a screenshot after each
@@ -160,7 +164,7 @@ try {
             await mkdir(debugDir, { recursive: true });
             debugSequence += 1;
             const base = path.join(debugDir, `${String(debugSequence).padStart(3, '0')}-reel${reelsViewed}-${label}`);
-            const image = read?.screenshot ?? await remoteControl.captureScreen(udid);
+            const image = read?.screenshot ?? await opened.eyes.frame();
             await writeFile(`${base}.${imageExtension(image)}`, image);
             if (read) await writeFile(`${base}.json`, JSON.stringify(read.screen));
             console.log(`[debug] screenshot ${base}.${imageExtension(image)}`);
@@ -172,7 +176,7 @@ try {
     /** Undefined when the screen couldn't be read: never tap on that. */
     const readScreen = async (label: string): Promise<ReelScreen | undefined> => {
         try {
-            const screenshot = await remoteControl.captureScreen(udid);
+            const screenshot = await opened.eyes.frame();
             const screen = await readReelScreenshot(screenshot, scale);
             await debugShot(label, { screenshot, screen });
             return screen;
@@ -386,5 +390,5 @@ try {
     console.log(`Finished Instagram Reels doomscroll: reelsViewed=${reelsViewed} swipes=${swipes} likes=${likes} likesConfirmed=${likesConfirmed} alreadyLiked=${alreadyLiked} likeSkippedReelChanged=${likeSkippedReelChanged} adsSkipped=${adsSkipped} cardsSkipped=${cardsSkipped} autoAdvances=${autoAdvances} elapsedMs=${Date.now() - runStartedAt} reason=${reason}`);
 } finally {
     if (app) await app.close();
-    await control?.close();
+    await phone?.close();
 }

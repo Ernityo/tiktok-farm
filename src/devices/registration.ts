@@ -466,7 +466,11 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             };
             if (session.tiktokAccounts.length) {
                 for (const account of session.tiktokAccounts) {
-                    await switchTikTokAccount(control, session.device.udid, account, accountCoordinates);
+                    const udid = session.device.udid;
+                    await switchTikTokAccount({
+                        udid, touch: control.touch(udid), scale: (await control.getScreenInfo(udid)).scale,
+                        screenshot: () => control.captureScreen(udid),
+                    }, account, accountCoordinates);
                 }
                 session.checks.accounts = check('passed', `Verified ${session.tiktokAccounts.length} TikTok account${session.tiktokAccounts.length === 1 ? '' : 's'}`);
             } else {

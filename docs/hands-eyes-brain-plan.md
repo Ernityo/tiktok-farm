@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0, 1, 2, 4, 5 and 5b done and checked on the three phones; step 6 done in code (a refactor, no hardware check). Step 3 is skipped for now and done later.
+Written 2026-12-01. Status: steps 0, 1, 2, 4, 5, 5b and 7 done and checked on the three phones; step 6 done in code (a refactor, no hardware check). Step 3 is skipped for now and done later. Next: step 8.
 
 ## Goal
 
@@ -152,11 +152,12 @@ closed after a run.
    **Done** (see "Step 5 notes"). 5b, the unlock of the BLE phone without a hand, is done too.
 6. **One factory.** `openPhone(device)` builds eyes and hands, resolves the WDA URL and runs the
    WDA identity check. Add the `hands` / `eyes` fields. Remove every other `new ...RemoteControl`.
-   **Done** (see "Step 6 notes"). The flows still use the old factory until step 7.
+   **Done** (see "Step 6 notes").
 7. **Move the brain.** The agent session, the three doomscroll scripts, posting, comments, the
    MCP tools, the executor and the dashboard frame route take a `Phone`. Remove the
    `instanceof BleRemoteControl` checks, fix the trace's frame-source label (a BLE run is
    recorded as `mjpeg` today), add the import-border test.
+   **Done** (see "Step 7 notes"), checked on the three phones.
 8. **Delete and document.** Remove `PhoneControl`, the old `RemoteControl`, `getMjpegStream`
    outside the WDA wizard, the CoreDevice fake MJPEG stream, the env knobs and the re-exports.
    Rewrite the capture and control sections of `docs/architecture.md`.
@@ -542,3 +543,136 @@ Small differences from before:
   accepting `controlBackend`.
 - `test/control-backend-wiring.test.ts` and `test/ble-phone-control.test.ts` test the old factory; their
   cases move to `test/open-phone.test.ts` or go.
+
+## Step 7 notes
+
+Built (2026-12-01). Every piece of brain code gets a `Phone` from `openPhone` and uses only its eyes, its
+hands and the skills. Nothing in brain code imports a control class or the old factory any more.
+
+What moved:
+
+- `src/agent/session.ts`: `connectApp` opens the phone with `openPhone`, unlocks it when `hands.can.unlock`
+  says so, and opens the app with `hands.openApp`. Its own URL lines, the identity check, the MJPEG settings
+  code and `restoreCapture` are gone (`openPhone` and the WDA app session do this). `AppContext` has `phone`
+  instead of `remoteControl`. `context.touch` stays: it is `phone.hands.perform`, and the bench wraps it.
+  `appContext(phone, app, coordinates)` builds a context (the fake Farm Bench uses it too).
+- Swipe limits come from `hands.limits`. No `instanceof` is left in brain code.
+- `src/agent/comment-flow.ts` types with `phone.typeText`. `src/agent/explore.ts` and the frame comparison
+  take their PNG from `phone.eyes.lossless()`.
+- `src/tiktok/doomscroll.ts`, `src/instagram/reels-doomscroll.ts`, `src/facebook/reels-doomscroll.ts`,
+  `src/tiktok/detect-controls-check.ts`, `src/tiktok/post.ts`: `openPhone`, then `unlockPhone(phone)` and
+  `touchOf(phone)` (two small helpers in `src/tiktok/actions.ts`). `switchTikTokAccount` takes
+  `{ udid, touch, scale, screenshot }` instead of a control (the registration wizard gives it the same from WDA).
+- `src/tiktok/post.ts` stays WDA-only: `requireWdaBackend` refuses other phones, and the media import is still
+  a request to WDA's `/wda/import-media`, at the URL from `wdaUrlsFor`. Taps, frames and typing go through the `Phone`.
+- `src/scheduler/executor.ts`: `deviceAutomation` is built on a `Phone` (opened on first use, closed with the
+  task). The wait for a phone asks `phoneNotReady(device)` (new in `open-phone.ts`: the WDA check for a WDA
+  phone, nothing for the others). The `WDA_URL` and `MJPEG_URL` a task script gets come from `wdaUrlsFor`.
+- `src/devices/phone-pool.ts` (new): `PhonePool`, one open `Phone` per udid for a process with several phones.
+  It replaces `RegistryRemoteControl` in the MCP tools and the dashboard. Kept from it: the cache per udid, the
+  WDA identity check at most once a minute (`REVERIFY_AFTER_MS`), URLs that ignore `WDA_URL` and `MJPEG_URL`,
+  `forget(udid)`. A phone that is not registered is refused with the old message. A failed open is not cached.
+- `src/agent/mcp.ts`: `type_text` and `unlock_phone` use the pool, through `src/agent/phone-tools.ts` (so they
+  have unit tests). `unlock_phone` asks `hands.can.unlock`: it now works on the BLE phone (through the lock
+  screen helper of step 5), and its text says so. It calls `phone.unlock()` once and reads the report, instead
+  of asking the lock state before and after (on BLE each question opens the helper).
+- `src/api/app.ts`: "Take new frame" and the screen-info routes use `phoneRemote(new PhonePool())`.
+- `src/bench/e2e.ts`: the recorder wraps `phone.typeText`. `withControlBackend` sets `hands` (and the old
+  field), so a forced bench backend also wins on an entry that has `hands`.
+- `src/devices/skills/actions.ts` (new): `performAction(phone, action)`, one `RemoteAction` on any phone.
+  `home` is `hands.goHome()`. No brain code presses `button('home')` to reach the Home screen (`wake` presses it
+  on a locked phone only, which is what the button is for).
+- `src/devices/skills/ocr.ts` (new): the OCR itself (`recognizeWords`, `parseTsv`, `OcrWord`). `src/tiktok/ocr.ts`
+  keeps the dataset evidence and the handle matching and re-exports the rest. `src/devices` no longer imports
+  from `src/tiktok` (the WDA registration wizard still imports `switchTikTokAccount`; listed in the test).
+- `src/devices/require-wda.ts` (new): `requireWdaBackend` and `UnsupportedControlBackendError`, moved out of the
+  old factory (which re-exports them).
+- Brain files no longer import the package's own name (`@git-agni/phone-farm-core`, which re-exports the
+  backend classes); they import the files.
+
+The plugin facade:
+
+- A task (`TaskExecutionContext.automation`, `DeviceAutomation` in `src/plugin.ts`) was already a small
+  facade: `activateApp`, `terminateApp`, `pause`, `screenshot`, `tap`, `swipe`. It is unchanged for plugins and
+  is now built on a `Phone`. Taps and swipes stay exact.
+- Plugin routes get `PluginRouteContext.remote`. Its type was the WDA file's `RemoteControl`; it is now
+  `PhoneRemote` (`phone-pool.ts`): `getScreenInfo`, `getScreenshot` (lossless), `captureScreen`,
+  `performAction`, `isLocked`, `forget`, each by udid, the same on every phone. `getMjpegStream` is not in it:
+  no plugin, route or doc used it, and it has no meaning on a phone without WDA. `src/example-plugin.ts` and
+  `PLUGIN_DEVELOPMENT.md` needed no change; `docs/plugins.md` names the calls.
+- `docs/plugins.md` still shows `WdaRemoteControl` and `openAppSession` for a subprocess. Both still exist.
+  Step 8 must rewrite that part to `openPhone` before it deletes them.
+
+The trace label:
+
+- `session.json` `frames`: `source` is `mjpeg` (WDA eyes), `dvt` (DVT eyes: the BLE phone, a WDA phone with
+  `"eyes": "dvt"`) or `coredevice` (the helper's PNG, as before). New fields `eyes` (`phone.eyesKind`) and
+  `hands` (`phone.backend`). `quality` is only written for `mjpeg`. A BLE run said `mjpeg` before.
+- A dataset row's `frame.source`: `mjpeg`, `screenshot` (a WDA phone's PNG fallback), and new `dvt` and
+  `coredevice`. A PNG was always `screenshot` before. Old rows read as before; `docs/dataset.md` lists the values.
+  The schema version is still 2 (values were added, nothing else changed).
+
+The import-border test (`test/brain-imports.test.ts`):
+
+- Brain code is `src/agent`, `src/tiktok`, `src/instagram`, `src/facebook`, `src/bench`, `src/scheduler`,
+  `src/api`, `src/plugin.ts` and `src/*-plugin.ts`.
+- It may import from `src/devices/` only: `phone.ts`, `open-phone.ts`, `phone-pool.ts`, `gestures.ts`,
+  `skills/`, `humanize.ts`, `swipe-profiles.ts`, `swipe-profile-data.ts`, `coordinates.ts`, `registry.ts`,
+  `secrets.ts` (the passcode for a task script's environment), `last-frame.ts`, `screen-capture.ts` (image
+  extension and MIME type), `screen-keyboard.ts` (reading a keyboard off an image: bench prefill and
+  capture-leak), `discovery.ts` (which phones are plugged in), `require-wda.ts`. Each has its reason in the test.
+- It may not import the package's own name or `src/index.ts`.
+- Exceptions, each listed with its imports: `src/agent/frame-check.ts` (`verify-wda.ts`, `wda-remote.ts`: a
+  WDA-only tool); `src/api/app.ts` (`registration.ts`, `wda-service-client.ts`, `connection-manager.ts`,
+  `coredevice/hid-link.ts`: the registration wizard and the connection status, which shows wda-service's state
+  and the lowest iOS for CoreDevice control); `src/api/server.ts` (`registration.ts`). An exception that is no
+  longer used fails the test. `src/tiktok/post.ts` needs none.
+- Two more tests in the file: brain code has no `instanceof` on a hands, eyes or control class and names no
+  control class; `src/devices` imports nothing from the apps, the agent or the bench (listed tools: the
+  registration wizard, and four BLE check scripts that use the bench's `seededRandom`).
+
+Tests: `test/fake-phone.ts` is the one fake `Phone` for brain tests (it records calls). `test/brain-phone.test.ts`
+covers `connectApp`, the labels, the pool, the plugin remote, `performAction`, the two MCP tools and the plugin
+automation on it. `test/fake-farm-bench.ts` uses it. 818 tests (802 before).
+
+Small differences from before:
+
+- The four scripts (`doomscroll`, the two Reels scripts, `post`) and `detect:check` now need the phone in
+  devices.json (before, an unregistered phone ran on WDA with `WDA_URL`). On a WDA phone they now run the
+  identity check, and they find the port in the entry when `WDA_URL` is not set. They open the phone with
+  `wda.stream: 'off'`, so the stream settings stay untouched, as before. Only the agent session sets them.
+- The plugin automation and the pool also open a WDA phone with `stream: 'off'`, and read `/wda/screen` once
+  at open.
+- A PNG saved by `phone_screenshot` and the PNG of `AGENT_FRAME_COMPARE` come from `eyes.lossless()`. On a WDA
+  phone that is a DVT screenshot when pymobiledevice3 is installed, else WDA `/screenshot` (it was always
+  `/screenshot`). Both are lossless.
+- `PhonePool` reads the passcode from the entry, else `IOS_PASSCODE`. The old per-phone variable
+  `IOS_PASSCODE_<UDID>` is no longer read by the MCP tools and the dashboard. It is still read for task
+  scripts (`passcodeForDevice` in the executor) and `docs/getting-started.md` still names it, so it was not
+  removed there.
+- `performAction`'s `wake` asks the lock state first and presses Home only on a locked phone (the old WDA
+  control pressed it without asking). Only the plugin remote can reach it.
+- A phone whose hands cannot unlock is not an error at session start: one log line, as before.
+
+Found in the hardware check, not changed: `bench:e2e` launches Farm Bench with devicectl before the session
+starts, and iOS refuses to launch an app on a locked phone that has a passcode. So a bench run cannot start
+from a locked SE3 or 11 Pro Max. The session's own connect does unlock them (checked with `connectApp` on
+Settings). If the bench should start from a locked phone, it has to unlock before its launch.
+
+### For step 8
+
+- Nothing in brain code imports `phone-control.ts`, `phone-control-factory.ts`, `registry-remote.ts`,
+  `wda-remote.ts` (but `agent:frame-check`), `coredevice-remote.ts` or `ble-remote.ts`. They can go, with the
+  tests that are about them (`remote-cache.test.ts`, `control-backend-wiring.test.ts`,
+  `ble-phone-control.test.ts`, parts of `coredevice-remote.test.ts`, `ble-remote.test.ts`, `phone-touch.test.ts`).
+- `src/index.ts` still exports the old classes; `docs/plugins.md` still shows them for a subprocess. Rewrite
+  that part, then remove the exports.
+- `registration.ts` still builds a `WdaRemoteControl` and calls `switchTikTokAccount` with a small object made
+  from it. It is a WDA-only tool; it can stay on `WdaClient` / `WdaHands`.
+- `captureSource` is no longer read by brain code (`src/types.ts` still declares it). `AGENT_FRAME_QUALITY` is
+  read twice: by `openPhone` (to set it) and by the session (for the label).
+- `PhoneTouch` (`{ udid, perform }`) is still what the flows' tap and swipe helpers take. It could become
+  `Pick<Hands, 'perform'>`.
+- The four scripts could let the app session set the stream (`stream: 'app'`, the default) like the agent
+  session does. That changes what their detectors read (JPEG frames instead of PNG), so it needs a run in the
+  real apps first.

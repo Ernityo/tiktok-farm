@@ -40,3 +40,5 @@ export * from './devices/wda-app-session.js';
 export * from './devices/phone-control.js';
 export * from './devices/phone-control-factory.js';
 export * from './devices/open-phone.js';
+export * from './devices/phone-pool.js';
+export * from './devices/require-wda.js';

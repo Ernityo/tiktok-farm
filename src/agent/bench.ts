@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
+import { loadRegisteredDevices } from '../devices/registry.js';
 
 import { AGENT_ADAPTERS } from './adapters.js';
 import { DEFAULT_AGENT_MODEL, OpenRouterDecider, systemPrompt, type AgentApp, type ScrollGoal } from './model.js';

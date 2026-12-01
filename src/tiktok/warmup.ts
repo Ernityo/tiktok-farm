@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue, RegisteredDevice } from '@git-agni/phone-farm-core';
+import type { JsonObject, JsonValue, RegisteredDevice } from '../types.js';
 
 import type { AgentApp } from '../agent/model.js';
 import { normalizeHandle } from './niche.js';

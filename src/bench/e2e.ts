@@ -24,8 +24,8 @@
 // so its taps and swipes match the images.
 //
 // --backend picks the pass thresholds and the baseline entry. wda and ble drive
-// the phone the way devices.json says (its controlBackend); coredevice always
-// drives it over CoreDevice HID (CoreDeviceRemoteControl, iOS 27+), with no
+// the phone the way devices.json says (its hands); coredevice always
+// drives it over CoreDevice HID (iOS 27+), with no
 // WDA started, verified or contacted, whatever devices.json says.
 //
 // Exits 1 on any failed check or regression. --update-baseline saves this run
@@ -41,7 +41,7 @@ import sharp from 'sharp';
 
 import type { AppContext } from '../agent/session.js';
 import type { PointerAction } from '../devices/humanize.js';
-import type { ControlBackend } from '../devices/phone-control.js';
+import type { Phone, PhoneBackend } from '../devices/phone.js';
 import { BASELINE_FILE, baselineKey, compareWithBaseline, readBaseline, writeBaseline, type BaselineComparison } from './baseline.js';
 import { checkCaptureLeaks, type CaptureSample, type LeakReport } from './capture-leak.js';
 import type { OfflineReport } from './compare.js';
@@ -119,7 +119,7 @@ export interface AgentRunParams {
     /** Times every capture and touch (and keeps the captures). */
     wrapContext(context: AppContext): AppContext;
     /** Drive the phone over this backend instead of its devices.json one (see sessionControlBackend). */
-    controlBackend?: ControlBackend;
+    controlBackend?: PhoneBackend;
     /** The coordinate profile of the scenario's screens (BENCH_DEVICES), used instead of the phone's own. */
     coordinateProfile?: string;
     log(line: string): void;
@@ -130,7 +130,7 @@ export interface AgentRunParams {
  * coredevice always drives over CoreDevice (no WDA). wda and ble return
  * undefined: the phone is driven as devices.json says, as before.
  */
-export function sessionControlBackend(backend: Backend): ControlBackend | undefined {
+export function sessionControlBackend(backend: Backend): PhoneBackend | undefined {
     return backend === 'coredevice' ? 'coredevice' : undefined;
 }
 
@@ -186,7 +186,7 @@ export class BenchRecorder {
 
     readonly wrap = (context: AppContext): AppContext => ({
         ...context,
-        remoteControl: this.wrapTyping(context.remoteControl),
+        phone: this.wrapTyping(context.phone),
         screenshot: async () => {
             const startedAt = this.clock();
             const image = await context.screenshot();
@@ -209,29 +209,24 @@ export class BenchRecorder {
     });
 
     /**
-     * The comment flow types through the remote control (context.remoteControl.typeText),
-     * not context.touch: its tap on the text box (which opens the keyboard) reaches the
+     * The comment flow types through the typing skill (context.phone.typeText), not
+     * context.touch: its tap on the text box (which opens the keyboard) reaches the
      * replay screen, so it is timed as one tap at the box over the whole typing request.
      * The key taps land on the iOS keyboard, which Farm Bench never sees.
      */
-    private wrapTyping(remote: AppContext['remoteControl']): AppContext['remoteControl'] {
-        if (!remote) return remote;
-        const typeText: AppContext['remoteControl']['typeText'] = async (udid, text, options = {}) => {
+    private wrapTyping(phone: Phone): Phone {
+        if (!phone) return phone;
+        const typeText: Phone['typeText'] = async (text, options = {}) => {
             const startedAt = this.clock();
             try {
-                return await remote.typeText(udid, text, options);
+                return await phone.typeText(text, options);
             } finally {
                 const field = options.field;
                 this.touches.push({ startedAt, endedAt: this.clock(), typing: true, ...(field ? { first: field, points: [field], travelPt: 0 } : {}) });
             }
         };
-        return new Proxy(remote, {
-            get(target, property) {
-                if (property === 'typeText') return typeText;
-                const value: unknown = Reflect.get(target, property, target);
-                return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-            },
-        });
+        // A Phone is a plain object (open-phone.ts): a copy with the one method replaced.
+        return { ...phone, typeText };
     }
 }
 

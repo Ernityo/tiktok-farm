@@ -240,7 +240,8 @@ Run during the device registration wizard.
 ```ts
 registerRoutes(ctx) {
     // ctx.app, ctx.routePrefix === `/plugins/${plugin.id}`
-    // ctx.scheduler, ctx.remote, ctx.loadDevices(), ctx.saveDevices(),
+    // ctx.scheduler, ctx.remote (PhoneRemote: getScreenInfo, captureScreen, getScreenshot,
+    // performAction, isLocked by udid, the same on every phone), ctx.loadDevices(), ctx.saveDevices(),
     // ctx.renderActivity(udid, message?)
     ctx.app.post(`${ctx.routePrefix}/enqueue`, async (req, reply) => {
         await ctx.scheduler.createTask(/* CreateTaskInput */, devicePluginData);

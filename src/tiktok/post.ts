@@ -2,18 +2,20 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-    loadRegisteredDevices, requireWdaBackend, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl, type PhoneTouch,
-} from '@git-agni/phone-farm-core';
+import { resolveDeviceCoordinates } from '../devices/coordinates.js';
+import { openPhone, wdaUrlsFor } from '../devices/open-phone.js';
+import type { AppSession, Phone, PhoneTouch } from '../devices/phone.js';
+import { loadRegisteredDevices } from '../devices/registry.js';
+import { requireWdaBackend } from '../devices/require-wda.js';
 import { SOUND_POSTING_UNSUPPORTED, type PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
-import { switchTikTokAccount, tapCoordinate } from './actions.js';
+import { switchTikTokAccount, tapCoordinate, touchOf, unlockPhone } from './actions.js';
 import { recentPickerTargets } from './post-layout.js';
 import { isRedCheckboxChecked } from './pixel.js';
 
-async function importMedia(manifest: PostManifest): Promise<number> {
-    const wdaUrl = process.env.WDA_URL ?? 'http://127.0.0.1:8100';
+// WDA only: the media goes into Photos through WDA's own /wda/import-media route (our WDA patch).
+async function importMedia(manifest: PostManifest, wdaUrl: string): Promise<number> {
     let assetCount = 0;
     // Photos Recents is newest-first. Reverse import makes cell 0 the user's first item.
     for (const [index, file] of [...manifest.files].reverse().entries()) {
@@ -47,10 +49,10 @@ async function openComposer(
 ): Promise<void> {
     // TODO: posting with a sound (manifest.musicUrl). It used to open the
     // music page by deep link (`mobile: deepLink`; WDA's own is
-    // `deviceRemote.openUrl(udid, url, { bundleId })`) and find "Use this sound"
+    // `phone.hands.openUrl(url, { bundleId })`) and find "Use this sound"
     // in the accessibility tree, which is gone (docs/screenshot-migration.md).
     // Screenshot version: after the deep link, capture the screen
-    // (`remote.captureScreen(udid)`), OCR it with `recognizeWords` from
+    // (`phone.eyes.frame()`), OCR it with `recognizeWords` from
     // src/tiktok/ocr.ts, find the words of the red button's label ("Use this
     // sound"; take the French wording off a real screenshot), and tap their
     // centre (`pointFromWord`), as the account rows in `switchTikTokAccount`
@@ -82,15 +84,14 @@ const CHECKBOX_RETRY_ATTEMPTS = 3;
 // mode). Check the actual on-screen color before deciding whether to tap.
 async function ensureCheckboxState(
     touch: PhoneTouch,
-    remote: PhoneControl,
-    udid: string,
+    phone: Phone,
     point: { x: number; y: number },
     label: string,
     desired: boolean,
 ): Promise<void> {
-    const { scale } = await remote.getScreenInfo(udid);
+    const { scale } = phone.screen;
     for (let attempt = 1; attempt <= CHECKBOX_RETRY_ATTEMPTS; attempt += 1) {
-        const checked = await isRedCheckboxChecked(await remote.captureScreen(udid), point, scale);
+        const checked = await isRedCheckboxChecked(await phone.eyes.frame(), point, scale);
         if (checked === desired) {
             console.log(`"${label}" confirmed ${desired ? 'on' : 'off'}`);
             return;
@@ -102,12 +103,12 @@ async function ensureCheckboxState(
 }
 
 async function chooseRecentMedia(
-    touch: PhoneTouch, remote: PhoneControl, udid: string, count: number, assetCount: number,
+    touch: PhoneTouch, phone: Phone, count: number, assetCount: number,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
     const latestIndex = assetCount - 1;
     if (count > 1) {
-        await ensureCheckboxState(touch, remote, udid, {
+        await ensureCheckboxState(touch, phone, {
             x: coordinates.selectMultiple.x,
             y: coordinates.selectMultiple.y,
         }, 'Select multiple', true);
@@ -122,7 +123,7 @@ async function chooseRecentMedia(
             await tapCoordinate(touch, x, y, `media ${selection + 1}/${count}`);
             await delay(600);
         }
-        await ensureCheckboxState(touch, remote, udid, {
+        await ensureCheckboxState(touch, phone, {
             x: coordinates.useLayout.x,
             y: coordinates.useLayout.y,
         }, 'Use layout', false);
@@ -139,14 +140,13 @@ async function chooseRecentMedia(
 }
 
 async function addCaption(
-    remote: PhoneControl,
-    udid: string,
+    phone: Phone,
     touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
     caption?: string,
 ): Promise<void> {
     if (!caption) return;
-    await remote.typeText(udid, caption, { field: coordinates.caption }).catch((error: unknown) => {
+    await phone.typeText(caption, { field: coordinates.caption }).catch((error: unknown) => {
         throw new Error(`Could not type the caption: ${error instanceof Error ? error.message : String(error)}`);
     });
     await delay(500);
@@ -183,15 +183,14 @@ if (switchAccountName && !allowedAccounts.includes(switchAccountName)) {
     throw new Error(`TikTok account "${switchAccountName}" is not listed in devices.json for device ${manifest.device.udid}`);
 }
 
-const deviceRemote: PhoneControl = new WdaRemoteControl({
-    deviceUdid: manifest.device.udid,
-    passcodeKeypadLayout: coordinates.passcodeKeypad,
-    captureSource: registeredDevice?.captureSource,
-});
+if (!registeredDevice) throw new Error(`Device ${manifest.device.udid} is not registered in devices.json`);
+// A WDA phone (checked above). openPhone also checks that the WDA answering is this phone's.
+// The stream settings stay as they are (as before this script used openPhone).
+const phone = await openPhone(registeredDevice, { wda: { stream: 'off' } });
 console.log('Checking device lock state');
-await deviceRemote.unlock(manifest.device.udid);
+await unlockPhone(phone);
 
-const assetCount = await importMedia(manifest);
+const assetCount = await importMedia(manifest, wdaUrlsFor(registeredDevice).wdaUrl);
 
 const bundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
 
@@ -210,15 +209,17 @@ for (let attempt = 1; attempt <= REACH_CAPTION_SCREEN_ATTEMPTS && !reachedCaptio
         console.log(`Retrying up to the caption screen (attempt ${attempt}/${REACH_CAPTION_SCREEN_ATTEMPTS})`);
     }
     try {
-        app = await deviceRemote.openApp(manifest.device.udid, bundleId, { launch: true });
-        const touch = deviceRemote.touch(manifest.device.udid);
+        app = await phone.hands.openApp(bundleId, { launch: true });
+        const touch = touchOf(phone);
         if (switchAccountName) {
             console.log(`Switching to TikTok account "${switchAccountName}"`);
             await delay(2000);
-            await switchTikTokAccount(deviceRemote, manifest.device.udid, switchAccountName, accountSwitchCoords);
+            await switchTikTokAccount(
+                { udid: phone.udid, touch, scale: phone.screen.scale, screenshot: () => phone.eyes.frame() }, switchAccountName, accountSwitchCoords,
+            );
         }
         await openComposer(app, touch, tiktokCoordinates);
-        await chooseRecentMedia(touch, deviceRemote, manifest.device.udid, manifest.files.length, assetCount, tiktokCoordinates);
+        await chooseRecentMedia(touch, phone, manifest.files.length, assetCount, tiktokCoordinates);
         reachedCaptionScreen = true;
     } catch (error) {
         lastAttemptError = error;
@@ -236,9 +237,9 @@ if (!reachedCaptionScreen || !app) {
         : new Error(`Could not reach the TikTok caption screen after ${REACH_CAPTION_SCREEN_ATTEMPTS} attempts`);
 }
 
-const formTouch = deviceRemote.touch(manifest.device.udid);
+const formTouch = touchOf(phone);
 try {
-    await addCaption(deviceRemote, manifest.device.udid, formTouch, tiktokCoordinates, manifest.caption);
+    await addCaption(phone, formTouch, tiktokCoordinates, manifest.caption);
     if (manifest.destination === 'publish') {
         await tapCoordinate(formTouch, tiktokCoordinates.finish.x, tiktokCoordinates.finish.y, 'Post');
         console.log('TikTok post submitted');
@@ -252,5 +253,5 @@ try {
     }
 } finally {
     await app.close();
-    await deviceRemote.close();
+    await phone.close();
 }

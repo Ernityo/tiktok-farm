@@ -17,7 +17,7 @@ import { RemoteDeviceError, type Eyes, type Hands, type ScreenInfo } from '../ph
 import { ScreenKeyboard } from '../screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
 
-export type { TypingReport } from '../typing.js';
+export { MAX_TYPING_LENGTH, type TypingReport } from '../typing.js';
 
 export interface TypeTextOptions {
     /** The phone's screen: points and the points → pixels scale. */

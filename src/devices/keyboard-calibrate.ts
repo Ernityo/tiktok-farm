@@ -25,7 +25,7 @@ import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 
 import { findKeyRows, KEYBOARD_DIR, type KeyboardReferenceFile, type ReferenceKey } from './screen-keyboard.js';
-import { recognizeWords } from '../tiktok/ocr.js';
+import { recognizeWords } from './skills/ocr.js';
 
 const { values } = parseArgs({
     options: {

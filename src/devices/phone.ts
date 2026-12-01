@@ -5,8 +5,8 @@
 // Phone, Eyes and Hands are the target interfaces. Eyes are implemented in
 // eyes/, Hands in hands/ (and ble/ble-hands.ts). Typing and unlock are skills
 // built on both (skills/). A Phone is built by openPhone (open-phone.ts).
-// Flows still take a PhoneControl (phone-control.ts), which holds an eyes and
-// a hands, until step 7.
+// Brain code (flows, the agent, the MCP tools, the dashboard) gets a Phone and
+// nothing else; test/brain-imports.test.ts keeps that border.
 
 import type { PointerAction } from './humanize.js';
 import type { RegisteredDevice } from './registry.js';

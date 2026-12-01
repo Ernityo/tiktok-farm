@@ -10,7 +10,7 @@
 
 import sharp from 'sharp';
 
-import { recognizeWords, type OcrWord } from '../../tiktok/ocr.js';
+import { recognizeWords, type OcrWord } from './ocr.js';
 import type { Point } from '../humanize.js';
 import type { PasscodeKeypadLayout } from '../phone.js';
 

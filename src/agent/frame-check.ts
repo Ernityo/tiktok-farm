@@ -12,10 +12,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
+import { loadRegisteredDevices } from '../devices/registry.js';
 import sharp from 'sharp';
 
-import { requireWdaBackend } from '../devices/phone-control-factory.js';
+import { requireWdaBackend } from '../devices/require-wda.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { WdaRemoteControl } from '../devices/wda-remote.js';
 import { detectReelsControls, detectTranslatedCaption } from '../facebook/reels-controls.js';

@@ -175,10 +175,13 @@ On a WDA phone, an app session opened with `phone.hands.openApp` sets the
 MJPEG stream to full resolution and puts WDA's old settings back when it
 closes (`src/devices/wda/stream-settings.ts`).
 
-The flows do not use `openPhone` yet. They still get a `PhoneControl` from
-the old factory (`src/devices/phone-control-factory.ts`,
-`src/devices/registry-remote.ts`), which reads the same `hands` field. See
-"Step 6 notes" in `docs/hands-eyes-brain-plan.md` for what is left to move.
+Every flow gets its phone from `openPhone`: the agent session, the doomscroll
+scripts, posting, the task executor. The dashboard and the MCP tools keep one
+open `Phone` per udid in a `PhonePool` (`src/devices/phone-pool.ts`). Brain
+code never names a backend; `test/brain-imports.test.ts` checks its imports.
+The old factory (`src/devices/phone-control-factory.ts`,
+`src/devices/registry-remote.ts`) has no callers left there and goes in step 8
+of `docs/hands-eyes-brain-plan.md`.
 
 ## Screen capture
 

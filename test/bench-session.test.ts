@@ -16,6 +16,7 @@ test('the bench can put a phone on another control backend for its session; unse
     const device = { name: 'SE3', udid: 'se3', pluginData: {} } as RegisteredDevice;
     assert.equal(withControlBackend(device, undefined), device);
     assert.equal(withControlBackend(device, 'coredevice').controlBackend, 'coredevice');
+    assert.equal(withControlBackend(device, 'coredevice').hands, 'coredevice', 'hands is the field that wins');
     assert.equal(device.controlBackend, undefined);
     const onCoreDevice = { ...device, controlBackend: 'coredevice' as const };
     assert.equal(withControlBackend(onCoreDevice, undefined).controlBackend, 'coredevice');

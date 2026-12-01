@@ -10,7 +10,7 @@ import type {
 } from './types.js';
 import type { SchedulerRepository } from './scheduler/repository.js';
 import type { RegisteredDevice } from './devices/registry.js';
-import type { RemoteControl } from './devices/wda-remote.js';
+import type { PhoneRemote } from './devices/phone-pool.js';
 
 export interface DeviceAutomation {
     activateApp(bundleId: string): Promise<void>;
@@ -93,7 +93,11 @@ export interface PluginRouteContext {
     app: FastifyInstance;
     routePrefix: string;
     scheduler: SchedulerRepository;
-    remote: RemoteControl;
+    /**
+     * Phone access by udid: screen info, frames, actions, lock state. The same calls on every phone
+     * (WDA, CoreDevice or BLE); built on a Phone per udid (src/devices/phone-pool.ts).
+     */
+    remote: PhoneRemote;
     loadDevices(): Promise<RegisteredDevice[]>;
     saveDevices(devices: RegisteredDevice[]): Promise<void>;
     /** Load → mutate → save devices.json atomically under the shared in-process lock. Prefer this over load+saveDevices. */

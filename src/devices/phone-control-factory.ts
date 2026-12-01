@@ -54,23 +54,12 @@ export function bleControlForDevice(device: RegisteredDevice): BleRemoteControl 
     });
 }
 
-export class UnsupportedControlBackendError extends Error {
-    readonly statusCode = 501;
-}
+// Moved to require-wda.ts; re-exported so older imports keep working.
+export { requireWdaBackend, UnsupportedControlBackendError } from './require-wda.js';
 
 /** The backend of `udid` in devices.json; 'wda' for a phone that isn't registered. */
 export function backendOfDevice(device: Pick<RegisteredDevice, 'hands' | 'controlBackend'> | undefined): ControlBackend {
     return device ? controlBackendOf(device) : 'wda';
-}
-
-/** Throws unless the phone is driven through WDA: for tools that only make sense on WDA (frame-check, WDA media import). */
-export function requireWdaBackend(device: Pick<RegisteredDevice, 'hands' | 'controlBackend' | 'udid'> | undefined, what: string): void {
-    const backend = backendOfDevice(device);
-    if (backend === 'wda') return;
-    throw new UnsupportedControlBackendError(
-        `${what} needs WebDriverAgent, but ${device?.udid ?? 'this phone'} is driven over ${backend === 'coredevice' ? 'CoreDevice' : backend.toUpperCase()} `
-        + `("hands": "${backend}" in devices.json)`,
-    );
 }
 
 interface SharedCoreDevice {
