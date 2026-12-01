@@ -40,7 +40,7 @@ function fakeCoreDevice(links: FakeLink[]) {
     return (options: CoreDeviceRemoteOptions) => {
         const link = new FakeLink();
         links.push(link);
-        return new CoreDeviceRemoteControl({ ...options, link, devicectl: async () => ({}), lastFrames: null });
+        return new CoreDeviceRemoteControl({ ...options, link, devicectl: async () => ({ stdout: '{}' }), lastFrames: null });
     };
 }
 

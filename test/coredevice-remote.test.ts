@@ -3,14 +3,10 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import {
-    appProcessIds,
-    CoreDeviceRemoteControl,
-    devicectlResult,
-    pointerActionsToFrames,
-    TOUCH_SAMPLE_PERIOD_MS,
-    type DevicectlRunner,
-} from '../src/devices/coredevice/coredevice-remote.js';
+import { pidsForApp, type DevicectlRunner } from '../src/devices/apps/devicectl.js';
+import { DevicectlAppSession } from '../src/devices/apps/devicectl-app-session.js';
+import { CoreDeviceRemoteControl } from '../src/devices/coredevice/coredevice-remote.js';
+import { CoreDeviceHands, pointerActionsToFrames, TOUCH_SAMPLE_PERIOD_MS } from '../src/devices/hands/coredevice-hands.js';
 import type { HidButtonAction, HidButtonName, HidDeviceInfo, HidFrame, HidLinkHandle, HidTouchResult } from '../src/devices/coredevice/hid-link.js';
 import type { PointerAction } from '../src/devices/humanize.js';
 import type { LastFrameStore } from '../src/devices/last-frame.js';
@@ -63,8 +59,21 @@ async function png(): Promise<Buffer> {
     return pngCache;
 }
 
-/** A fake devicectl: Settings installed at SETTINGS_URL, running with `pids` (mutable). */
+/**
+ * A fake devicectl: Settings installed at SETTINGS_URL, running with `pids` (mutable). `calls` are the
+ * arguments after `devicectl`, without the JSON output flag.
+ */
 function fakeDevicectl(state: { pids: number[]; installed?: boolean; calls: string[][] }): DevicectlRunner {
+    const answer = fakeDevicectlResults(state);
+    return async (command) => {
+        assert.equal(command.command, 'xcrun');
+        assert.equal(command.args[0], 'devicectl');
+        const args = command.args.slice(1).filter((arg, index, all) => !(arg === '--json-output' || all[index - 1] === '--json-output'));
+        return { stdout: JSON.stringify({ info: { outcome: 'success' }, result: await answer(args) }) };
+    };
+}
+
+function fakeDevicectlResults(state: { pids: number[]; installed?: boolean; calls: string[][] }): (args: string[]) => Promise<Record<string, unknown>> {
     return async (args) => {
         state.calls.push(args);
         const joined = args.join(' ');
@@ -475,23 +484,52 @@ test('openApp sessions: launch or activate, alive while the process runs, close 
     assert.equal(ctl.pids.length, 1, 'activate relaunches a closed app');
 });
 
-test('devicectl JSON: result on success, the localized message on failure', () => {
-    assert.deepEqual(devicectlResult({ info: { outcome: 'success' }, result: { a: 1 } }), { a: 1 });
-    assert.throws(() => devicectlResult({
-        info: { outcome: 'failed' },
-        error: { userInfo: { NSLocalizedDescription: { string: 'Failed to send signal 15 to process 999,999.' }, NSLocalizedFailureReason: { string: 'No such process; the process may have already terminated.' } } },
-    }), /devicectl: Failed to send signal 15 .* No such process/);
-    assert.throws(() => devicectlResult(undefined, new Error('xcrun: error: unable to find utility')), /unable to find utility/);
-});
-
-test('appProcessIds matches the bundle executable across /var and /private/var, not extensions', () => {
+test('pidsForApp matches the bundle executable across /var and /private/var, not extensions', () => {
     const processes = [
         { executable: 'file:///private/var/containers/Bundle/Application/AB/TikTok.app/TikTok', processIdentifier: 5 },
         { executable: 'file:///private/var/containers/Bundle/Application/AB/TikTok.app/PlugIns/Share.appex/Share', processIdentifier: 6 },
         { executable: 'file:///var/containers/Bundle/Application/CD/Other.app/Other', processIdentifier: 7 },
     ];
-    assert.deepEqual(appProcessIds(processes, 'file:///var/containers/Bundle/Application/AB/TikTok.app/'), [5]);
-    assert.deepEqual(appProcessIds(processes, 'file:///private/var/containers/Bundle/Application/AB/TikTok.app'), [5]);
+    assert.deepEqual(pidsForApp(processes, 'file:///var/containers/Bundle/Application/AB/TikTok.app/'), [5]);
+    assert.deepEqual(pidsForApp(processes, 'file:///private/var/containers/Bundle/Application/AB/TikTok.app'), [5]);
+});
+
+test('the control delegates to its hands: can, limits, perform, button, apps', async () => {
+    const { remote, link, ctl } = await control({ pids: [42] });
+    const hands = remote.hands;
+    assert.ok(hands instanceof CoreDeviceHands);
+    assert.deepEqual(hands.can, { buttons: true, lockState: true, unlock: true });
+    assert.deepEqual(hands.limits, {});
+    assert.deepEqual(hands.occlusion(), []);
+    await hands.perform([
+        { type: 'pointerMove', duration: 0, x: 20, y: 20 },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pause', duration: 90 },
+        { type: 'pointerUp', button: 0 },
+    ]);
+    assert.equal(link.touches.length, 1);
+    assert.equal(await hands.performTapSequence([
+        { type: 'pointerMove', duration: 0, x: 20, y: 20 }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 },
+        { type: 'pause', duration: 80 },
+        { type: 'pointerMove', duration: 0, x: 60, y: 20 }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 },
+    ]), true);
+    assert.equal(link.touches.length, 2, 'a tap sequence is one timeline');
+    assert.equal(await hands.isLocked(), false);
+
+    const session = await hands.openApp('com.apple.Preferences', { launch: false, terminateOnClose: false });
+    assert.ok(session instanceof DevicectlAppSession);
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningForeground);
+    await hands.button('volumeUp');
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningForeground, 'a volume press leaves the app in front');
+    await hands.button('home');
+    assert.deepEqual(link.buttons.map((b) => b.name), ['volumeUp', 'home']);
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningBackground);
+    await hands.activateApp('com.apple.Preferences');
+    assert.deepEqual(ctl.calls.at(-1), ['device', 'process', 'launch', '--device', UDID, 'com.apple.Preferences']);
+    await hands.button('lock');
+    assert.ok(link.buttons.at(-1)!.holdMs! < 300, 'the lock press is short');
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningBackground);
+    await assert.rejects(hands.launchApp('bad id; rm'), (error: unknown) => error instanceof RemoteDeviceError && /Not a bundle id/.test(error.message));
 });
 
 test('every method refuses another phone', async () => {

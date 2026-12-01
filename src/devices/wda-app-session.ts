@@ -1,4 +1,6 @@
 import type { AppSession, AppSessionOptions } from './phone.js';
+import type { WdaHands } from './hands/wda-hands.js';
+import type { WdaClient } from './wda/wda-client.js';
 import type { WdaRemoteControl } from './wda-remote.js';
 
 export type { AppSessionOptions } from './phone.js';
@@ -40,27 +42,35 @@ export class WdaAppSession implements AppSession {
     private closed = false;
 
     constructor(
-        readonly remote: WdaRemoteControl,
-        readonly udid: string,
+        readonly hands: WdaHands,
         readonly bundleId: string,
         readonly sessionId: string,
     ) {}
 
+    get udid(): string {
+        return this.hands.udid;
+    }
+
+    /** The WDA client, for this session's settings (sessionSettings, setSessionSettings). */
+    get remote(): WdaClient {
+        return this.hands.client;
+    }
+
     /** False once WDA dropped this session (another session replaced it, or WDA restarted). */
     isAlive(): Promise<boolean> {
-        return this.remote.isSessionAlive(this.sessionId);
+        return this.hands.client.isSessionAlive(this.sessionId);
     }
 
     /** Brings this session's app back to the front (launching it if it was closed). */
     activate(): Promise<void> {
-        return this.remote.activateApp(this.udid, this.bundleId, this.sessionId);
+        return this.hands.activateApp(this.bundleId, this.sessionId);
     }
 
     /** Ends the session (once); WDA closes the app when the session was opened with terminateOnClose. */
     async close(): Promise<void> {
         if (this.closed) return;
         this.closed = true;
-        await this.remote.deleteSession(this.sessionId);
+        await this.hands.client.deleteSession(this.sessionId);
     }
 }
 
@@ -69,20 +79,25 @@ export class WdaAppSession implements AppSession {
  * answering, and fails if it can't), then makes that app WDA's default active
  * application, as the Appium sessions did.
  */
-export async function openAppSession(
+export async function openWdaAppSession(hands: WdaHands, bundleId: string, options: AppSessionOptions): Promise<WdaAppSession> {
+    const sessionId = await hands.client.createSession(appSessionCapabilities(bundleId, options));
+    const session = new WdaAppSession(hands, bundleId, sessionId);
+    try {
+        await hands.client.setSessionSettings(sessionId, { defaultActiveApplication: bundleId });
+    } catch (error) {
+        await session.close().catch(() => undefined);
+        throw error;
+    }
+    return session;
+}
+
+/** openWdaAppSession through a control (checks the udid first). */
+export function openAppSession(
     remote: WdaRemoteControl,
     udid: string,
     bundleId: string,
     options: AppSessionOptions,
 ): Promise<WdaAppSession> {
     remote.assertTarget(udid);
-    const sessionId = await remote.createSession(appSessionCapabilities(bundleId, options));
-    const session = new WdaAppSession(remote, udid, bundleId, sessionId);
-    try {
-        await remote.setSessionSettings(sessionId, { defaultActiveApplication: bundleId });
-    } catch (error) {
-        await session.close().catch(() => undefined);
-        throw error;
-    }
-    return session;
+    return remote.hands.openApp(bundleId, options);
 }

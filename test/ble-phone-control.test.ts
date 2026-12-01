@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { BleRemoteControl, DevicectlAppSession } from '../src/devices/ble/ble-remote.js';
-import type { DevicectlCommand } from '../src/devices/devicectl.js';
+import type { DevicectlCommand } from '../src/devices/apps/devicectl.js';
 import { phoneControlForDevice } from '../src/devices/phone-control-factory.js';
 import type { Eyes } from '../src/devices/phone.js';
 import type { RegisteredDevice } from '../src/devices/registry.js';
@@ -18,6 +18,7 @@ const bleDevice: RegisteredDevice = {
 } as RegisteredDevice;
 
 function fakeBle(commands: DevicectlCommand[], logs: string[] = []): BleRemoteControl {
+    let running = false;
     const capture: Eyes = { frame: async () => Buffer.from(''), lossless: async () => Buffer.from(''), close: async () => undefined };
     return new BleRemoteControl({
         udid: BLE_UDID,
@@ -28,13 +29,15 @@ function fakeBle(commands: DevicectlCommand[], logs: string[] = []): BleRemoteCo
         eyes: capture,
         devicectl: async (command) => {
             commands.push(command);
-            // `device info apps` / `device info processes` for terminateApp: one running TikTok process.
+            // `device info apps` / `device info processes`: TikTok is installed; it runs after a launch, until terminated.
             if (command.args.includes('apps')) {
                 return { stdout: JSON.stringify({ result: { apps: [{ bundleIdentifier: 'com.zhiliaoapp.musically', url: 'file:///private/var/containers/Bundle/Application/X/TikTok.app/' }] } }) };
             }
             if (command.args.includes('processes')) {
-                return { stdout: JSON.stringify({ result: { runningProcesses: [{ processIdentifier: 42, executable: 'file:///private/var/containers/Bundle/Application/X/TikTok.app/TikTok' }] } }) };
+                const runningProcesses = running ? [{ processIdentifier: 42, executable: 'file:///private/var/containers/Bundle/Application/X/TikTok.app/TikTok' }] : [];
+                return { stdout: JSON.stringify({ result: { runningProcesses } }) };
             }
+            running = command.args.includes('launch');
             return { stdout: '{}' };
         },
         log: (message) => logs.push(message),

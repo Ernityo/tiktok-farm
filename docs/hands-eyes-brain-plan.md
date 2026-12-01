@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0 to 2 done in code (step 2 still needs its hardware check).
+Written 2026-12-01. Status: steps 0, 1, 2 and 4 done in code (step 4 still needs its hardware check; step 3 is skipped for now and done later).
 
 ## Goal
 
@@ -146,6 +146,7 @@ closed after a run.
 4. **Hands.** Three classes implementing `Hands`. Both non-WDA hands use the single
    `DevicectlApps` (so the SE3 gains the "Failed to allocate RSD device" recovery and the kill
    fallback) and one `AppSession` class. Add `can` and `limits`.
+   **Done in code** (see "Step 4 notes"); the hardware check is still open.
 5. **Skills.** `typeText` and `unlock` become functions over a `Phone`. The BLE pointer
    occlusion and key tolerance reach typing through an optional hint from the hands.
 6. **One factory.** `openPhone(device)` builds eyes and hands, resolves the WDA URL and runs the
@@ -224,3 +225,98 @@ The hardware check must still confirm (with `npm run eyes:check`, numbers agains
 - 11 Pro Max (BLE): clean frames (DVT) and pointer frames (CoreDevice, pointer drawn) both
   arrive, and a tap still finds the pointer.
 - On each phone: the dashboard shows the last frame after a capture.
+
+## Step 4 notes
+
+Built (2026-12-01):
+
+- `src/devices/hands/wda-hands.ts` `WdaHands`: gestures on `/wda/absolute-actions`,
+  `performTapSequence` on the tap-sequence route, buttons, lock state, apps on WDA session routes.
+- `src/devices/hands/coredevice-hands.ts` `CoreDeviceHands`: pointer actions to helper touch
+  timelines (`pointerActionsToFrames`, 120 Hz with jitter, moved here), buttons and lock state
+  through the helper, apps through `DevicectlApps`. It also reads the screen size (`screenInfo()`).
+- `src/devices/ble/ble-hands.ts` `BleHands`: the old `BleRemoteControl` pointer code, unchanged
+  (strokes, verify/press policy, corrections, drags, link, idle close, stats, private pointer
+  eyes). It stays in `ble/` next to the planner and tracker. `limits` are `BLE_MIN_SWIPE_TRAVEL_PT`
+  and `BLE_MAX_SWIPE_START_Y_PT`; `can` is all false; `occlusion()` is the old `pointerOcclusion()`.
+- `src/devices/wda/wda-client.ts` `WdaClient`: the raw WDA HTTP client (request, sessions,
+  settings, `/screenshot`, MJPEG). `WdaHands` and `WdaRemoteControl` share one.
+- `src/devices/apps/devicectl.ts`: the only devicectl code (moved from `src/devices/devicectl.ts`).
+  `src/devices/apps/devicectl-app-session.ts`: `DevicectlAppSession`, the one app session of both
+  non-WDA phones (alive while the app's process runs).
+- `WdaRemoteControl`, `CoreDeviceRemoteControl` and `BleRemoteControl` are thin: each holds
+  `eyes` and `hands` and delegates. `PhoneControl` has `hands`. `typeText`, `unlock`, `lock` and
+  `performAction` are still on the controls, built on `hands` and `eyes`.
+- `Hands` gained `activateApp(bundleId)`: the plugin executor needs it, and on WDA `openApp`
+  cannot stand in for it (it would replace the running session).
+
+What the single devicectl module does now, for both phones:
+
+- Runs every command with `--json-output <file> -q` and reads the file, so errors carry
+  devicectl's own message. Timeout 60 s per command.
+- "Failed to allocate RSD device": restarts CoreDeviceService and tries once more.
+- `terminateApp`: SIGTERM to the app's main process (not its extensions), "no such process" is
+  fine, then waits up to 3 s until it is gone. With the real devicectl, an error, a hang past
+  25 s or a process that stays is answered by the DVT kill.
+- `appState`: unknown (not installed), notRunning, runningForeground when this object opened the
+  app last and nothing moved it since, else runningBackground.
+- The apps listing uses `--include-default-apps` (Settings, Safari).
+
+Differences from before:
+
+- SE3 (CoreDevice): gains the RSD recovery and the DVT kill fallback (wanted). The apps listing
+  and the process listing run one after the other, not at the same time. Devicectl's timeout is
+  60 s, was 30 s. A bundle id with other characters than letters, digits, dot and dash is refused.
+- 11 Pro Max (BLE): `terminateApp` no longer signals the app's extension processes, and it lists
+  apps and processes again (every 250 ms, up to 3 s) until the app is gone. The apps listing has
+  `--include-default-apps`. `appState` of an app that is not installed is `unknown`, was
+  `notRunning`. An app session's `isAlive()` asks devicectl (two commands), was "not closed yet".
+  Launch commands now also get `--json-output <file> -q`.
+- XR (WDA): no difference in the requests sent.
+- No gesture, button or typing path changed on any phone.
+
+Not unit-testable, so unsure until the hardware check: that devicectl's JSON error still says
+"Failed to allocate RSD device" when it runs with `-q` (the runner looks in stderr and in the
+whole document).
+
+The hardware check must confirm:
+
+- XR (WDA): tap, swipe, typing (tap sequence), Home, wake, lock, unlock, volume, and an app
+  session open / activate / close work as before.
+- SE3 (CoreDevice): tap, swipe, typing, Home, lock, unlock; an app opens, `appState` says
+  foreground, then background after Home; `terminateApp` closes it and returns true; closing an
+  app session that launched the app closes the app. If it can be provoked: the RSD recovery and
+  the DVT kill (kill CoreDeviceService during a close).
+- 11 Pro Max (BLE): a tap finds the pointer and presses, a swipe pages, typing works; an app
+  session opens and its close terminates the app (process gone, no DVT kill needed);
+  `isAlive()` is true while the app runs.
+
+For steps 5 to 8:
+
+- Step 5 (skills): typing needs more than `Hands.perform` on BLE: the key tolerance and
+  correction (`BleHands.performKey`), one lock on the hands for the whole text
+  (`BleHands.exclusive`), and `occlusion()`. These are the "optional hint from the hands" to
+  design. `performTapSequence` exists on WDA (may answer false) and CoreDevice (always true).
+- Step 5 (unlock): on WDA `hands.button('home')` is a plain Home press (`/wda/pressButton`), the
+  one unlock and wake use. The `home` action uses `WdaHands.goHome()` (`/wda/homescreen`). On
+  CoreDevice `hands.button('home')` also marks the front app as moved away; unlock and wake use
+  `CoreDeviceHands.pressButton('home')`, which does not. A skill that calls `button('home')` on
+  the lock screen changes what `appState` answers afterwards.
+- Locking is not one button press: WDA presses the side button in one session, checks, and
+  presses again; CoreDevice does the same loop over `button('lock')`. It is still `control.lock`.
+- A tap or swipe from `performAction` on BLE uses `BleHands.performWith(actions, tolerance)`
+  (swipe start tolerance). `Hands.perform` uses the tap tolerance, and a stroke that moves gets
+  the swipe tolerance anyway, so step 7 can use `perform` for both.
+- Gesture plans for a BLE phone should use `BleHands.random` to stay reproducible in tests.
+- The screen size: `CoreDeviceHands.screenInfo()` reads it from the helper; `BleHands` gets it
+  from the control (`readScreen`, a DVT frame); WDA reads `/wda/screen` through `WdaClient`.
+  Step 6 reads it once in `openPhone` and passes it in.
+- Step 6: `DevicectlApps` takes options (`run`, `fallbackKill`, `terminateTimeoutMs`, `sleep`).
+  A custom `run` (tests) turns the DVT kill off.
+- Step 7: `Hands.limits` replaces the `instanceof BleRemoteControl` checks in
+  `src/agent/session.ts`; `Hands.can.unlock` replaces the one in `src/agent/mcp.ts`.
+- Step 8: `ble-remote.ts`, `coredevice-remote.ts` and `wda-remote.ts` re-export the moved names
+  (`export * from './ble-hands.js'`, `pointerActionsToFrames`, `DevicectlAppSession`); remove
+  them with the controls. `WdaAppSession.remote` is now the `WdaClient` (the agent session reads
+  session settings through it). `wda-app-session.ts` was not moved to `apps/`.
+- The BLE pointer eyes still record the last frame (left as it was).

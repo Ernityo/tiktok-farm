@@ -99,7 +99,7 @@ test('a control\'s eyes are what is measured, and describeImage reads a real ima
     const jpg = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#000' } }).jpeg().toBuffer();
     const asked: string[] = [];
     const link = { screenshot: async () => { asked.push('helper'); return png; }, close: () => undefined } as unknown as HidLinkHandle;
-    const control = new CoreDeviceRemoteControl({ deviceUdid: 'PHONE', link, devicectl: async () => ({}), lastFrames: null });
+    const control = new CoreDeviceRemoteControl({ deviceUdid: 'PHONE', link, devicectl: async () => ({ stdout: '{}' }), lastFrames: null });
     const [report] = await measureEyes(control.eyes, { count: 2, warmup: 1, methods: ['lossless'] });
     assert.deepEqual(report!.image, { format: 'png', width: 4, height: 6 });
     assert.deepEqual(asked, ['helper', 'helper', 'helper']);

@@ -3,8 +3,8 @@
 // CoreDevice HID or the BLE mouse). See docs/hands-eyes-brain-plan.md.
 //
 // Phone, Eyes and Hands are the target interfaces. Eyes are implemented in
-// eyes/; Phone and Hands are not yet: today's backends still implement
-// PhoneControl (phone-control.ts).
+// eyes/, Hands in hands/ (and ble/ble-hands.ts). Phone is not yet: flows still
+// take a PhoneControl (phone-control.ts), which holds an eyes and a hands.
 
 import type { PointerAction } from './humanize.js';
 
@@ -158,6 +158,11 @@ export interface Hands {
     isLocked(): Promise<boolean>;
     /** Opens `bundleId` for automation and hands back its session. */
     openApp(bundleId: string, options: AppSessionOptions): Promise<AppSession>;
+    /**
+     * Brings an app to the front, launching it if it isn't running, without
+     * opening a session (WDA: the running session is kept; openApp would replace it).
+     */
+    activateApp(bundleId: string): Promise<void>;
     /** Closes an app. False when it wasn't running. */
     terminateApp(bundleId: string): Promise<boolean>;
     appState(bundleId: string): Promise<AppState>;

@@ -5,7 +5,7 @@
 // checks) uses WdaRemoteControl itself. Which backend a phone uses is
 // RegisteredDevice.controlBackend (registry.ts).
 
-import type { AppSession, AppSessionOptions, AppState, Eyes, PhoneTouch, RemoteAction, ScreenInfo } from './phone.js';
+import type { AppSession, AppSessionOptions, AppState, Eyes, Hands, PhoneTouch, RemoteAction, ScreenInfo } from './phone.js';
 import type { TypingReport } from './typing.js';
 
 // Moved to phone.ts; re-exported so older imports keep working.
@@ -22,6 +22,8 @@ export interface PhoneControl {
     getScreenInfo(udid: string): Promise<ScreenInfo>;
     /** The phone's eyes (eyes/): what captureScreen and getLosslessScreenshot call. */
     readonly eyes: Eyes;
+    /** The phone's hands (hands/, ble/ble-hands.ts): gestures, buttons, lock state and apps. The other methods here delegate to them. */
+    readonly hands: Hands;
     /** The screen now, full resolution, as fast as the backend allows (may be JPEG): eyes.frame(). */
     captureScreen(udid: string): Promise<Buffer>;
     /** A PNG of the screen straight from the backend. */

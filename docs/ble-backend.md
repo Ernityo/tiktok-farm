@@ -138,7 +138,7 @@ runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 
 ## How BleRemoteControl works
 
-`src/devices/ble/ble-remote.ts`, selected per phone by `RegistryRemoteControl` (`src/devices/registry-remote.ts`).
+`src/devices/ble/ble-remote.ts` (the pointer code is in `src/devices/ble/ble-hands.ts`, `BleHands`), selected per phone by `RegistryRemoteControl` (`src/devices/registry-remote.ts`).
 
 - **Gestures.** Every tap / swipe / key press is a list of `humanize.ts` pointer actions, the same lists WDA
   plays. Button up: a curved glide in linear-range reports (`pointer-planner.ts`). Press: settle 80-140 ms,
@@ -183,7 +183,7 @@ runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
   (2026-12-01, not sent): "j'adore cette ambiance" typed with every key right (iOS capitalized the J), the
   pink send button found at (376, 552), the text deleted with a held delete key, the sheet closed by a swipe.
 - **Apps.** `launchApp` (cold), `activateApp`, `terminateApp`, `openUrl` over `xcrun devicectl`
-  (`src/devices/devicectl.ts`). "Failed to allocate RSD device" restarts CoreDeviceService and retries once.
+  (`src/devices/apps/devicectl.ts`). "Failed to allocate RSD device" restarts CoreDeviceService and retries once.
   `terminateApp` gives devicectl 25 s, then kills the app over DVT (`src/devices/dvt/dvt_kill.py`): a hung
   devicectl once left TikTok playing for minutes after a test.
 - **Serial port.** Opened on the first input, closed after 20 s without input, so only the process that is
