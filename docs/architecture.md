@@ -170,6 +170,9 @@ The code that touches a phone is split in three parts.
   tools, the dashboard's "Take new frame". It reads the images, decides, and
   tells the hands what to do. It never knows which tool is underneath.
 
+The three backends were measured side by side on 2026-12-01: see
+[backend-comparison.md](backend-comparison.md).
+
 The interfaces are in `src/devices/phone.ts`.
 
 ```ts

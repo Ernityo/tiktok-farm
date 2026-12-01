@@ -873,3 +873,9 @@ As in the earlier checks, background processes came back after a confirmed close
 the runs each of the three phones listed a Farm Bench and a Settings process with neighbouring process ids,
 with the Home screen in front (Settings was never opened on the XR in this check). They were closed again
 (`terminateApp` true for each), and 45 s later no phone listed one. Why they come back is still not known.
+
+## Step 9 (2026-12-01)
+
+The same checks were run once more on the three phones at `8fd4fac` (3 bench runs per phone, 4 on the
+11 Pro Max). The numbers, the run folders and the failed checks are in
+[backend-comparison.md](backend-comparison.md).

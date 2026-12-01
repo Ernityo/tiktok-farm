@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0 to 5, 5b and 7 done and checked on the three phones (step 3 was done last, after step 8); steps 6 and 8 done in code (refactors, no hardware check). Next: step 9.
+Written 2026-12-01. Status: all steps (0 to 9, and 5b) are done on branch `hands-eyes-brain`. Steps 0 to 5, 5b, 7 and 3 were checked on the three phones; steps 6 and 8 are refactors covered by tests; step 9 is the report [backend-comparison.md](backend-comparison.md). What is still open is listed in "What is left" below.
 
 The structure as it is now is described in `docs/architecture.md`, "Hands, eyes, brain".
 
@@ -168,9 +168,74 @@ closed after a run.
 9. **Comparison report.** Same `bench:e2e` scenario and the same latency measurement on the three
    phones, in one table: frame time, gesture timing against plan, typing speed, touch tells
    (contact size, cadence), setup effort, failures. This is the input for choosing a backend.
+   **Done** (see "Step 9 notes"): [backend-comparison.md](backend-comparison.md).
 
 Steps 1, 4, 5, 6 and 8 are refactors covered by tests. Steps 2, 3 and 7 change what reaches a
 phone and end with a hardware check.
+
+## What is left
+
+Collected from the step notes and from step 9. Nothing here blocks the choice of a backend; the choice
+itself is the user's.
+
+Decisions for the user:
+
+- Which backend, or backends, to keep. The input is [backend-comparison.md](backend-comparison.md).
+- The XR lossless source. It is WDA `/screenshot` now (faster, no helper process). DVT is still there with
+  `"eyes": "dvt"`. This undid point 1.2 of `control-hardening-and-ble-plan.md`; confirm or put DVT back.
+- Whether the four real-app scripts should set the WDA stream like the agent session does (JPEG frames
+  instead of PNG). It needs a run in the real apps first.
+
+Never run on a phone:
+
+- The real-app scripts since they moved to `Phone`: `doomscroll`, the two Reels scripts, `post`,
+  `detect:check`. They compile, and their parts are the ones the session uses.
+- The MCP tools (`phone_tap`, `type_text`, `unlock_phone`, ...) and the dashboard page ("Take new frame",
+  last frame). Unit and route tests only.
+- A bench run that starts from a locked phone with a passcode. The bench launches Farm Bench before the
+  session unlocks, and iOS refuses.
+- `"eyes": "dvt"` on the XR through `devices.json`, `ble:calibrate` and `ble:gain-probe` on the new helper,
+  `ble:tap-check --press`.
+- The "Failed to allocate RSD device" recovery with `-q`, and the DVT kill as the fallback inside
+  `terminateApp`.
+- CoreDevice hands on a phone below iOS 27 (the refusal), a French Home-button phone and an English Face ID
+  phone on the lock screen, a wrong passcode.
+- Typing in the bench on the SE3 (no comment sheet screen), and digits or symbols on its keyboard.
+
+Open problems:
+
+- **BLE scorer.** `src/bench/touch-match.ts` guesses the Mac / phone clock difference wrongly on BLE runs and
+  scores only part of the gestures (8 to 11 of 11 to 15 in step 9). There is no saved `ble` or `coredevice`
+  bench baseline, and CoreDevice has no limits of its own in the scorecard.
+- **BLE accuracy.** `ble:tap-check` reached 11 to 15 of 24 targets within 2 pt (24 of 24 in
+  `ble-handoff-2.md`). In step 9 one tap of 26 missed its button by 1.8 pt, and "still N pt off after 3
+  corrections" was logged 9 times in 4 runs.
+- **One disturbed BLE run** (step 9): Farm Bench lost the front for 3.3 s right after its launch. Cause not
+  found.
+- **usbmuxd on the Mac** dropped every phone once during step 9 and did not list them again. The XR's WDA
+  stays down until the cable is plugged in again. Cause not found.
+- **Background processes come back.** A Farm Bench process, and often a Settings process, are listed again
+  minutes after a confirmed close, with the Home screen in front. Cause not found.
+- **SE3 purple status bar** in every screenshot. What sets it is not known.
+- **Accessibility reads** (42 to 48) whenever a comment is typed in Farm Bench, on WDA and on BLE. Cause
+  not known.
+- **Tap drawings seen in BLE captures** on the comment sheet (4 regions), not on WDA.
+- **"comment failed: found no send button"** in every bench run that types (XR and 11 Pro Max). The typed
+  text is exact.
+- **Checks near a limit:** swipe speed on the SE3 and the 11 Pro Max, swipe curvature on the 11 Pro Max.
+- **Keyboards without a reference:** Settings search on the 11 Pro Max, Spotlight on the SE3. The typing
+  skill refuses them, as designed.
+- **Unlock details:** whether an app sees one more mouse while the helper's touch service is open on the
+  11 Pro Max; the red-ring pointer shown for some seconds after a button press; the "Device Hub" banner seen
+  once on the SE3; the 7.4 s lock seen twice on the XR.
+- **SE3 swipes** use the "fixed" style (no recorded style for its screen).
+
+Small code leftovers:
+
+- `controlBackend` and `captureSource` are still read as old names of `hands` and `eyes`.
+- `PhoneTouch` could become `Pick<Hands, 'perform'>`. `AGENT_FRAME_QUALITY` is read in two places.
+- The dashboard, the worker and the MCP server each start their own device helper for the same phone.
+- `ble/` is not inside `hands/`.
 
 ## Open points
 
@@ -1024,3 +1089,22 @@ in pieces) and counts a request that arrives while another one is still being an
 - The `open` command of the helper is only for measuring what an open service shows on the phone
   (`RestartingHelperLink.open`). No flow uses it.
 
+## Step 9 notes
+
+Done 2026-12-01 at `8fd4fac`. No product code changed. The report is
+[backend-comparison.md](backend-comparison.md); it gives numbers and no recommendation.
+
+- `npm run check`: 813 tests, all pass, before the runs.
+- `eyes:check --count 50` on the Home screen of each phone, then `bench:e2e --app tiktok --videos 6`:
+  3 runs on the XR (all PASS), 3 on the SE3 (FAIL on contact radius and radius tolerance only), 4 on the
+  11 Pro Max (FAIL; a fourth run because the third was disturbed at its start). Run folders are in the report.
+- Typing outside the bench: "wallpaper and sounds" in Settings search, 3 times, exact, on the SE3. The
+  11 Pro Max refused (no keyboard reference there). The XR could not be reached (see below).
+- Unlock, once each: SE3 7.4 s, 11 Pro Max 7.8 s.
+- Per-run numbers that the scorecard does not hold (swipe duration against the plan, release speed, request
+  times, own pairing of requests and gestures on BLE) were computed from `timings.json`, `results/` and
+  `agent/decisions.jsonl` of each run with a script that is not in the repo. The definitions are in the report.
+- At 21:04:45 local time the Mac's `usbmuxd` dropped every phone. From then on `wda-service` reports the XR
+  as disconnected. The SE3 and the 11 Pro Max do not use `usbmuxd` and kept working.
+- State left: the three phones unlocked on the Home screen, Farm Bench and Settings closed, no helper process
+  on the Mac. The XR's WDA is down.
