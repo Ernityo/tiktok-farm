@@ -148,30 +148,62 @@ without the UI, for scripted or bulk (`--all`) setup.
 
 ## Screen capture
 
-Everything that reads the phone screen (agent sessions, MCP `phone_look`,
-the plugin scripts, registration, the dashboard's "Take new frame")
-calls `WdaRemoteControl.captureScreen` (`src/devices/screen-capture.ts`):
-one JPEG frame off WDA's MJPEG server, opened and closed per capture
-(~40-70 ms), else WDA `/screenshot` (a PNG, ~400 ms). The first capture is a
-`/screenshot`, and a frame is only used when it has the same pixel size as
-it, because OCR crops, templates and pixel checks work in screenshot pixels.
-A failed or wrong-size frame falls back to `/screenshot` (warned once) and
-leaves the stream alone for 10 s. Agent sessions also set the stream to full
-resolution (`mjpegScalingFactor` 100) and put WDA's settings back after.
-Two things stay on lossless `/screenshot`: the on-screen keyboard, compared
-key by key with PNG references, and `phone_screenshot` saving a `.png`
-(fixtures, keyboard references).
+Every phone has **eyes** (`Eyes` in `src/devices/phone.ts`, code in
+`src/devices/eyes/`): `frame()` is the screen now, as fast as the tool allows
+(may be a JPEG), and `lossless()` is the screen now as a PNG. The three
+controls hold their eyes as `control.eyes`; `captureScreen` and
+`getLosslessScreenshot` only call them.
+
+| Phone | Eyes | `frame()` | `lossless()` |
+| --- | --- | --- | --- |
+| WDA, `eyes: "wda"` (default) | `WdaEyes` | MJPEG frame (JPEG), else lossless | DVT PNG, else WDA `/screenshot` |
+| WDA, `eyes: "dvt"` | `DvtEyes` | DVT PNG | DVT PNG |
+| CoreDevice | `HelperEyes` | PNG from the HID helper | the same |
+| BLE | `DvtEyes` (`dvt` service) | DVT PNG | DVT PNG |
+
+`eyes` is a field of the phone's `devices.json` entry: `"wda"` or `"dvt"`.
+It defaults to `"wda"` on a WDA phone and `"dvt"` on CoreDevice and BLE
+phones, where `"dvt"` is the only valid value. The old
+`"captureSource": "dvt"` is still read as `"eyes": "dvt"` (and `"auto"` as
+`"wda"`). There are no environment variables for this any more.
+
+**`WdaEyes`** (`eyes/wda-eyes.ts`). A frame is one JPEG off WDA's MJPEG
+server, opened and closed per capture (~40-70 ms). The first capture is a
+lossless screenshot, and a stream frame is only used when it has the same
+pixel size, because OCR crops, templates and pixel checks work in screenshot
+pixels. A failed or wrong-size frame falls back to the lossless source
+(warned once) and leaves the stream alone for 10 s. Agent sessions also set
+the stream to full resolution (`mjpegScalingFactor` 100) and put WDA's
+settings back after. The lossless source is DVT in a live run when
+pymobiledevice3's interpreter is installed on the Mac, else WDA `/screenshot`
+(a PNG, ~400 ms); unit tests with a mock fetch never start a DVT helper. If a
+DVT grab fails, that one call falls back to WDA `/screenshot`.
+
+**`DvtEyes`** (`eyes/dvt-eyes.ts`). Every image is a lossless PNG from one
+helper process (`dvt-capture.ts`, `dvt/dvt_screenshot.py`). The helper starts
+on the first grab and is restarted once when a grab fails. Its `service`
+option is `dvt` (the default) or `coredevice`; the BLE control uses a second,
+private `DvtEyes` on `coredevice` for its pointer frames.
+
+**`HelperEyes`** (`eyes/helper-eyes.ts`). The CoreDevice HID helper already
+has a DVT screenshot channel, so the eyes ask the helper link.
+
+Two things always use `lossless()`: the on-screen keyboard, compared key by
+key with PNG references, and `phone_screenshot` saving a `.png` (fixtures,
+keyboard references).
 
 ### Last frame
 
-Every frame `ScreenCapture` returns is also written, in the background, to
-`.wda/last-frame/<udid>.jpg` (or `.png`, for a `/screenshot`) by whichever
-process captured it (`src/devices/last-frame.ts`). The write goes to a temp
-file whose modification time is set to the capture time, then renamed into
-place, so a reader never sees half an image and the time travels with it. It
-is throttled to one write per device per 500 ms, and a failed write is
-ignored: it never slows down or fails a capture. `LAST_FRAME_DIR` moves the
-directory; `LAST_FRAME_DIR=off` turns recording off (`npm test` does).
+One wrapper, `withLastFrame` (`src/devices/eyes/with-last-frame.ts`), goes
+around the eyes of every control. Every image the eyes return is also
+written, in the background, to `.wda/last-frame/<udid>.jpg` (or `.png`) by
+whichever process captured it (`src/devices/last-frame.ts`). The write goes
+to a temp file whose modification time is set to the capture time, then
+renamed into place, so a reader never sees half an image and the time travels
+with it. It is throttled to one write per device per 500 ms, and a failed
+write is ignored: it never slows down or fails a capture. `LAST_FRAME_DIR`
+moves the directory; `LAST_FRAME_DIR=off` turns recording off (`npm test`
+does).
 
 ## Data & state
 

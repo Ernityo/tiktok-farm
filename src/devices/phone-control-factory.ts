@@ -5,7 +5,8 @@
 // in devices.json is never driven, verified or contacted through WDA.
 //
 // - 'wda' (the default): a new WdaRemoteControl per call, exactly as the flows
-//   built it before (the caller passes its WDA URL, MJPEG URL and capture mode).
+//   built it before (the caller passes its WDA URL and MJPEG URL; its eyes come
+//   from the devices.json entry unless the caller names them).
 // - 'coredevice': one CoreDeviceRemoteControl per phone and process, shared
 //   (one HID helper serves touches, screenshots and live view one command at a
 //   time). Each caller gets a lease: its close() releases the lease, and the
@@ -19,7 +20,7 @@ import { coordinatesForProfile } from './coordinates.js';
 import { CoreDeviceRemoteControl, type CoreDeviceRemoteOptions } from './coredevice/coredevice-remote.js';
 import type { PasscodeKeypadLayout } from './phone.js';
 import type { ControlBackend, PhoneControl } from './phone-control.js';
-import { controlBackendOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
+import { controlBackendOf, eyesOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { WdaRemoteControl } from './wda-remote.js';
 
 /** What a WDA control is built with (WdaRemoteControl's constructor, minus the udid). */
@@ -78,7 +79,7 @@ const sharedCoreDevice = new Map<string, SharedCoreDevice>();
  */
 export function phoneControlForDevice(device: RegisteredDevice | undefined, udid: string, options: PhoneControlOptions = {}): PhoneControl {
     const backend = backendOfDevice(device);
-    if (backend === 'wda') return new WdaRemoteControl({ ...options.wda, deviceUdid: udid });
+    if (backend === 'wda') return new WdaRemoteControl({ ...(device ? { eyes: eyesOf(device) } : {}), ...options.wda, deviceUdid: udid });
     if (backend === 'ble') return (options.createBle ?? bleControlForDevice)(device!);
     const passcode = options.wda?.passcode ?? device?.passcode ?? process.env.IOS_PASSCODE;
     const passcodeKeypadLayout = options.wda?.passcodeKeypadLayout ?? coordinatesForProfile(device?.coordinateProfile).passcodeKeypad;

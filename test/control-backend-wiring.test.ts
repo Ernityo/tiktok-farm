@@ -57,6 +57,10 @@ test('the factory builds WDA for phones without controlBackend and CoreDevice fo
     assert.ok(wda instanceof WdaRemoteControl);
     assert.equal((wda as InstanceType<typeof WdaRemoteControl>).wdaUrl, 'http://127.0.0.1:8310');
     assert.equal(links.length, 0, 'no CoreDevice helper for a WDA phone');
+    assert.equal((wda as InstanceType<typeof WdaRemoteControl>).eyesKind, 'wda');
+    const dvtPhone = { ...WDA_PHONE, eyes: 'dvt' as const };
+    assert.equal((phoneControlForDevice(dvtPhone, 'wda-1') as InstanceType<typeof WdaRemoteControl>).eyesKind, 'dvt', 'eyes from devices.json');
+    assert.equal((phoneControlForDevice(dvtPhone, 'wda-1', { wda: { eyes: 'wda' } }) as InstanceType<typeof WdaRemoteControl>).eyesKind, 'wda', 'the caller\'s choice wins');
 
     const unregistered = phoneControlForDevice(undefined, 'loose', { createCoreDevice });
     assert.ok(unregistered instanceof WdaRemoteControl, 'an unregistered phone stays on WDA');

@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
+import { CoreDeviceRemoteControl } from '../src/devices/coredevice/coredevice-remote.js';
+import type { HidLinkHandle } from '../src/devices/coredevice/hid-link.js';
 import {
-    describeImage, eyesOfControl, formatReports, measureEyes, measureMethod, medianOf, percentile,
+    describeImage, formatReports, measureEyes, measureMethod, medianOf, percentile,
     type EyesUnderTest, type ImageInfo,
 } from '../src/devices/eyes-check.js';
 
@@ -92,15 +94,14 @@ test('formatReports writes one table row per method', async () => {
     assert.equal(rows[3], '| lossless | 3 | 500 | 600 | 600 | png | 750x1334 | 4 | 4-4 | 800, 700 |');
 });
 
-test('eyesOfControl maps frame to captureScreen and lossless to getLosslessScreenshot, and describeImage reads a real image', async () => {
+test('a control\'s eyes are what is measured, and describeImage reads a real image', async () => {
     const png = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#000' } }).png().toBuffer();
     const jpg = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#000' } }).jpeg().toBuffer();
     const asked: string[] = [];
-    const eyes = eyesOfControl({
-        captureScreen: async (udid) => { asked.push(`frame ${udid}`); return jpg; },
-        getLosslessScreenshot: async (udid) => { asked.push(`lossless ${udid}`); return png; },
-    }, 'PHONE');
-    assert.deepEqual(await describeImage(await eyes.frame()), { format: 'jpg', width: 4, height: 6 });
-    assert.deepEqual(await describeImage(await eyes.lossless()), { format: 'png', width: 4, height: 6 });
-    assert.deepEqual(asked, ['frame PHONE', 'lossless PHONE']);
+    const link = { screenshot: async () => { asked.push('helper'); return png; }, close: () => undefined } as unknown as HidLinkHandle;
+    const control = new CoreDeviceRemoteControl({ deviceUdid: 'PHONE', link, devicectl: async () => ({}), lastFrames: null });
+    const [report] = await measureEyes(control.eyes, { count: 2, warmup: 1, methods: ['lossless'] });
+    assert.deepEqual(report!.image, { format: 'png', width: 4, height: 6 });
+    assert.deepEqual(asked, ['helper', 'helper', 'helper']);
+    assert.deepEqual(await describeImage(jpg), { format: 'jpg', width: 4, height: 6 });
 });

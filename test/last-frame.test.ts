@@ -7,7 +7,8 @@ import test from 'node:test';
 import sharp from 'sharp';
 
 import { LastFrameStore, lastFrameDirectory } from '../src/devices/last-frame.js';
-import { ScreenCapture } from '../src/devices/screen-capture.js';
+import { withLastFrame } from '../src/devices/eyes/with-last-frame.js';
+import type { Eyes } from '../src/devices/phone.js';
 
 const tempDir = () => mkdtemp(path.join(os.tmpdir(), 'pf-last-frame-'));
 const blank = () => sharp({ create: { width: 30, height: 60, channels: 3, background: { r: 20, g: 30, b: 40 } } });
@@ -84,8 +85,19 @@ test('LAST_FRAME_DIR picks the directory, and "off" turns recording off', () => 
     assert.equal(lastFrameDirectory({ LAST_FRAME_DIR: 'off' }), undefined);
 });
 
-test('ScreenCapture keeps every grab as the last frame, without waiting for the write', async () => {
-    const image = await png();
+/** Eyes that return `frame` / `lossless` and count close(). */
+function fakeEyes(images: { frame: Buffer; lossless: Buffer }): Eyes & { closed: number } {
+    const eyes = {
+        closed: 0,
+        frame: async () => images.frame,
+        lossless: async () => images.lossless,
+        close: async () => { eyes.closed += 1; },
+    };
+    return eyes;
+}
+
+test('withLastFrame keeps every image as the last frame, without waiting for the write', async () => {
+    const images = { frame: await jpeg(), lossless: await png() };
     const recorded: Array<{ udid: string; image: Buffer }> = [];
     const store = {
         record(udid: string, frame: Buffer) {
@@ -93,20 +105,30 @@ test('ScreenCapture keeps every grab as the last frame, without waiting for the 
             return new Promise<void>(() => undefined); // a write that never finishes
         },
     } as unknown as LastFrameStore;
-    const capture = new ScreenCapture({
-        getScreenshot: async () => image,
-        getStreamFrame: async () => { throw new Error('no stream'); },
-    }, 'udid-9', { lastFrames: store, warn: () => undefined });
-    assert.deepEqual(await capture.grab(), image);
-    assert.deepEqual(recorded, [{ udid: 'udid-9', image }]);
+    const inner = fakeEyes(images);
+    const eyes = withLastFrame(inner, 'udid-9', store);
+    assert.deepEqual(await eyes.frame(), images.frame);
+    assert.deepEqual(await eyes.lossless(), images.lossless);
+    assert.deepEqual(recorded, [{ udid: 'udid-9', image: images.frame }, { udid: 'udid-9', image: images.lossless }]);
+    await eyes.close();
+    assert.equal(inner.closed, 1, 'close reaches the wrapped eyes');
 });
 
 test('a store that throws does not fail the capture', async () => {
     const image = await png();
     const store = { record() { throw new Error('disk full'); } } as unknown as LastFrameStore;
-    const capture = new ScreenCapture({
-        getScreenshot: async () => image,
-        getStreamFrame: async () => { throw new Error('no stream'); },
-    }, 'udid-9', { lastFrames: store, warn: () => undefined });
-    assert.deepEqual(await capture.grab(), image);
+    const eyes = withLastFrame(fakeEyes({ frame: image, lossless: image }), 'udid-9', store);
+    assert.deepEqual(await eyes.frame(), image);
+    assert.deepEqual(await eyes.lossless(), image);
+});
+
+test('a null store records nothing, and a failed capture records nothing', async () => {
+    const image = await png();
+    const inner = fakeEyes({ frame: image, lossless: image });
+    assert.equal(withLastFrame(inner, 'udid-9', null), inner);
+    const recorded: Buffer[] = [];
+    const store = { record(_udid: string, frame: Buffer) { recorded.push(frame); return Promise.resolve(); } } as unknown as LastFrameStore;
+    const broken = withLastFrame({ ...inner, frame: async () => { throw new Error('no screen'); } }, 'udid-9', store);
+    await assert.rejects(() => broken.frame(), /no screen/);
+    assert.deepEqual(recorded, []);
 });

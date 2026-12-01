@@ -83,7 +83,6 @@ export class RegistryRemoteControl implements RemoteControl {
             wda: {
                 passcode: device.passcode ?? await passcodeForDevice(udid),
                 passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad,
-                captureSource: device.captureSource,
                 wdaUrl: `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`,
                 mjpegUrl: `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
             },

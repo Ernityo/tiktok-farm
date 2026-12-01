@@ -13,6 +13,7 @@ import {
 } from '../src/devices/coredevice/coredevice-remote.js';
 import type { HidButtonAction, HidButtonName, HidDeviceInfo, HidFrame, HidLinkHandle, HidTouchResult } from '../src/devices/coredevice/hid-link.js';
 import type { PointerAction } from '../src/devices/humanize.js';
+import type { LastFrameStore } from '../src/devices/last-frame.js';
 import { AppState, RemoteDeviceError } from '../src/devices/wda-remote.js';
 
 const UDID = '00008110-0004189901FB801E';
@@ -343,6 +344,26 @@ test('screen info comes from the display info; screenshots are the helper PNG', 
     assert.equal(link.screenshots, 3);
     link.failScreenshots = true;
     await assert.rejects(remote.captureScreen(UDID), (error: unknown) => error instanceof RemoteDeviceError && /DVT gone/.test(error.message));
+});
+
+test('captureScreen and getLosslessScreenshot go through the eyes, which keep the last frame; getScreenshot does not', async () => {
+    const link = new FakeLink(await png());
+    const recorded: string[] = [];
+    const lastFrames = { record(udid: string) { recorded.push(udid); return Promise.resolve(); } } as unknown as LastFrameStore;
+    const remote = new CoreDeviceRemoteControl({ deviceUdid: UDID, link, devicectl: fakeDevicectl({ pids: [], calls: [] }), lastFrames });
+    await remote.captureScreen(UDID);
+    await remote.getLosslessScreenshot(UDID);
+    await remote.eyes.frame();
+    await remote.getScreenshot(UDID);
+    assert.equal(link.screenshots, 4);
+    assert.deepEqual(recorded, [UDID, UDID, UDID]);
+
+    const asked: string[] = [];
+    const eyes = { frame: async () => { asked.push('frame'); return Buffer.from('f'); }, lossless: async () => { asked.push('lossless'); return Buffer.from('l'); }, close: async () => undefined };
+    const injected = new CoreDeviceRemoteControl({ deviceUdid: UDID, link, devicectl: fakeDevicectl({ pids: [], calls: [] }), eyes });
+    await injected.captureScreen(UDID);
+    await injected.getLosslessScreenshot(UDID);
+    assert.deepEqual(asked, ['frame', 'lossless']);
 });
 
 test('the MJPEG stream sends JPEG parts in WDA format until aborted', async () => {

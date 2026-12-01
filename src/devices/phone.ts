@@ -2,8 +2,9 @@
 // MCP tools, the dashboard) may know about it, whatever tool drives it (WDA,
 // CoreDevice HID or the BLE mouse). See docs/hands-eyes-brain-plan.md.
 //
-// Phone, Eyes and Hands are the target interfaces. Nothing implements them
-// yet: today's backends still implement PhoneControl (phone-control.ts).
+// Phone, Eyes and Hands are the target interfaces. Eyes are implemented in
+// eyes/; Phone and Hands are not yet: today's backends still implement
+// PhoneControl (phone-control.ts).
 
 import type { PointerAction } from './humanize.js';
 
@@ -125,6 +126,8 @@ export interface Eyes {
     frame(): Promise<Buffer>;
     /** The screen now as a lossless PNG (keyboard matching, fixtures). */
     lossless(): Promise<Buffer>;
+    /** Stops what these eyes started (a screenshot helper process). */
+    close(): Promise<void>;
 }
 
 /** Acts on the phone: the same actions on every phone, different tools underneath. */

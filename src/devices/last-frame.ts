@@ -1,6 +1,7 @@
 // The last image any process got from each phone, so the dashboard can show
-// it without asking the phone for another one. ScreenCapture records every
-// frame it grabs, in whatever process it runs (agent runner, MCP server,
+// it without asking the phone for another one. Every phone's eyes are wrapped
+// by withLastFrame (eyes/with-last-frame.ts), which records every image they
+// return, in whatever process it runs (agent runner, MCP server,
 // worker, plugin child processes, web); the web server only reads.
 //
 // One file per device, `<dir>/<udid>.jpg` or `.png` (captures can be either),

@@ -17,12 +17,15 @@ import sharp from 'sharp';
 import { coordinatesForProfile } from '../coordinates.js';
 import { planTouchGesture, unlockWithKeypad, validateAction, validatePoint } from '../gestures.js';
 import type { PointerAction, Random } from '../humanize.js';
-import { sharedLastFrameStore, type LastFrameStore } from '../last-frame.js';
+import { HelperEyes } from '../eyes/helper-eyes.js';
+import { withLastFrame } from '../eyes/with-last-frame.js';
+import type { LastFrameStore } from '../last-frame.js';
 import {
     AppState,
     RemoteDeviceError,
     type AppSession,
     type AppSessionOptions,
+    type Eyes,
     type PasscodeKeypadLayout,
     type PhoneTouch,
     type RemoteAction,
@@ -265,7 +268,9 @@ export interface CoreDeviceRemoteOptions {
     sampling?: TouchSampling;
     /** Live view frames per second (getMjpegStream). Default 3. */
     mjpegFps?: number;
-    /** Where captureScreen / getLosslessScreenshot keep the last frame; null: nowhere. */
+    /** The phone's eyes (default: HelperEyes on the link, recording the last frame). */
+    eyes?: Eyes;
+    /** Where the default eyes keep the last frame; null: nowhere. */
     lastFrames?: LastFrameStore | null;
     sleep?: (ms: number) => Promise<void>;
 }
@@ -279,12 +284,13 @@ const TERMINATE_WAIT_MS = 3_000;
 export class CoreDeviceRemoteControl implements PhoneControl {
     readonly deviceUdid: string;
     readonly link: HidLinkHandle;
+    /** Lossless PNGs from the helper's DVT channel (there is no faster JPEG path). */
+    readonly eyes: Eyes;
     readonly passcode: string | undefined;
     readonly passcodeKeypadLayout: PasscodeKeypadLayout;
     private readonly devicectl: DevicectlRunner;
     private readonly sampling: TouchSampling;
     private readonly mjpegFps: number;
-    private readonly lastFrames: LastFrameStore | null;
     private readonly sleep: (ms: number) => Promise<void>;
     private cachedScreenInfo: ScreenInfo | undefined;
     /**
@@ -302,6 +308,7 @@ export class CoreDeviceRemoteControl implements PhoneControl {
         passcodeKeypadLayout = coordinatesForProfile().passcodeKeypad,
         sampling = {},
         mjpegFps = DEFAULT_MJPEG_FPS,
+        eyes,
         lastFrames,
         sleep,
     }: CoreDeviceRemoteOptions) {
@@ -313,7 +320,7 @@ export class CoreDeviceRemoteControl implements PhoneControl {
         this.passcodeKeypadLayout = passcodeKeypadLayout;
         this.sampling = sampling;
         this.mjpegFps = mjpegFps > 0 ? mjpegFps : DEFAULT_MJPEG_FPS;
-        this.lastFrames = lastFrames === undefined ? sharedLastFrameStore() : lastFrames;
+        this.eyes = eyes ?? withLastFrame(new HelperEyes({ screenshot: () => this.screenshot() }), deviceUdid, lastFrames);
         this.sleep = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     }
 
@@ -342,15 +349,14 @@ export class CoreDeviceRemoteControl implements PhoneControl {
         return this.screenshot();
     }
 
-    /** A lossless PNG from the helper's DVT channel (there is no faster JPEG path), kept as the last frame. */
     async captureScreen(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        return this.recorded(await this.screenshot());
+        return this.eyes.frame();
     }
 
     async getLosslessScreenshot(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        return this.recorded(await this.screenshot());
+        return this.eyes.lossless();
     }
 
     /**
@@ -429,13 +435,6 @@ export class CoreDeviceRemoteControl implements PhoneControl {
     private async jpegFrame(): Promise<Buffer> {
         const png = await this.screenshot();
         return sharp(png).jpeg({ quality: 70 }).toBuffer();
-    }
-
-    private recorded(image: Buffer): Buffer {
-        try {
-            void this.lastFrames?.record(this.deviceUdid, image);
-        } catch { /* keeping the last frame must never fail a capture */ }
-        return image;
     }
 
     // ---- touch ----

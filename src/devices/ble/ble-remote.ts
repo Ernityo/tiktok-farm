@@ -40,10 +40,11 @@
 // as BleRemoteError kind 'press-uncertain'; BleLinkDownError surfaces as kind 'link-down' and drops the link so
 // the next call reopens it.
 //
-// Captures: captureScreen / getScreenshot (UI state, keyboard matching) come from DVT, which never draws the
-// pointer, so flows and keyboard templates see the same clean frames as on WDA phones. Pointer frames come from
-// CoreDevice. Neither needs WDA. The serial port is opened on the first input and closed after idleCloseMs
-// without input, so a dashboard process taking frames never holds it.
+// Captures: the phone's eyes (captureScreen / getScreenshot: UI state, keyboard matching) are a DvtEyes on the
+// 'dvt' service, so flows and keyboard templates see the same kind of frames as on WDA phones. Pointer frames
+// come from a second DvtEyes on the 'coredevice' service, private to this control. Neither needs WDA. The
+// serial port is opened on the first input and closed after idleCloseMs without input, so a dashboard process
+// taking frames never holds it.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -59,12 +60,14 @@ import {
     RemoteDeviceError,
     type AppSession,
     type AppSessionOptions,
+    type Eyes,
     type PhoneTouch,
     type RemoteAction,
     type ScreenInfo,
     type ScreenSize,
 } from '../phone.js';
-import { ScreenCapture } from '../screen-capture.js';
+import { DvtEyes } from '../eyes/dvt-eyes.js';
+import { withLastFrame } from '../eyes/with-last-frame.js';
 import { ScreenKeyboard } from '../screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
 import type { PhoneControl } from '../phone-control.js';
@@ -101,11 +104,8 @@ export interface BleLink extends PointerLink {
     close(options?: { release?: boolean }): Promise<void>;
 }
 
-/** One screen frame source (ScreenCapture, or a fake). */
-export interface FrameGrabber {
-    grab(): Promise<Buffer>;
-    close(): void;
-}
+/** The pointer-frame source: eyes of which only frame() is used (a DvtEyes, or a fake). */
+export type PointerEyes = Pick<Eyes, 'frame' | 'close'>;
 
 /** The part of CursorTracker the remote uses. */
 export interface PointerTracker {
@@ -266,10 +266,10 @@ export interface BleRemoteControlOptions {
     /** Close the serial port after this long without input, ms (0 = keep it open). Default 20 s. */
     idleCloseMs?: number;
     openLink?: () => Promise<BleLink>;
-    /** CoreDevice frames (pointer drawn). */
-    pointerCapture?: FrameGrabber;
-    /** DVT frames (no pointer): UI state, keyboard matching. */
-    cleanCapture?: FrameGrabber & { grabLossless?(): Promise<Buffer> };
+    /** CoreDevice frames (pointer drawn), private to this control. Default: a DvtEyes on the 'coredevice' service. */
+    pointerEyes?: PointerEyes;
+    /** The phone's eyes: DVT frames (UI state, keyboard matching). Default: a DvtEyes on the 'dvt' service. */
+    eyes?: Eyes;
     tracker?: PointerTracker;
     devicectl?: DevicectlRunner;
     random?: Random;
@@ -450,8 +450,9 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
 
     private readonly serialPort: string | undefined;
     private readonly openLinkImpl: () => Promise<BleLink>;
-    private readonly pointerCapture: FrameGrabber;
-    private readonly cleanCapture: FrameGrabber & { grabLossless?(): Promise<Buffer> };
+    private readonly pointerEyes: PointerEyes;
+    /** The phone's eyes (DVT). */
+    readonly eyes: Eyes;
     private trackerImpl: PointerTracker | undefined;
     private readonly pointerLook: BlePointerLook | undefined;
     private readonly apps: DevicectlApps;
@@ -483,9 +484,10 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
         this.cornerRadiusPt = options.cornerRadiusPt;
         this.screen = options.screen;
         this.openLinkImpl = options.openLink ?? (() => openBleSerialLink(this.serialPort, { log: this.log }));
-        this.pointerCapture = options.pointerCapture
-            ?? new ScreenCapture(undefined, options.udid, { source: 'dvt', dvt: { service: 'coredevice' } });
-        this.cleanCapture = options.cleanCapture ?? ScreenCapture.fromDvt(options.udid);
+        // Both keep the last frame for the dashboard, as before.
+        this.pointerEyes = options.pointerEyes
+            ?? withLastFrame(new DvtEyes({ udid: options.udid, service: 'coredevice' }), options.udid);
+        this.eyes = options.eyes ?? withLastFrame(new DvtEyes({ udid: options.udid, service: 'dvt' }), options.udid);
         this.pointerLook = options.pointer;
         this.trackerImpl = options.tracker;
         this.apps = new DevicectlApps(options.udid, options.devicectl);
@@ -510,7 +512,7 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     async getScreenInfo(udid: string): Promise<ScreenInfo> {
         this.assertTarget(udid);
         if (this.screen) return this.screen;
-        const frame = await this.cleanCapture.grab();
+        const frame = await this.eyes.frame();
         const { width, height } = await sharp(frame).metadata();
         if (!width || !height) throw new RemoteDeviceError('Could not read the screen size from a DVT frame');
         this.screen = screenInfoFromPixels(width, height);
@@ -520,7 +522,7 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     /** Lossless PNG without the pointer (DVT). */
     async getScreenshot(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        return this.cleanCapture.grabLossless ? this.cleanCapture.grabLossless() : this.cleanCapture.grab();
+        return this.eyes.lossless();
     }
 
     /** Same as getScreenshot: DVT frames are lossless already. */
@@ -531,14 +533,14 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     /** The screen now, without the pointer (DVT): what flows read UI state from. */
     async captureScreen(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        return this.cleanCapture.grab();
+        return this.eyes.frame();
     }
 
     /** A CoreDevice frame (pointer drawn). Re-syncs the pointer estimate on the way when no gesture runs. */
     async captureWithPointer(udid: string): Promise<{ frame: Buffer; observation?: CursorObservation }> {
         await this.getScreenInfo(udid);
         return this.exclusive(async () => {
-            const frame = await this.pointerCapture.grab();
+            const frame = await this.pointerEyes.frame();
             this.stats.grabs += 1;
             const observation = await this.tracker.observe(frame);
             if (observation.resynced) {
@@ -774,8 +776,8 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     async close(): Promise<void> {
         if (this.idleTimer) clearTimeout(this.idleTimer);
         await this.dropLink();
-        this.pointerCapture.close();
-        this.cleanCapture.close();
+        await this.pointerEyes.close();
+        await this.eyes.close();
     }
 
     forget(): void {
@@ -998,7 +1000,7 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     }
 
     private async observeFrame(link: BleLink): Promise<CursorObservation> {
-        const frame = await this.pointerCapture.grab();
+        const frame = await this.pointerEyes.frame();
         this.stats.grabs += 1;
         const observation = await this.tracker.observe(frame);
         await this.debugFrame(frame, observation);

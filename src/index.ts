@@ -29,6 +29,10 @@ export {
 export * from './devices/wda-remote.js';
 export * from './devices/dvt-capture.js';
 export * from './devices/screen-capture.js';
+export * from './devices/eyes/wda-eyes.js';
+export * from './devices/eyes/dvt-eyes.js';
+export * from './devices/eyes/helper-eyes.js';
+export * from './devices/eyes/with-last-frame.js';
 export * from './devices/last-frame.js';
 export * from './devices/humanize.js';
 export * from './devices/typing.js';

@@ -5,8 +5,9 @@ import test from 'node:test';
 import { seededRandom } from '../src/bench/feed-order.js';
 import {
     BleRemoteControl, BleRemoteError, quantizeDragReport, screenInfoFromPixels, splitStrokes,
-    type BleLink, type BleRemoteControlOptions, type FrameGrabber, type PointerTracker,
+    type BleLink, type BleRemoteControlOptions, type PointerTracker,
 } from '../src/devices/ble/ble-remote.js';
+import type { Eyes } from '../src/devices/phone.js';
 import type { CursorObservation, PressCorrection, VerifyOptions } from '../src/devices/ble/cursor-tracker.js';
 import {
     DEFAULT_BLE_CALIBRATION, planPointerMove, reportDisplacement, resolveCalibration,
@@ -114,7 +115,10 @@ function rig(overrides: Partial<BleRemoteControlOptions> = {}) {
     let link = new FakeLink(log);
     const tracker = new FakeTracker();
     let clock = 0;
-    const capture = (name: string): FrameGrabber => ({ grab: async () => { log.push(name); return Buffer.from('frame'); }, close: () => undefined });
+    const capture = (name: string): Eyes => {
+        const grab = async () => { log.push(name); return Buffer.from('frame'); };
+        return { frame: grab, lossless: grab, close: async () => undefined };
+    };
     const remote = new BleRemoteControl({
         udid: UDID,
         screen: SCREEN,
@@ -124,8 +128,8 @@ function rig(overrides: Partial<BleRemoteControlOptions> = {}) {
             if (opened > 1) link = new FakeLink(log);
             return link;
         },
-        pointerCapture: capture('grab'),
-        cleanCapture: capture('clean'),
+        pointerEyes: capture('grab'),
+        eyes: capture('clean'),
         tracker,
         random: seededRandom(7),
         sleep: async (ms) => { clock += ms; log.push(`z${Math.round(ms)}`); },
@@ -284,7 +288,7 @@ test('typing goes through the screen keyboard: keys read off DVT frames, each ke
     const keyboard = await readFile(new URL('./fixtures/keyboard/instagram-comment-lower.jpg', import.meta.url));
     const { remote, log } = rig({
         screen: { screenSize: { width: 414, height: 896 }, scale: 2 },
-        cleanCapture: { grab: async () => { log.push('clean'); return keyboard; }, close: () => undefined },
+        eyes: { frame: async () => { log.push('clean'); return keyboard; }, lossless: async () => { log.push('clean'); return keyboard; }, close: async () => undefined },
     });
     const report = await remote.typeText(UDID, 'sel', { typoRate: 0, wpm: 120 });
     assert.equal(report.keystrokes, 3);

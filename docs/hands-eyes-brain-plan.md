@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: proposal, nothing implemented.
+Written 2026-12-01. Status: steps 0 to 2 done in code (step 2 still needs its hardware check).
 
 ## Goal
 
@@ -137,6 +137,7 @@ closed after a run.
 2. **Eyes.** `WdaEyes` (today's `ScreenCapture`: MJPEG frame with size check and lossless
    fallback) and `DvtEyes`. Last-frame recording happens in one wrapper around any eyes.
    CoreDevice and BLE phones use `DvtEyes`. Replace the capture knobs with the `eyes` field.
+   **Done in code** (see "Step 2 notes"); the hardware check is still open.
 3. **One helper process per phone.** Merge `dvt_screenshot.py` and `dvt_kill.py` into the HID
    helper: flags turn touch on or off and add the pointer-frame service, and screenshots come
    back as raw bytes instead of base64. One process and one tunnel serve hands and eyes of a
@@ -174,3 +175,45 @@ phone and end with a hardware check.
 - **Unlock on the 11 Pro Max.** Stays by hand. Reading lock state and pressing the side button
   over the USB helper is possible but could add a detectable signal; it is out of scope here.
 - **XR lossless source.** WDA `/screenshot` or DVT. Step 0 measures both; `eyes` picks one.
+
+## Step 2 notes
+
+Built (2026-12-01), in `src/devices/eyes/`:
+
+- `WdaEyes`: the old `ScreenCapture` 'auto' logic. `frame()` is an MJPEG frame when it has the
+  lossless size, else lossless (10 s back-off, one warning). `lossless()` is DVT when
+  pymobiledevice3 is installed (live runs only), else WDA `/screenshot`. New: when a DVT grab
+  fails, that call falls back to WDA `/screenshot`.
+- `DvtEyes`: DVT PNG for both calls, with the `service` option ('dvt' or 'coredevice').
+- `HelperEyes`: the SE3's PNG from the HID helper link, until step 3 merges the helpers.
+- `withLastFrame(eyes, udid, store)`: the only place that records the last frame.
+- `Eyes` has `close()`. The three controls expose `control.eyes`; `captureScreen` and
+  `getLosslessScreenshot` call it. `PhoneControl` has `eyes` too.
+- `devices.json` has `eyes: "wda" | "dvt"` (`eyesOf` in `registry.ts`). `captureSource` is still
+  read. `CAPTURE_SOURCE` and `DVT_SCREENSHOTS` are gone.
+- `ScreenCapture` and `DvtFrameSource` are gone. `screen-capture.ts` only keeps
+  `imageExtension` and `imageMimeType`.
+
+Left for later steps:
+
+- The flows still pass `captureSource: device.captureSource` and read `wda.captureSource`
+  (`src/agent/session.ts`, `src/tiktok/post.ts`). So that an `eyes` value in devices.json works
+  there, `loadRegisteredDevices` copies it into `captureSource` in memory. Step 6 or 7 removes
+  both.
+- The BLE pointer eyes also record the last frame, as before. Step 4 can decide to stop that.
+
+Small differences from before:
+
+- On a WDA phone without DVT, `getLosslessScreenshot` now records the last frame and sets the
+  size a stream frame must match (before, only `captureScreen` did).
+- A failed DVT lossless grab on a WDA phone no longer throws; it uses WDA `/screenshot`.
+
+The hardware check must still confirm (with `npm run eyes:check`, numbers against
+`docs/hands-eyes-brain-baseline.md`):
+
+- XR (WDA): `frame()` is a full-size JPEG at the baseline speed; `lossless()` is a PNG over DVT;
+  with the DVT helper stopped, `lossless()` still returns a WDA `/screenshot` and warns once.
+- SE3 (CoreDevice): `frame()` and `lossless()` are the helper PNG at the baseline speed.
+- 11 Pro Max (BLE): clean frames (DVT) and pointer frames (CoreDevice, pointer drawn) both
+  arrive, and a tap still finds the pointer.
+- On each phone: the dashboard shows the last frame after a capture.

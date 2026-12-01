@@ -1,6 +1,6 @@
 // Measures how long a phone's screen captures take, whatever drives the phone
-// (WDA, CoreDevice or BLE): the fast frame (captureScreen) and the lossless
-// PNG (getLosslessScreenshot), each on its own.
+// (WDA, CoreDevice or BLE): the fast frame (eyes.frame()) and the lossless
+// PNG (eyes.lossless()), each on its own.
 //
 //   npm run eyes:check -- --udid <udid> [--count 50] [--only frame|lossless] [--json <file>]
 //
@@ -23,16 +23,14 @@ import sharp from 'sharp';
 
 import { coordinatesForProfile } from './coordinates.js';
 import { backendOfDevice, phoneControlForDevice } from './phone-control-factory.js';
+import type { Eyes } from './phone.js';
 import type { ControlBackend, PhoneControl } from './phone-control.js';
 import { loadRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { verifyWdaTarget } from './verify-wda.js';
 import { WdaRemoteControl } from './wda-remote.js';
 
-/** What is measured. The same two calls as the plan's `Eyes` interface (docs/hands-eyes-brain-plan.md). */
-export interface EyesUnderTest {
-    frame(): Promise<Buffer>;
-    lossless(): Promise<Buffer>;
-}
+/** What is measured: the two image calls of `Eyes` (phone.ts). */
+export type EyesUnderTest = Pick<Eyes, 'frame' | 'lossless'>;
 
 export type EyesMethod = keyof EyesUnderTest;
 export const EYES_METHODS: readonly EyesMethod[] = ['frame', 'lossless'];
@@ -172,14 +170,6 @@ export function formatReports(reports: readonly MethodReport[]): string {
     return lines.join('\n');
 }
 
-/** The two calls of a PhoneControl that later steps replace with `Eyes`. */
-export function eyesOfControl(control: Pick<PhoneControl, 'captureScreen' | 'getLosslessScreenshot'>, udid: string): EyesUnderTest {
-    return {
-        frame: () => control.captureScreen(udid),
-        lossless: () => control.getLosslessScreenshot(udid),
-    };
-}
-
 /** WDA's MJPEG settings the measurement changes (the ones connectApp changes). */
 const MJPEG_SETTING_KEYS = ['mjpegScalingFactor', 'mjpegServerScreenshotQuality', 'mjpegServerFramerate'] as const;
 
@@ -204,13 +194,12 @@ async function openControl(device: RegisteredDevice): Promise<OpenedControl> {
             wdaUrl,
             mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
             passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad,
-            captureSource: device.captureSource,
         },
     });
     let restore = async (): Promise<void> => undefined;
-    if (control instanceof WdaRemoteControl && control.captureSource !== 'dvt') {
+    if (control instanceof WdaRemoteControl && control.eyesKind !== 'dvt') {
         try {
-            // Full-resolution stream frames, as in a session; otherwise captureScreen falls back to lossless.
+            // Full-resolution stream frames, as in a session; otherwise frame() falls back to lossless.
             const before = await control.getSettings(device.udid);
             const kept = Object.fromEntries(MJPEG_SETTING_KEYS.filter((key) => before[key] !== undefined).map((key) => [key, before[key]]));
             await control.updateSettings(device.udid, {
@@ -261,7 +250,7 @@ async function main(): Promise<void> {
         const reports: MethodReport[] = [];
         for (const method of methods) {
             console.log(`[eyes:check] measuring ${method}...`);
-            reports.push(await measureMethod(eyesOfControl(control, device.udid), method, { count }));
+            reports.push(await measureMethod(control.eyes, method, { count }));
         }
         const lockedAtEnd = await lockState(control, device.udid);
         console.log(`[eyes:check] phone locked at end: ${lockedAtEnd}`);

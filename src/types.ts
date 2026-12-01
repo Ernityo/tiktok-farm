@@ -18,7 +18,9 @@ export interface RegisteredDevice extends DeviceIdentity {
     mjpegRemotePort?: number;
     /** Compiled tap-layout key; canonical here, not in pluginData. */
     coordinateProfile?: string;
-    /** Screen capture mode: 'auto' (MJPEG + DVT/WDA lossless fallback) or 'dvt' (CoreDevice/DVT only, no MJPEG). */
+    /** Where screen images come from: 'wda' (MJPEG frame + lossless PNG) or 'dvt' (DVT PNG only). Default 'wda' on a WDA phone, 'dvt' on the others. */
+    eyes?: 'wda' | 'dvt';
+    /** Old name of `eyes` ('auto' = 'wda'); still read. */
     captureSource?: 'auto' | 'dvt';
     passcode?: string;
     coordinates?: Record<string, { x: number; y: number }>;

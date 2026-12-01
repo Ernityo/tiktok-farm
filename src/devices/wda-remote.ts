@@ -1,12 +1,11 @@
-import { existsSync } from 'node:fs';
-
 import { coordinatesForProfile } from './coordinates.js';
-import { defaultPymobiledevice3Python } from './dvt-capture.js';
+import { DvtEyes } from './eyes/dvt-eyes.js';
+import { WdaEyes, type DvtSettings } from './eyes/wda-eyes.js';
+import { withLastFrame } from './eyes/with-last-frame.js';
 import { planTouchGesture, unlockWithKeypad, validateAction, validatePoint } from './gestures.js';
 import type { PointerAction } from './humanize.js';
-import { RemoteDeviceError, type AppSession, type AppSessionOptions, type AppState, type PasscodeKeypadLayout, type PhoneTouch, type RemoteAction, type ScreenInfo } from './phone.js';
+import { RemoteDeviceError, type Eyes, type AppSession, type AppSessionOptions, type AppState, type PasscodeKeypadLayout, type PhoneTouch, type RemoteAction, type ScreenInfo } from './phone.js';
 import type { PhoneControl } from './phone-control.js';
-import { ScreenCapture, type DvtOption, type ScreenCaptureSource } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
 import { openAppSession } from './wda-app-session.js';
@@ -65,7 +64,7 @@ interface W3cPointerSource {
 export interface RemoteControl {
     getScreenInfo(udid: string): Promise<ScreenInfo>;
     getScreenshot(udid: string): Promise<Buffer>;
-    /** The screen now, full resolution: an MJPEG frame (JPEG), else /screenshot (PNG). See screen-capture.ts. */
+    /** The screen now, full resolution: an MJPEG frame (JPEG), else a lossless PNG. See eyes/wda-eyes.ts. */
     captureScreen(udid: string): Promise<Buffer>;
     /** `signal` should be tied to the client request so the upstream device stream closes when the viewer leaves. */
     getMjpegStream(udid: string, signal?: AbortSignal): Promise<Response>;
@@ -101,27 +100,8 @@ async function readFirstJpeg(reader: ReadableStreamDefaultReader<Uint8Array>): P
     }
 }
 
-function resolveCaptureSource(explicit?: ScreenCaptureSource): ScreenCaptureSource {
-    if (explicit) return explicit;
-    return process.env.CAPTURE_SOURCE?.trim().toLowerCase() === 'dvt' ? 'dvt' : 'auto';
-}
-
-function resolveDvtOption(
-    explicit: DvtOption | boolean | undefined,
-    captureSource: ScreenCaptureSource,
-    usingDefaultFetch: boolean,
-): DvtOption | undefined {
-    if (explicit === false) return undefined;
-    if (explicit === true) return {};
-    if (explicit !== undefined) return explicit;
-    if (captureSource === 'dvt') return {};
-    const env = process.env.DVT_SCREENSHOTS?.trim().toLowerCase();
-    if (env === '0' || env === 'false' || env === 'off') return undefined;
-    if (env === '1' || env === 'true' || env === 'on') return {};
-    // In live runs (real fetch, not a unit-test mock), route lossless screenshots
-    // through CoreDevice/DVT whenever pymobiledevice3's interpreter is installed.
-    return usingDefaultFetch && existsSync(defaultPymobiledevice3Python()) ? {} : undefined;
-}
+/** Which eyes a WDA phone uses: 'wda' (MJPEG frame + lossless PNG) or 'dvt' (DVT PNG only, no MJPEG). */
+export type WdaEyesKind = 'wda' | 'dvt';
 
 export class WdaRemoteControl implements PhoneControl {
     readonly wdaUrl: string;
@@ -131,8 +111,9 @@ export class WdaRemoteControl implements PhoneControl {
     readonly timeoutMs: number;
     readonly passcode: string | undefined;
     readonly passcodeKeypadLayout: PasscodeKeypadLayout;
-    readonly captureSource: ScreenCaptureSource;
-    private readonly dvtOption: DvtOption | undefined;
+    readonly eyesKind: WdaEyesKind;
+    private readonly dvtOption: DvtSettings | boolean | undefined;
+    private readonly usingDefaultFetch: boolean;
     private cachedScreenInfo: ScreenInfo | undefined;
 
     constructor({
@@ -143,6 +124,7 @@ export class WdaRemoteControl implements PhoneControl {
         timeoutMs = DEFAULT_TIMEOUT_MS,
         passcode = process.env.IOS_PASSCODE,
         passcodeKeypadLayout = coordinatesForProfile().passcodeKeypad,
+        eyes,
         captureSource,
         dvt,
     }: {
@@ -153,8 +135,15 @@ export class WdaRemoteControl implements PhoneControl {
         timeoutMs?: number;
         passcode?: string;
         passcodeKeypadLayout?: PasscodeKeypadLayout;
-        captureSource?: ScreenCaptureSource;
-        dvt?: DvtOption | boolean;
+        /** devices.json `eyes`. Default 'wda'. */
+        eyes?: WdaEyesKind;
+        /** Old name of `eyes` ('auto' = 'wda'); `eyes` wins. */
+        captureSource?: 'auto' | 'dvt';
+        /**
+         * DVT helper for lossless screenshots: true or settings use it, false
+         * uses WDA /screenshot. Not given: see eyes/wda-eyes.ts.
+         */
+        dvt?: DvtSettings | boolean;
     } = {}) {
         this.wdaUrl = wdaUrl.replace(/\/$/, '');
         this.mjpegUrl = mjpegUrl.replace(/\/$/, '');
@@ -163,8 +152,9 @@ export class WdaRemoteControl implements PhoneControl {
         this.timeoutMs = timeoutMs;
         this.passcode = passcode;
         this.passcodeKeypadLayout = passcodeKeypadLayout;
-        this.captureSource = resolveCaptureSource(captureSource);
-        this.dvtOption = resolveDvtOption(dvt, this.captureSource, fetchImpl === fetch);
+        this.eyesKind = eyes ?? (captureSource === 'dvt' ? 'dvt' : 'wda');
+        this.dvtOption = dvt;
+        this.usingDefaultFetch = fetchImpl === fetch;
     }
 
     assertTarget(udid: string): void {
@@ -249,41 +239,46 @@ export class WdaRemoteControl implements PhoneControl {
         }
     }
 
-    private screenCapture: ScreenCapture | undefined;
-
-    private ensureScreenCapture(udid: string): ScreenCapture {
-        this.screenCapture ??= new ScreenCapture(this, udid, {
-            source: this.captureSource,
-            dvt: this.dvtOption,
-        });
-        return this.screenCapture;
+    /** Old name of `eyesKind`, for callers not moved yet. */
+    get captureSource(): 'auto' | 'dvt' {
+        return this.eyesKind === 'dvt' ? 'dvt' : 'auto';
     }
 
+    private builtEyes: Eyes | undefined;
+
     /**
-     * The screen now, full resolution: in 'auto' mode one MJPEG frame (JPEG)
-     * with lossless fallback (DVT when enabled, else WDA /screenshot); in
-     * 'dvt' mode always a lossless PNG over CoreDevice/DVT.
+     * This phone's eyes, built on first use: WdaEyes (MJPEG frame, lossless
+     * PNG) or, with eyes 'dvt', DvtEyes. Every image is kept as the last frame.
      */
+    get eyes(): Eyes {
+        if (!this.builtEyes) {
+            const udid = this.deviceUdid;
+            if (!udid) throw new RemoteDeviceError('Remote control is not configured for this device');
+            const dvtSettings = typeof this.dvtOption === 'object' ? this.dvtOption : {};
+            const eyes = this.eyesKind === 'dvt'
+                ? new DvtEyes({ udid, ...dvtSettings })
+                : new WdaEyes({ udid, sources: this, dvt: this.dvtOption, live: this.usingDefaultFetch });
+            this.builtEyes = withLastFrame(eyes, udid);
+        }
+        return this.builtEyes;
+    }
+
+    /** The screen now, full resolution (eyes.frame()). */
     captureScreen(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        return this.ensureScreenCapture(udid).grab();
+        return this.eyes.frame();
     }
 
-    /**
-     * Full-resolution lossless PNG: routes through CoreDevice/DVT when enabled,
-     * otherwise WDA /screenshot. Used where lossless pixels matter (e.g.
-     * on-screen keyboard matching).
-     */
+    /** A full-resolution lossless PNG (eyes.lossless()), e.g. for on-screen keyboard matching. */
     getLosslessScreenshot(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
-        if (!this.dvtOption) return this.getScreenshot(udid);
-        return this.ensureScreenCapture(udid).grabLossless();
+        return this.eyes.lossless();
     }
 
     /** Release any background helpers (such as the persistent DVT screenshot process). */
     close(): void {
-        this.screenCapture?.close();
-        this.screenCapture = undefined;
+        void this.builtEyes?.close();
+        this.builtEyes = undefined;
     }
 
     async getMjpegStream(udid: string, signal?: AbortSignal): Promise<Response> {
@@ -530,7 +525,7 @@ export class WdaRemoteControl implements PhoneControl {
         try {
             const { scale } = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
             const keyboard = new ScreenKeyboard({
-                // Lossless PNG (CoreDevice/DVT when enabled, else WDA /screenshot): keys must match PNG references without JPEG artefacts.
+                // Lossless PNG: keys must match PNG references without JPEG artefacts.
                 screenshot: () => this.getLosslessScreenshot(udid),
                 scale,
                 perform: (actions) => this.performPointerActions(actions),

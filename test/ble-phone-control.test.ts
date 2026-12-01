@@ -4,9 +4,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { BleRemoteControl, DevicectlAppSession, type FrameGrabber } from '../src/devices/ble/ble-remote.js';
+import { BleRemoteControl, DevicectlAppSession } from '../src/devices/ble/ble-remote.js';
 import type { DevicectlCommand } from '../src/devices/devicectl.js';
 import { phoneControlForDevice } from '../src/devices/phone-control-factory.js';
+import type { Eyes } from '../src/devices/phone.js';
 import type { RegisteredDevice } from '../src/devices/registry.js';
 import { AppState, WdaRemoteControl } from '../src/devices/wda-remote.js';
 
@@ -17,14 +18,14 @@ const bleDevice: RegisteredDevice = {
 } as RegisteredDevice;
 
 function fakeBle(commands: DevicectlCommand[], logs: string[] = []): BleRemoteControl {
-    const capture: FrameGrabber = { grab: async () => Buffer.from(''), close: () => undefined };
+    const capture: Eyes = { frame: async () => Buffer.from(''), lossless: async () => Buffer.from(''), close: async () => undefined };
     return new BleRemoteControl({
         udid: BLE_UDID,
         screen: { screenSize: { width: 414, height: 896 }, scale: 3 },
         idleCloseMs: 0,
         openLink: async () => { throw new Error('no link in this test'); },
-        pointerCapture: capture,
-        cleanCapture: capture,
+        pointerEyes: capture,
+        eyes: capture,
         devicectl: async (command) => {
             commands.push(command);
             // `device info apps` / `device info processes` for terminateApp: one running TikTok process.

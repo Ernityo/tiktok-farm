@@ -37,7 +37,12 @@ export interface RegisteredDevice {
     wdaRemotePort?: number;
     /** MJPEG port inside the phone (MJPEG_SERVER_PORT); defaults to MJPEG_REMOTE_PORT or 9100. */
     mjpegRemotePort?: number;
-    /** Screen capture mode: 'auto' (MJPEG + lossless fallback) or 'dvt' (CoreDevice/DVT only, skipping MJPEG). */
+    /**
+     * Where screen images come from: 'wda' (MJPEG frame + lossless PNG) or 'dvt' (DVT PNG only, no MJPEG).
+     * Default: 'wda' for a WDA phone, 'dvt' for a coredevice or ble phone (their only valid value). See eyesOf.
+     */
+    eyes?: EyesKind;
+    /** Old name of `eyes`: 'dvt' = eyes 'dvt', 'auto' = eyes 'wda'. Still read; `eyes` wins. */
     captureSource?: 'auto' | 'dvt';
     /** What drives the phone (phone-control.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+) or 'ble'. */
     controlBackend?: ControlBackend;
@@ -56,11 +61,34 @@ export interface RegisteredDevice {
     pluginData: Record<string, JsonObject>;
 }
 
+export type EyesKind = 'wda' | 'dvt';
+
 export const CONTROL_BACKENDS: readonly ControlBackend[] = ['wda', 'coredevice', 'ble'];
+export const EYES_KINDS: readonly EyesKind[] = ['wda', 'dvt'];
 
 /** The phone's control backend; 'wda' when devices.json doesn't say. */
 export function controlBackendOf(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
     return device.controlBackend ?? 'wda';
+}
+
+/** The phone's eyes: the `eyes` field, else the old `captureSource`, else 'wda' on a WDA phone and 'dvt' on the others. */
+export function eyesOf(device: Pick<RegisteredDevice, 'eyes' | 'captureSource' | 'controlBackend'>): EyesKind {
+    if (device.eyes) return device.eyes;
+    if (controlBackendOf(device) !== 'wda') return 'dvt';
+    return device.captureSource === 'dvt' ? 'dvt' : 'wda';
+}
+
+/** Throws unless `eyes` is a known value that fits the phone's control backend. */
+export function validateEyesSetting(device: RegisteredDevice): void {
+    if (device.eyes === undefined) return;
+    const who = device.name || device.udid;
+    if (!EYES_KINDS.includes(device.eyes)) {
+        throw new Error(`${who}: eyes must be one of ${EYES_KINDS.join(', ')} (got ${JSON.stringify(device.eyes)})`);
+    }
+    const backend = controlBackendOf(device);
+    if (backend !== 'wda' && device.eyes !== 'dvt') {
+        throw new Error(`${who}: eyes must be "dvt" on a ${backend} phone (it has no WDA)`);
+    }
 }
 
 /** The old name of controlBackendOf. */
@@ -201,6 +229,9 @@ export async function loadRegisteredDevices(registryPath = defaultRegistryPath):
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
         validateBleSettings(device);
+        validateEyesSetting(device);
+        // Code that still reads the old captureSource (the flows, until step 7) sees what `eyes` says.
+        if (device.eyes !== undefined && controlBackendOf(device) === 'wda') device.captureSource = device.eyes === 'dvt' ? 'dvt' : 'auto';
         device.pluginData ??= {};
     }
     return devices;
@@ -211,6 +242,7 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
         validateBleSettings(device);
+        validateEyesSetting(device);
         if (device.passcode !== undefined && !PASSCODE_PATTERN.test(device.passcode)) {
             throw new Error(`Device ${device.udid} passcode must contain at least four digits`);
         }
