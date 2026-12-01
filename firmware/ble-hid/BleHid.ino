@@ -17,6 +17,9 @@
 //   K <keycode> <mods>     press only (hold)       |  U   release all   (USE_KEYBOARD)
 //   P <dbm>                set BLE TX power (-12..9, 3 dB steps) for advertising and the live connection
 //                          -> "#txpwr <dbm now on the connection>"
+//   C <min> <max> <lat> <to> request BLE connection parameters (intervals x1.25ms, timeout x10ms)
+//                          -> "#cparam_req <min> <max> <lat> <to>"
+//   i                      connection telemetry -> "#info hdl=.. itvl=.. lat=.. to=.. upd=.. mtu=.. phy=.. txpwr=.."
 //   F                      delete all bonds, advertise again -> "#forgot"
 //   p                      ping -> "#pong <connected> <encrypted> <kbSub> <mouseSub> <dgtSub> <connIntervalMs>
 //                                         <notifyRetries> <drops> <bonds> <advertising>"
@@ -85,21 +88,50 @@ volatile bool encrypted = false;
 volatile bool kbSub = false;
 volatile bool mouseSub = false;
 uint8_t buttons = 0;
+volatile uint16_t connHandle = BLE_HS_CONN_HANDLE_NONE;
 volatile uint16_t connIntervalUnits = 0;  // x1.25 ms
+volatile uint16_t connLatency = 0;
+volatile uint16_t connTimeoutUnits = 0;   // x10 ms
+volatile uint16_t connParamUpdates = 0;
+// iOS BTLEServer overrides our initial onConnect params to latency=4 (~350 ms after connect, when it
+// starts the HID service). Re-request latency=0 from loop() after a short delay (capped per connection).
+volatile bool needZeroLatency = false;
+volatile uint32_t zeroLatencyAtMs = 0;
+uint8_t zeroLatencyTries = 0;
 uint32_t retries = 0, drops = 0;
+NimBLEServer* bleServer = nullptr;
 
 class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
     connected = true;
+    connHandle = info.getConnHandle();
     connIntervalUnits = info.getConnInterval();
+    connLatency = info.getConnLatency();
+    connTimeoutUnits = info.getConnTimeout();
+    zeroLatencyTries = 0;
+    needZeroLatency = false;
     applyTxPower();
-    // fast connection interval for low latency (units of 1.25 ms): 7.5–15 ms
-    s->updateConnParams(info.getConnHandle(), 6, 12, 0, 200);
+    // Request 15 ms exact (iOS clamps <12 up to 12 anyway), latency 0, 2 s supervision timeout.
+    s->updateConnParams(info.getConnHandle(), 12, 12, 0, 200);
   }
-  void onConnParamsUpdate(NimBLEConnInfo& info) override { connIntervalUnits = info.getConnInterval(); }
+  void onConnParamsUpdate(NimBLEConnInfo& info) override {
+    connIntervalUnits = info.getConnInterval();
+    connLatency = info.getConnLatency();
+    connTimeoutUnits = info.getConnTimeout();
+    connParamUpdates++;
+    if ((connLatency != 0 || connIntervalUnits > 12) && zeroLatencyTries < 3) {
+      needZeroLatency = true;
+      zeroLatencyAtMs = millis() + 250;
+    } else {
+      needZeroLatency = false;
+    }
+  }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
     Serial.printf("#disc %d\n", reason);
     connected = encrypted = kbSub = mouseSub = false;
+    connHandle = BLE_HS_CONN_HANDLE_NONE;
+    needZeroLatency = false;
+    zeroLatencyTries = 0;
     NimBLEDevice::startAdvertising();
   }
   void onAuthenticationComplete(NimBLEConnInfo& info) override { encrypted = info.isEncrypted(); }
@@ -156,6 +188,7 @@ void setup() {
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
 
   NimBLEServer* server = NimBLEDevice::createServer();
+  bleServer = server;
   server->setCallbacks(new ServerCb());
 
   hid = new NimBLEHIDDevice(server);
@@ -203,6 +236,23 @@ bool runOne(char* c) {
     case 't': if (sscanf(c + 1, "%d", &a) == 1) { delay(constrain(a, 0, 5000)); return true; } break;
     case 'P': if (sscanf(c + 1, "%d", &a) == 1) { txPowerDbm = constrain(a, -12, 9); applyTxPower();
                 Serial.printf("#txpwr %d\n", connTxPowerDbm()); return false; } break;
+    case 'C': { int mn = 0, mx = 0, lat = 0, to = 0;
+                if (sscanf(c + 1, "%d %d %d %d", &mn, &mx, &lat, &to) == 4 && connected && bleServer) {
+                  needZeroLatency = false;
+                  zeroLatencyTries = 3;  // manual override: don't auto-revert
+                  bleServer->updateConnParams(connHandle, mn, mx, lat, to);
+                  Serial.printf("#cparam_req %d %d %d %d\n", mn, mx, lat, to);
+                  return false;
+                }
+                break; }
+    case 'i': { uint8_t txPhy = 0, rxPhy = 0;
+                uint16_t mtu = (connected && connHandle != BLE_HS_CONN_HANDLE_NONE) ? ble_att_mtu(connHandle) : 0;
+                if (connected && bleServer) bleServer->getPhy(connHandle, &txPhy, &rxPhy);
+                Serial.printf("#info hdl=%u itvl=%u(%.2fms) lat=%u to=%u(%ums) upd=%u mtu=%u phy=%u/%u txpwr=%d\n",
+                              connHandle, connIntervalUnits, connIntervalUnits * 1.25f,
+                              connLatency, connTimeoutUnits, connTimeoutUnits * 10,
+                              connParamUpdates, mtu, txPhy, rxPhy, connTxPowerDbm());
+                return false; }
     case 'F': NimBLEDevice::deleteAllBonds(); Serial.println("#forgot"); NimBLEDevice::startAdvertising(); return false;
     case 'p': Serial.printf("#pong %d %d %d %d %d %u %lu %lu %d %d\n", connected, encrypted, kbSub, mouseSub,
                             0 /* dgtSub: no digitizer */,
@@ -216,6 +266,12 @@ bool runOne(char* c) {
 }
 
 void loop() {
+  // Re-request latency=0 if iOS BTLEServer overrode our connection params after HID startup.
+  if (connected && needZeroLatency && bleServer && (int32_t)(millis() - zeroLatencyAtMs) >= 0) {
+    needZeroLatency = false;
+    zeroLatencyTries++;
+    bleServer->updateConnParams(connHandle, 12, 12, 0, 200);
+  }
   // Self-heal: if nobody is connected and advertising stopped, advertise again (checked every 2 s).
   static uint32_t lastAdvCheck = 0;
   if (!connected && millis() - lastAdvCheck > 2000) {

@@ -126,13 +126,15 @@ Before: each report waited for its USB echo plus the link's report interval (whi
 25.5 ms on notify retries), and every drag ended on a small remainder report with the release one round trip
 later. TikTok A4 after the fix (2026-12-01, 6 swipes >= 200 pt): 6/6 paged, checked frame by frame.
 
-Radio rationing: at times iOS serves the link in clumps of ~3 connection events 15 ms apart, then an ~85 ms
-gap (Farm Bench hover events; bluetoothd's per-link stats show only 16-19 packets/s during a 66 reports/s
-burst, rssi -47, no failures). It comes and goes (absent for whole runs, then present for an hour), with or
-without screenshots, at any ESP32 TX power (-9/+3/+9 dBm gave the same timing; `P <dBm>` sets it live). During
-it, reports arrive bunched, iOS accelerates the bunches, and glides overshoot: a 209 pt glide landed 17 pt past
-its target. Hence the 4 %/pt drift in the verify policy: taps after glides over ~100 pt get a frame first.
-`runs/hover-gaps.ts` measures it.
+Radio rationing: at times iOS served the link in clumps of ~3 connection events 15 ms apart, then an ~85 ms
+gap (~112.5 ms cycle; Farm Bench hover events; bluetoothd's per-link stats showed 16-19 packets/s during a
+66 reports/s burst, rssi -47, `coex 0`, `F=0`, `time 36-39`). Root-cause check (2026-12-01): ~350 ms after
+connect, iOS `BTLEServer` overrode the firmware's `onConnect` request (`latency=0, timeout=2000 ms`) to
+`latency=4, timeout=1000 ms, CE 2-6` (allowing 4 skipped 15 ms events = 75 ms, quantized to 83 ms on the 60 Hz
+display; decoded `bluetoothd` `time` = 37-39 ms at `lat=4` vs 20 ms at `lat=0`). `BleHid.ino` now re-requests
+`15 ms, latency=0, timeout=2000 ms` 250 ms after `BTLEServer`'s override (capped at 3 tries per connection),
+and adds `i` / `C` serial telemetry/override commands. Keep the 4 %/pt drift in the verify policy until longer
+runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 
 ## How BleRemoteControl works
 

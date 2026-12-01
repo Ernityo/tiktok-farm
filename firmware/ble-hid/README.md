@@ -42,6 +42,8 @@ After flashing a firmware that changes the HID report map: on the iPhone, Settin
 | `w <n>` | scroll wheel -127..127 |
 | `t <ms>` | wait 0..5000 ms on the ESP32 |
 | `P <dBm>` | TX power -12..9 (3 dB steps) for advertising and the live connection, replies `#txpwr <dBm>` (not saved: back to -9 after a reboot) |
+| `C <min> <max> <lat> <to>` | request BLE connection parameters (intervals in 1.25 ms units, supervision timeout in 10 ms units), replies `#cparam_req ...` |
+| `i` | connection telemetry, replies `#info hdl=.. itvl=.. lat=.. to=.. upd=.. mtu=.. phy=.. txpwr=..` |
 | `F` | forget all bonds and advertise again, replies `#forgot` |
 | `p` | ping, replies `#pong ...` (below) |
 
