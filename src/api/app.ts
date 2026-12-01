@@ -11,7 +11,7 @@ import { discoverConnectedDevices } from '../devices/discovery.js';
 import { controlBackendOf, loadRegisteredDevices, mutateRegisteredDevices, saveRegisteredDevices, redactDevice, validatePhonePorts, PASSCODE_PATTERN, type RegisteredDevice } from '../devices/registry.js';
 import { imageMimeType, type PhoneBackend } from '../devices/phone.js';
 import { PhonePool, phoneRemote, type PhoneRemote } from '../devices/phone-pool.js';
-import { MIN_COREDEVICE_IOS_MAJOR, iosMajor } from '../devices/coredevice/hid-link.js';
+import { MIN_COREDEVICE_IOS_MAJOR, iosMajor } from '../devices/helper/device-helper-link.js';
 import { LastFrameStore, sharedLastFrameStore } from '../devices/eyes/last-frame.js';
 import { registerBenchScreenRoutes } from './bench-screens-routes.js';
 import type {

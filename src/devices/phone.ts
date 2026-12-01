@@ -218,7 +218,7 @@ export type PhoneBackend = 'wda' | 'coredevice' | 'ble';
 
 /**
  * Where a phone's images come from, for logs and traces: 'wda' (MJPEG frame, lossless PNG), 'dvt' (DVT PNG)
- * or 'helper' (PNG from the CoreDevice HID helper).
+ * or 'helper' (PNG from the device helper of a CoreDevice phone).
  */
 export type PhoneEyesKind = 'wda' | 'dvt' | 'helper';
 

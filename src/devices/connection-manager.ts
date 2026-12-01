@@ -38,7 +38,7 @@ export const BLE_READY_MESSAGE = 'Connected over USB; driven by the BLE HID mous
 /**
  * A phone that isn't on WDA: never launched, forwarded or health-checked
  * through WDA. CoreDevice phones are ready while plugged in (each control
- * process opens its own HID helper when it first touches the phone). BLE
+ * process opens its own device helper when it first touches the phone). BLE
  * phones too: USB carries their screen frames and app launches (devicectl),
  * the ESP32 mouse their touches.
  */

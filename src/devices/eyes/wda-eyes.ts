@@ -6,19 +6,18 @@
 // screenshot pixels, so a smaller stream frame is never returned. After a
 // failed or wrong-size frame the stream is left alone for 10 s (warned once).
 //
-// lossless(): a PNG over DVT when a DVT helper is used, else WDA /screenshot.
-// When `dvt` is not given, DVT is used in live runs if pymobiledevice3's
-// interpreter exists on this Mac, and never in unit tests (mock fetch). If a
-// DVT grab fails, that call falls back to WDA /screenshot.
-
-import { existsSync } from 'node:fs';
+// lossless(): WDA /screenshot (a PNG), the default. With `dvt` it is a DVT
+// PNG from the phone's device helper (eyes/helper-eyes.ts) instead; if a DVT
+// grab fails, that call falls back to WDA /screenshot. WDA /screenshot is the
+// default because it is the faster of the two on the XR (measured, see "Step 3
+// notes" in docs/hands-eyes-brain-plan.md) and needs no second connection to
+// the phone.
 
 import sharp from 'sharp';
 
-import { defaultPymobiledevice3Python } from '../dvt-capture.js';
 import type { Eyes } from '../phone.js';
 import type { WdaClient } from '../wda/wda-client.js';
-import { DvtEyes, type DvtEyesOptions } from './dvt-eyes.js';
+import { HelperEyes, type HelperEyesOptions } from './helper-eyes.js';
 
 /** What WdaEyes reads from (wdaFrameSources builds it on a WdaClient). */
 export interface WdaFrameSources {
@@ -40,20 +39,17 @@ export const STREAM_RETRY_AFTER_MS = 10_000;
 
 /** A ready lossless source (tests pass a fake). WdaEyes closes it. */
 export type LosslessSource = Pick<Eyes, 'lossless' | 'close'>;
-/** How to build the DVT helper (the udid comes from WdaEyes). */
-export type DvtSettings = Omit<DvtEyesOptions, 'udid'>;
+/** How to build the DVT eyes on the device helper (the udid comes from WdaEyes). */
+export type DvtSettings = Omit<HelperEyesOptions, 'udid'>;
 
 export interface WdaEyesOptions {
     udid: string;
     sources: WdaFrameSources;
     /**
-     * Lossless screenshots over DVT: true or settings start a helper, false
-     * uses WDA /screenshot. Not given: DVT when `live` and pymobiledevice3's
-     * interpreter is installed.
+     * Lossless screenshots over DVT: true or settings use the phone's device
+     * helper, false or not given uses WDA /screenshot.
      */
     dvt?: boolean | DvtSettings | LosslessSource;
-    /** True in a real run (real fetch), false under a unit-test mock. Only read when `dvt` is not given. */
-    live?: boolean;
     timeoutMs?: number;
     retryAfterMs?: number;
     now?: () => number;
@@ -88,9 +84,9 @@ export class WdaEyes implements Eyes {
         this.retryAfterMs = options.retryAfterMs ?? STREAM_RETRY_AFTER_MS;
         this.now = options.now ?? Date.now;
         this.warn = options.warn ?? ((message) => console.warn(`[capture] ${message}`));
-        const dvt = options.dvt ?? (options.live === true && existsSync(defaultPymobiledevice3Python()));
-        if (dvt === true) this.dvt = new DvtEyes({ udid: options.udid });
-        else if (dvt) this.dvt = isLosslessSource(dvt) ? dvt : new DvtEyes({ udid: options.udid, ...dvt });
+        const dvt = options.dvt ?? false;
+        if (dvt === true) this.dvt = new HelperEyes({ udid: options.udid });
+        else if (dvt) this.dvt = isLosslessSource(dvt) ? dvt : new HelperEyes({ udid: options.udid, ...dvt });
     }
 
     /** True when lossless screenshots go through DVT first. */
@@ -121,7 +117,7 @@ export class WdaEyes implements Eyes {
         return png;
     }
 
-    /** Stops the DVT helper, if any. */
+    /** Gives the DVT eyes' helper back, if any. */
     async close(): Promise<void> {
         await this.dvt?.close();
     }

@@ -418,7 +418,7 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             mjpegUrl: `http://127.0.0.1:${session.mjpegLocalPort}`,
         });
         const hands = new WdaHands(client, udid);
-        const eyes = withLastFrame(new WdaEyes({ udid, sources: wdaFrameSources(client), live: true }), udid);
+        const eyes = withLastFrame(new WdaEyes({ udid, sources: wdaFrameSources(client) }), udid);
         const touch: PhoneTouch = { udid, perform: (actions) => hands.perform(actions) };
         const tiktokBundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
         // Relaunch TikTok from cold and leave it open afterwards (no reset, as the Appium check did).

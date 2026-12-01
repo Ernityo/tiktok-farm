@@ -1,12 +1,12 @@
 // Hands of an iOS 27+ phone driven over the USB cable through CoreDevice,
-// without WebDriverAgent: pointer actions become HID helper touch timelines
+// without WebDriverAgent: pointer actions become device helper touch timelines
 // (120 Hz samples with jitter), buttons and lock state go through the helper
-// (coredevice/hid-link.ts), apps through devicectl (apps/devicectl.ts).
+// (helper/device-helper-link.ts), apps through devicectl (apps/devicectl.ts).
 // Gesture planning is not here (gestures.ts, humanize.ts).
 
 import { DevicectlApps, type DevicectlRunner } from '../apps/devicectl.js';
 import { openDevicectlAppSession } from '../apps/devicectl-app-session.js';
-import { pointToHid, type HidFrame, type HidLinkHandle } from '../coredevice/hid-link.js';
+import { iosMajor, MIN_COREDEVICE_IOS_MAJOR, pointToHid, type DeviceHelperHandle, type HidFrame } from '../helper/device-helper-link.js';
 import type { PointerAction, Random } from '../humanize.js';
 import {
     RemoteDeviceError,
@@ -35,7 +35,7 @@ export const TOUCH_SAMPLE_PERIOD_MS = 1000 / 120;
 export const TOUCH_SAMPLE_JITTER_SD_MS = 0.5;
 /** No sample moves further than this from the grid. */
 export const TOUCH_SAMPLE_JITTER_MAX_MS = 1.5;
-/** What the helper accepts (hid_helper.py MAX_FRAMES / MAX_TIMELINE_MS). */
+/** What the helper accepts (device_helper.py MAX_FRAMES / MAX_TIMELINE_MS). */
 const MAX_FRAMES = 10_000;
 const MAX_TIMELINE_MS = 60_000;
 
@@ -171,10 +171,13 @@ function idleDurationMs(actions: readonly PointerAction[]): number {
 /** How long the side button is held to lock (a ~0.4 s hold would open Siri). */
 const LOCK_PRESS_MS = 120;
 
+/** The part of the device helper link the hands use. */
+export type HandsLink = Pick<DeviceHelperHandle, 'touch' | 'button' | 'lockState' | 'info'>;
+
 export interface CoreDeviceHandsOptions {
     udid: string;
-    /** The HID helper link (shared with the phone's eyes until the helpers are merged). */
-    link: HidLinkHandle;
+    /** The device helper link (the phone's eyes use the same one). */
+    link: HandsLink;
     /** Apps over devicectl. Default: a DevicectlApps built from `devicectl`. */
     apps?: DevicectlApps;
     /** Tests: a fake devicectl runner (then there is no DVT kill fallback). */
@@ -188,7 +191,7 @@ export class CoreDeviceHands implements Hands {
     readonly can = { buttons: true, lockState: true, unlock: true };
     readonly limits = {};
     readonly udid: string;
-    readonly link: HidLinkHandle;
+    readonly link: HandsLink;
     readonly apps: DevicectlApps;
     private readonly sampling: TouchSampling;
     private readonly sleep: (ms: number) => Promise<void>;
@@ -205,7 +208,12 @@ export class CoreDeviceHands implements Hands {
     /** Points and scale from the phone's display info (portrait). No status bar size: CoreDevice doesn't report one. */
     async screenInfo(options: { force?: boolean } = {}): Promise<ScreenInfo> {
         if (this.cachedScreenInfo && !options.force) return this.cachedScreenInfo;
-        const { display } = await this.link.info();
+        const { display, productVersion } = await this.link.info();
+        const major = iosMajor(productVersion);
+        if (major === undefined || major < MIN_COREDEVICE_IOS_MAJOR) {
+            // Touch without a media stream is only verified from iOS 27 (and the stream would set isCaptured).
+            throw new RemoteDeviceError(`CoreDevice control needs iOS ${MIN_COREDEVICE_IOS_MAJOR}+, phone ${this.udid} runs ${productVersion ?? 'an unknown version'}`);
+        }
         const [width, height] = display?.pointSize ?? [];
         const scale = display?.pointScale;
         if (!(width! > 0) || !(height! > 0) || !(scale! > 0)) {

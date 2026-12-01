@@ -43,7 +43,7 @@ function workerWdaUrls(registered: RegisteredDevice): { wdaUrl: string; mjpegUrl
 /**
  * What a plugin task gets to drive the phone in the worker (DeviceAutomation in plugin.ts): a small,
  * stable set of calls built on a Phone, whatever drives it. The phone is opened on first use (openPhone);
- * close() releases it (a CoreDevice phone's HID helper) once the task is over.
+ * close() releases it (a phone's device helper) once the task is over.
  */
 export function deviceAutomation(
     registered: RegisteredDevice, passcode: string | undefined,

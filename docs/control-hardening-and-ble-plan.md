@@ -2,8 +2,11 @@
 
 > Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
 > (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
-> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
-> `docs/architecture.md`.
+> factory) were replaced by `Phone`, hands and eyes, and files moved. `dvt-capture.ts`, `DvtScreenCapture`,
+> `dvt/dvt_screenshot.py` and `dvt/dvt_kill.py` are now the one device helper
+> (`src/devices/helper/device_helper.py`) and `HelperEyes`. Point 1.2 below was undone for the default: a WDA
+> phone's lossless screenshot is WDA `/screenshot` again, because it is faster (see "Step 3 notes" in
+> `docs/hands-eyes-brain-plan.md`). See "Hands, eyes, brain" in `docs/architecture.md`.
 
 This plan covers two parallel tracks inside `tiktok-farm` so you can run **hardened WDA** on existing phones and **BLE HID (ESP32)** side-by-side on a test phone using the same flows, dashboard, and device registry.
 

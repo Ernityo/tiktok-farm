@@ -8,10 +8,10 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
+import { leaseDeviceHelper } from '../helper/shared-helper.js';
 import { AppState, RemoteDeviceError } from '../phone.js';
 
 export interface DevicectlCommand {
@@ -203,21 +203,21 @@ export function withRsdRecovery(run: DevicectlRunner, restart: () => Promise<voi
 /** Kills a running app by bundle id another way (DVT process control); resolves true when it was running. */
 export type AppKiller = (udid: string, bundleId: string) => Promise<boolean>;
 
-/** The DVT fallback: src/devices/dvt/dvt_kill.py through pymobiledevice3's Python (native tunnel, not CoreDeviceService). */
-export const dvtKillApp: AppKiller = (udid, bundleId) => new Promise((resolve, reject) => {
-    const python = process.env.PYMOBILEDEVICE3_PYTHON ?? path.join(homedir(), '.local/share/uv/tools/pymobiledevice3/bin/python');
-    const script = fileURLToPath(new URL('../dvt/dvt_kill.py', import.meta.url));
-    execFile(python, ['-I', script, '--udid', udid, '--bundle', bundleId], { timeout: 45_000 }, (error, stdout, stderr) => {
-        const line = stdout.trim().split('\n').at(-1) ?? '';
-        try {
-            const result = JSON.parse(line) as { pid?: number; running?: boolean };
-            if (result.running) reject(new Error(`DVT kill: ${bundleId} is still running`));
-            else resolve(Boolean(result.pid));
-        } catch {
-            reject(new Error(`DVT kill failed: ${(stderr || error?.message || line).trim().slice(-300)}`));
-        }
-    });
-});
+/**
+ * The DVT fallback: the `kill` command of the phone's device helper (helper/device_helper.py; native tunnel,
+ * not CoreDeviceService). It uses the helper this process already runs for the phone, or starts one for the kill.
+ */
+export const dvtKillApp: AppKiller = async (udid, bundleId) => {
+    const lease = leaseDeviceHelper(udid);
+    try {
+        return (await lease.link.kill(bundleId)).pid > 0;
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(/^DVT kill: /.test(message) ? message : `DVT kill failed: ${message.slice(-300)}`);
+    } finally {
+        await lease.release();
+    }
+};
 
 /** How long terminateApp gives devicectl before it falls back to the DVT kill. */
 export const TERMINATE_DEVICECTL_MS = 25_000;

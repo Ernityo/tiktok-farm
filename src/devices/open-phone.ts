@@ -9,11 +9,15 @@
 //   answering there must be the one wda-service launched on this phone
 //   (verify-wda.ts). The MJPEG stream settings of a run belong to the app
 //   session the hands open (wda/stream-settings.ts).
-// - 'coredevice': one HID helper per phone and process, shared. Every Phone
-//   holds a lease on it; the helper stops when the last lease is closed.
+// - 'coredevice': the phone's device helper serves hands and eyes. Every
+//   Phone holds a lease on it; the helper stops when the last lease is closed.
 // - 'ble': the ESP32 mouse, built from the entry's BLE fields. DVT frames for
-//   the brain, private pointer frames for the hands, and a lock screen helper
-//   that is open only for an unlock or a lock.
+//   the brain, private pointer frames for the hands, and lock screen hands
+//   that are open only for an unlock or a lock: all three on the phone's one
+//   device helper.
+//
+// A phone has one device helper process per Node process
+// (helper/shared-helper.ts), whatever asks for it.
 //
 // phone.close() releases all of it and may be called twice.
 //
@@ -25,13 +29,13 @@ import sharp from 'sharp';
 import type { DevicectlRunner } from './apps/devicectl.js';
 import { BleHands, screenInfoFromPixels, type BleHandsOptions } from './ble/ble-hands.js';
 import { coordinatesForProfile } from './coordinates.js';
-import { RestartingHidLink, type HidLinkHandle } from './coredevice/hid-link.js';
-import { DvtEyes } from './eyes/dvt-eyes.js';
 import { HelperEyes } from './eyes/helper-eyes.js';
 import { wdaFrameSources, WdaEyes, type WdaEyesOptions } from './eyes/wda-eyes.js';
 import { withLastFrame } from './eyes/with-last-frame.js';
 import { CoreDeviceHands, type TouchSampling } from './hands/coredevice-hands.js';
 import { WdaHands } from './hands/wda-hands.js';
+import type { DeviceHelperHandle } from './helper/device-helper-link.js';
+import { leaseDeviceHelper, type HelperLease } from './helper/shared-helper.js';
 import type { LastFrameStore } from './eyes/last-frame.js';
 import { RemoteDeviceError, type Eyes, type Hands, type Phone, type PhoneBackend, type PhoneEyesKind, type ScreenInfo } from './phone.js';
 import { controlBackendOf, eyesOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
@@ -55,7 +59,7 @@ export interface OpenPhoneOptions {
         mjpegUrl?: string;
         /** The identity check, run before anything reaches the phone. Default: verifyWdaTarget. */
         verify?: (udid: string, wdaUrl: string) => Promise<void>;
-        /** Tests: a fake WDA. With one, lossless images never start a DVT helper (unless `dvt` says so). */
+        /** Tests: a fake WDA. */
         fetchImpl?: typeof fetch;
         timeoutMs?: number;
         /** The lossless source of WdaEyes (see eyes/wda-eyes.ts). */
@@ -72,8 +76,8 @@ export interface OpenPhoneOptions {
     };
     /** CoreDevice phones only. Read when the phone's shared helper is built; a later open of the same phone reuses that one. */
     coreDevice?: {
-        /** Tests: the helper link. Default: a RestartingHidLink. */
-        link?: () => HidLinkHandle;
+        /** Tests: the helper link. Default: the phone's shared device helper. */
+        link?: () => DeviceHelperHandle;
         /** Tests: a fake devicectl runner. */
         devicectl?: DevicectlRunner;
         sampling?: TouchSampling;
@@ -157,12 +161,11 @@ export async function openWdaPhone(device: RegisteredDevice, options: OpenPhoneO
     const hands = new WdaHands(client, udid, streamMode === 'app' ? stream : undefined);
     const dvtSettings = typeof wda.dvt === 'object' && !('lossless' in wda.dvt) ? wda.dvt : {};
     const eyes = withLastFrame(eyesKind === 'dvt'
-        ? new DvtEyes({ udid, ...dvtSettings })
+        ? new HelperEyes({ udid, ...dvtSettings })
         : new WdaEyes({
             udid,
             sources: wdaFrameSources(client),
             dvt: wda.dvt,
-            live: fetchImpl === fetch,
         }), udid, options.lastFrames);
     const release = async (): Promise<void> => {
         // Still set when an app session was never closed, or with stream 'now'.
@@ -182,13 +185,14 @@ export async function openWdaPhone(device: RegisteredDevice, options: OpenPhoneO
 // ---- CoreDevice ----
 
 interface SharedCoreDevice {
-    link: HidLinkHandle;
+    /** This process's lease on the phone's device helper, held while a Phone is open. */
+    helper: HelperLease;
     hands: CoreDeviceHands;
     eyes: Eyes;
     leases: number;
 }
 
-/** One HID helper per phone and process: it serves touches and screenshots one command at a time. */
+/** One hands and eyes pair per phone and process, on the phone's device helper (touches and screenshots, one command at a time). */
 const sharedCoreDevice = new Map<string, SharedCoreDevice>();
 
 /** Tests: how many open Phones hold the shared CoreDevice helper of `udid` (0 when there is none). */
@@ -201,15 +205,16 @@ export async function openCoreDevicePhone(device: RegisteredDevice, options: Ope
     let shared = sharedCoreDevice.get(udid);
     if (!shared) {
         const settings = options.coreDevice ?? {};
-        const link = settings.link?.() ?? new RestartingHidLink({ udid });
+        const helper = leaseDeviceHelper(udid, settings.link);
+        const link = helper.link;
         const hands = new CoreDeviceHands({
             udid, link,
             ...(settings.devicectl ? { devicectl: settings.devicectl } : {}),
             ...(settings.sampling ? { sampling: settings.sampling } : {}),
             ...(settings.sleep ? { sleep: settings.sleep } : {}),
         });
-        const screenshot = (): Promise<Buffer> => link.screenshot().catch((error: unknown) => { throw asRemoteError(error); });
-        shared = { link, hands, eyes: withLastFrame(new HelperEyes({ screenshot }), udid, options.lastFrames), leases: 0 };
+        const screenshot: DeviceHelperHandle['screenshot'] = (service) => link.screenshot(service).catch((error: unknown) => { throw asRemoteError(error); });
+        shared = { helper, hands, eyes: withLastFrame(new HelperEyes({ udid, link: { screenshot } }), udid, options.lastFrames), leases: 0 };
         sharedCoreDevice.set(udid, shared);
     }
     const entry = shared;
@@ -217,8 +222,8 @@ export async function openCoreDevicePhone(device: RegisteredDevice, options: Ope
     const release = async (): Promise<void> => {
         entry.leases -= 1;
         if (entry.leases > 0) return;
-        entry.link.close();
         if (sharedCoreDevice.get(udid) === entry) sharedCoreDevice.delete(udid);
+        await entry.helper.release();
     };
     try {
         // Asked from the helper once per helper: the hands keep the answer.
@@ -236,8 +241,8 @@ export async function openBlePhone(device: RegisteredDevice, options: OpenPhoneO
     const { udid } = device;
     const { eyes: givenEyes, screen: givenScreen, ...handsOptions } = options.ble ?? {};
     // The brain's frames (DVT). The hands build their own pointer frames (CoreDevice capture) and their
-    // lock screen helper (coredevice/lock-screen-helper.ts).
-    const eyes = givenEyes ?? withLastFrame(new DvtEyes({ udid, service: 'dvt' }), udid, options.lastFrames);
+    // lock screen helper (helper/lock-screen-helper.ts). All three use the phone's one device helper.
+    const eyes = givenEyes ?? withLastFrame(new HelperEyes({ udid, service: 'dvt' }), udid, options.lastFrames);
     let hands: BleHands | undefined;
     const release = async (): Promise<void> => {
         await hands?.close();

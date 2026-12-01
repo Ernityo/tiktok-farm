@@ -98,7 +98,7 @@ test('a phone\'s eyes are what is measured, and describeImage reads a real image
     const jpg = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#000' } }).jpeg().toBuffer();
     const asked: string[] = [];
     // The eyes of a CoreDevice phone: the helper link's screenshot.
-    const eyes = new HelperEyes({ screenshot: async () => { asked.push('helper'); return png; } });
+    const eyes = new HelperEyes({ udid: 'udid-se3', link: { screenshot: async () => { asked.push('helper'); return png; } } });
     const [report] = await measureEyes(eyes, { count: 2, warmup: 1, methods: ['lossless'] });
     assert.deepEqual(report!.image, { format: 'png', width: 4, height: 6 });
     assert.deepEqual(asked, ['helper', 'helper', 'helper']);

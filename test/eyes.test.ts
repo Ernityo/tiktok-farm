@@ -3,10 +3,10 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import type { DvtCaptureHandle } from '../src/devices/dvt-capture.js';
-import { DvtEyes } from '../src/devices/eyes/dvt-eyes.js';
 import { HelperEyes } from '../src/devices/eyes/helper-eyes.js';
 import { wdaFrameSources, WdaEyes, type WdaFrameSources } from '../src/devices/eyes/wda-eyes.js';
+import type { DeviceHelperHandle } from '../src/devices/helper/device-helper-link.js';
+import type { HelperLease } from '../src/devices/helper/shared-helper.js';
 import { openWdaPhone } from '../src/devices/open-phone.js';
 import { imageExtension, imageMimeType } from '../src/devices/phone.js';
 import type { RegisteredDevice } from '../src/devices/registry.js';
@@ -39,8 +39,8 @@ async function fakeWda(stream: { frame?: Buffer; fail?: boolean }) {
         throw new Error(`unexpected ${url}`);
     }) as typeof fetch;
     const client = new WdaClient({ wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', fetchImpl });
-    // What openPhone builds for a WDA phone (live: false, so no DVT helper is started under a mock fetch).
-    const eyes = new WdaEyes({ udid: 'udid-1', sources: wdaFrameSources(client), live: false });
+    // What openPhone builds for a WDA phone (lossless is WDA /screenshot; no device helper is used).
+    const eyes = new WdaEyes({ udid: 'udid-1', sources: wdaFrameSources(client) });
     return { eyes, sources: wdaFrameSources(client), calls, screenshot, fetchImpl };
 }
 
@@ -167,85 +167,76 @@ test('WdaEyes falls back to WDA /screenshot for one call when the DVT grab fails
     assert.match(warnings[0]!, /DVT screenshot failed: tunnel down; using \/screenshot/);
 });
 
-test('WdaEyes picks DVT only when asked or in a live run; a unit-test fetch never starts a helper', async () => {
+test('WdaEyes takes lossless images from WDA /screenshot unless DVT is asked for', async () => {
     const sources: WdaFrameSources = { getStreamFrame: async () => Buffer.alloc(0), getScreenshot: async () => Buffer.alloc(0) };
-    assert.equal(new WdaEyes({ udid: 'udid-1', sources }).usesDvt, false, 'not live: WDA /screenshot');
-    assert.equal(new WdaEyes({ udid: 'udid-1', sources, live: false }).usesDvt, false);
-    assert.equal(new WdaEyes({ udid: 'udid-1', sources, live: true, dvt: false }).usesDvt, false, 'an explicit false wins');
-    assert.equal(new WdaEyes({ udid: 'udid-1', sources, dvt: true }).usesDvt, true, 'an explicit true wins (nothing starts before the first grab)');
-    const saved = process.env.PYMOBILEDEVICE3_PYTHON;
-    try {
-        process.env.PYMOBILEDEVICE3_PYTHON = '/nonexistent/python';
-        assert.equal(new WdaEyes({ udid: 'udid-1', sources, live: true }).usesDvt, false, 'live, no pymobiledevice3');
-        process.env.PYMOBILEDEVICE3_PYTHON = process.execPath;
-        assert.equal(new WdaEyes({ udid: 'udid-1', sources, live: true }).usesDvt, true, 'live, pymobiledevice3 installed');
-    } finally {
-        if (saved === undefined) delete process.env.PYMOBILEDEVICE3_PYTHON;
-        else process.env.PYMOBILEDEVICE3_PYTHON = saved;
-    }
+    assert.equal(new WdaEyes({ udid: 'udid-1', sources }).usesDvt, false, 'the default: WDA /screenshot');
+    assert.equal(new WdaEyes({ udid: 'udid-1', sources, dvt: false }).usesDvt, false);
+    assert.equal(new WdaEyes({ udid: 'udid-1', sources, dvt: true }).usesDvt, true, 'asked for (no helper starts before the first grab)');
+    assert.equal(new WdaEyes({ udid: 'udid-1', sources, dvt: { service: 'dvt' } }).usesDvt, true);
 });
 
-function fakeHandle(image: Buffer, counts: { grab: number; close: number }): DvtCaptureHandle {
-    return { grab: async () => { counts.grab += 1; return image; }, close: () => { counts.close += 1; } };
+/** A lease on a fake helper link that serves `image` (counts.grab) and counts the leases given back (counts.close). */
+function fakeLease(image: Buffer, counts: { grab: number; close: number }, asked: string[] = []) {
+    const leased: string[] = [];
+    const link = {
+        screenshot: async (service?: string) => { counts.grab += 1; asked.push(service ?? 'dvt'); return image; },
+    } as unknown as DeviceHelperHandle;
+    const lease = (udid: string): HelperLease => {
+        leased.push(udid);
+        return { link, release: async () => { counts.close += 1; } };
+    };
+    return { lease, leased };
 }
 
-test('DvtEyes: frame and lossless are DVT PNGs from one lazily started helper, closed with the eyes', async () => {
+test('HelperEyes: frame and lossless are the helper\'s screenshots of its service; the lease is taken at the first grab and given back by close', async () => {
     const dvtPng = await png();
     const counts = { grab: 0, close: 0 };
-    const started: unknown[] = [];
-    const eyes = new DvtEyes({
-        udid: 'udid-ble',
-        service: 'coredevice',
-        start: async (options) => { started.push(options); return fakeHandle(dvtPng, counts); },
-    });
-    assert.equal(started.length, 0, 'nothing starts before the first grab');
+    const asked: string[] = [];
+    const { lease, leased } = fakeLease(dvtPng, counts, asked);
+    const eyes = new HelperEyes({ udid: 'udid-ble', service: 'coredevice', lease });
+    assert.equal(leased.length, 0, 'no lease before the first grab');
     assert.deepEqual(await eyes.frame(), dvtPng);
     assert.deepEqual(await eyes.lossless(), dvtPng);
-    assert.deepEqual(started, [{ udid: 'udid-ble', service: 'coredevice' }], 'the service option reaches the helper');
+    assert.deepEqual(leased, ['udid-ble'], 'one lease for both grabs');
+    assert.deepEqual(asked, ['coredevice', 'coredevice'], 'the service option reaches the helper');
+    await eyes.close();
     await eyes.close();
     assert.deepEqual(counts, { grab: 2, close: 1 });
     await assert.rejects(() => eyes.frame(), /closed/);
+    assert.equal(new HelperEyes({ udid: 'udid-1', lease }).service, 'dvt', 'DVT is the default service');
 });
 
-test('DvtEyes shares one start between concurrent grabs and restarts once after a grab failure', async () => {
+test('HelperEyes asks once more after a failed grab, on the same lease', async () => {
     const dvtPng = await png();
-    let starts = 0;
-    let closes = 0;
-    let failOnce = true;
-    const eyes = new DvtEyes({
-        udid: 'udid-1',
-        start: async () => {
-            starts += 1;
-            const instance = starts;
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            return {
-                grab: async () => {
-                    if (instance === 1 && failOnce) {
-                        failOnce = false;
-                        throw new Error('DVT helper exited');
-                    }
-                    return dvtPng;
-                },
-                close: () => { closes += 1; },
-            };
+    let grabs = 0;
+    let leases = 0;
+    let broken = false;
+    const link = {
+        screenshot: async () => {
+            grabs += 1;
+            if (grabs === 1 || broken) throw new Error('Device helper exited (1)');
+            return dvtPng;
         },
-    });
-    // Two concurrent grabs share one start; the first one fails and triggers one restart.
+    } as unknown as DeviceHelperHandle;
+    const eyes = new HelperEyes({ udid: 'udid-1', lease: () => { leases += 1; return { link, release: async () => undefined }; } });
+    // Two grabs at the same time share the lease; the first one fails and is asked again.
     const [a, b] = await Promise.all([eyes.frame(), eyes.lossless()]);
     assert.deepEqual(a, dvtPng);
     assert.deepEqual(b, dvtPng);
-    assert.equal(starts, 2);
-    assert.equal(closes, 1);
+    assert.equal(grabs, 3);
+    assert.equal(leases, 1);
+    broken = true;
+    await assert.rejects(() => eyes.frame(), /Device helper exited/);
+    assert.equal(grabs, 5, 'one more try, then the error');
     await eyes.close();
-    assert.equal(closes, 2);
 });
 
-test('HelperEyes: both calls are the helper link\'s screenshot, and closing leaves the link alone', async () => {
+test('HelperEyes on a link someone else owns: both calls are that link\'s screenshot, and closing leaves the link alone', async () => {
     const image = await png();
     let shots = 0;
     let closed = 0;
     const link = { screenshot: async () => { shots += 1; return image; }, close: () => { closed += 1; } };
-    const eyes = new HelperEyes(link);
+    const eyes = new HelperEyes({ udid: 'udid-se3', link, lease: () => { throw new Error('no lease is taken with a given link'); } });
     assert.deepEqual(await eyes.frame(), image);
     assert.deepEqual(await eyes.lossless(), image);
     await eyes.close();
@@ -265,7 +256,7 @@ test('a WDA phone with eyes "dvt" (or the old captureSource) takes every image o
             lastFrames: null,
             wda: {
                 wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', verify: noCheck,
-                dvt: { start: async () => fakeHandle(dvtPng, counts) },
+                dvt: { lease: fakeLease(dvtPng, counts).lease },
                 fetchImpl: (async (url: string) => {
                     asked.push(url);
                     if (url === 'http://wda.test/wda/screen') return Response.json({ value: { screenSize: { width: 30, height: 60 }, scale: 2 } });
@@ -283,7 +274,7 @@ test('a WDA phone with eyes "dvt" (or the old captureSource) takes every image o
     }
 });
 
-test('a WDA phone with eyes "wda": lossless is WDA /screenshot under a mock fetch, DVT when asked', async () => {
+test('a WDA phone with eyes "wda": lossless is WDA /screenshot, DVT when asked', async () => {
     const { calls, screenshot, fetchImpl } = await fakeWda({ frame: await jpeg() });
     const wda = { wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', verify: noCheck, stream: 'off' as const, fetchImpl };
     const phone = await openWdaPhone(WDA_PHONE, { lastFrames: null, wda });
@@ -295,7 +286,7 @@ test('a WDA phone with eyes "wda": lossless is WDA /screenshot under a mock fetc
 
     const dvtPng = await png();
     const counts = { grab: 0, close: 0 };
-    const withDvt = await openWdaPhone(WDA_PHONE, { lastFrames: null, wda: { ...wda, dvt: { start: async () => fakeHandle(dvtPng, counts) } } });
+    const withDvt = await openWdaPhone(WDA_PHONE, { lastFrames: null, wda: { ...wda, dvt: { lease: fakeLease(dvtPng, counts).lease } } });
     assert.deepEqual(await withDvt.eyes.lossless(), dvtPng);
     await withDvt.close();
     assert.deepEqual(counts, { grab: 1, close: 1 });

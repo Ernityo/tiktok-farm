@@ -757,3 +757,119 @@ The three phones are unlocked on the Home screen (one frame of each was looked a
 `passcodeRequired: false` on each and lists no Farm Bench process; Settings is closed. No helper process is
 left on the Mac. devicectl lists Instagram and Facebook processes in the background on the three phones; none
 was opened in this check (the `instagram` and `facebook` bench scenarios run inside Farm Bench).
+
+## Step 3 check (2026-12-01)
+
+Step 3 is the one device helper per phone (see "Step 3 notes" in
+[hands-eyes-brain-plan.md](hands-eyes-brain-plan.md)). `npm run check` was green before the runs and after
+the last change (813 tests). The code was the working tree on top of `86f83bf` (the bench reports say
+`86f83bf`). Only Farm Bench, the Home screen, the lock screen and Settings were used. `wda-service` was
+already running and was not touched. The "before" numbers were taken the same hour with the old code, in a
+git worktree of `86f83bf`.
+
+| Phone | `eyes:check` (50 grabs, median ms) before → after | Helper processes in a session / after | Bench (`--app tiktok --videos 6`) | Unlock by the session | Other |
+| --- | --- | --- | --- | --- | --- |
+| XR (WDA) | frame 45 → 45 (jpg); lossless 380 (DVT) → 244 (WDA `/screenshot`) | 0 / 0 | **PASS**, no regression | not run (no passcode) | |
+| SE3 (CoreDevice) | frame 275 → 234; lossless 273 → 234 (png) | 1 / 0 | FAIL on the two known checks only | `connectApp` on Settings from locked: 8.3 s | kill of Farm Bench over the helper: 533 ms |
+| 11 Pro Max (BLE) | frame 1007 → 955; lossless 1007 → 974 (png) | 1 / 0 (2, and a third for each lock question, before) | FAIL on the known BLE checks only | `connectApp` on Settings from locked: 8.7 s | pointer frames 11 of 11 |
+
+### Screen capture
+
+`npm run eyes:check -- --udid <udid> --count 50`, Home screen, phone unlocked.
+
+| Phone | Code | Method | Median (ms) | p90 (ms) | Worst (ms) | Format | Pixels | Median size (KB) | Warm-up grabs (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| XR | old `86f83bf` | frame | 45 | 48 | 50 | jpg | 828x1792 | 219 | 963, 109 |
+| XR | old `86f83bf` | lossless | 380 | 396 | 450 | png | 828x1792 | 2754 | 426, 400 |
+| XR | step 3 | frame | 45 | 47 | 48 | jpg | 828x1792 | 219 | 262, 93 |
+| XR | step 3 | lossless | 244 | 252 | 257 | png | 828x1792 | 1143 | 237, 255 |
+| SE3 | old `86f83bf` | frame | 275 | 280 | 284 | png | 750x1334 | 2142 | 324, 302 |
+| SE3 | old `86f83bf` | lossless | 273 | 278 | 282 | png | 750x1334 | 2142 | 270, 269 |
+| SE3 | step 3 | frame | 234 | 238 | 243 | png | 750x1334 | 2142 | 337, 244 |
+| SE3 | step 3 | lossless | 234 | 239 | 243 | png | 750x1334 | 2142 | 229, 236 |
+| 11 Pro Max | old `86f83bf` | frame | 1007 | 1072 | 1077 | png | 1242x2688 | 7038 | 1039, 1034 |
+| 11 Pro Max | old `86f83bf` | lossless | 1007 | 1064 | 1075 | png | 1242x2688 | 7038 | 966, 968 |
+| 11 Pro Max | step 3 | frame | 955 | 1002 | 1307 | png | 1242x2688 | 7038 | 932, 942 |
+| 11 Pro Max | step 3 | lossless | 974 | 1022 | 1036 | png | 1242x2688 | 7038 | 956, 957 |
+
+The XR's lossless image is a different source now (WDA `/screenshot`, 8-bit, 1143 KB; before DVT, 16-bit,
+2754 KB). DVT on the XR through the new helper, 30 grabs, two runs: 376 and 373 ms. WDA `/screenshot` the same
+way: 236 and 247 ms. Where the time goes on each phone is in "Step 3 notes".
+
+Files: `.bench-runs/eyes-check/{xr,se3,11pm}-2026-12-01-step3.json` and
+`...-step3-before-86f83bf.json` (not in git).
+
+### Helper processes
+
+`ps` was looked at while a session ran and after it ended.
+
+- XR: no helper process during `eyes:check` or after (the old code ran one `dvt_screenshot.py`).
+- SE3: one `device_helper.py` for the phone during `eyes:check`, during the kill check and during the session;
+  none after each.
+- 11 Pro Max: during the whole bench run `ps` was sampled every 2 s: 123 samples with exactly one
+  `device_helper.py`, 31 with none (before the session and after it), none with two. One during
+  `ble:cursor-check`, one during the lock and the session; none after each.
+
+### Bench
+
+XR, `--backend wda`: **PASS**, no regression against the saved `tiktok/wda` baseline. Run folder
+`.bench-runs/2026-12-01T13-07-04-687/`. 15 gestures, all from the farm; taps in their button and swipes that
+paged, all; typed text exact 1/1 (22 taps, 0 slips; the keyboard was read from WDA `/screenshot`); decisions
+6/6; planned actions 3/3; capture p90 112 ms; action time beyond the touch p90 361 ms; drawings hidden yes
+(0 of 41 regions, 50 captures); offline suite all passed.
+
+SE3, `--backend coredevice`: **FAIL** on contact radius (3335 pt) and radius tolerance (0), the two known
+checks. Swipe speed passed this time (median 1.07 pt/ms). Run folder `.bench-runs/2026-12-01T13-10-15-999/`.
+12 gestures, all from the farm; taps and swipes all; decisions 6/6; planned actions all done; capture p90
+166 ms (180 to 196 ms in the earlier checks); the stale frame after a swipe was grabbed in 137 to 169 ms
+(163 to 197 ms before); action time beyond the touch p90 5 ms (42 ms for the first gesture, which opens the
+touch service); drawings hidden yes (0 of 47 regions).
+
+11 Pro Max, `--backend ble`: **FAIL**. Run folder `.bench-runs/2026-12-01T13-17-55-525/`. Failed checks: radius
+tolerance, predicted touches on swipes (0%), mice connected (1), hover events (819), accessibility tree reads
+(42), action latency (p90 9.9 s), drawings hidden (4 of 43 regions). The same list as in the step 7 check.
+Typed text exact 1/1 (22 taps, 0 slips); decisions 6/6; planned actions 3/3; taps in their button and swipes
+that paged, all; capture p90 1167 ms. The scorer matched 13 of 15 gestures to the farm (the known
+`touch-match.ts` clock problem). Log lines: four "still 2.4 to 3.8 pt off after 3 corrections", one
+"ble: recovering (no #ok reply)", and "comment failed: ... found no send button" (also on the XR).
+
+### Unlock, lock, kill, pointer frames
+
+- SE3: `phone.lock()` 0.57 s, locked after. `connectApp(device, 'com.apple.Preferences', { launch: false })`
+  from the locked phone: 8.3 s, unlocked, Settings alive, a frame came back. The helper then had `touch`,
+  `buttons`, `lockstate` and `dvt` open. Settings was closed after.
+- 11 Pro Max: `phone.lock()` 0.85 s, locked after; the helper had `dvt` only open after it. `connectApp` on
+  Settings from the locked phone: 8.7 s, unlocked, Settings alive, a frame came back, `can` is
+  `{ buttons: false, lockState: true, unlock: true }`. The helper had `dvt` only open after the unlock.
+  Settings was closed after.
+- 11 Pro Max, what the lock screen services leave visible, on the Home screen: DVT frames before, with `touch`
+  and `lockstate` open, right after they were closed, 5 s and 15 s after are the same picture (the clock
+  changed by a minute in the last two). The helper process had 2 sockets before, 4 with them open, 2 after.
+  Opening `buttons` without a press shows the red-ring pointer 3 s later; it is gone 15 s later. Details in
+  "Step 3 notes".
+- SE3, the kill command: Farm Bench was launched and in front (`appState` 4). `dvtKillApp` (the helper's
+  `kill`, in the process that had the phone open): true in 533 ms; `appState` 1 after. A second kill: false
+  in 16 ms. The helper had `dvt` only open.
+- 11 Pro Max, `npm run ble:cursor-check` with the arguments of the step 2 check (moves only): 11 of 11 frames
+  showed the pointer (confidence 1.00 each). The first frame took 1811 ms (it starts the helper and opens the
+  capture service). Drift after a move 4.2 to 23.0 pt, after the correction 3.9 to 8.6 pt.
+
+### Not checked in step 3
+
+- The DVT kill as the fallback inside `terminateApp` (devicectl did not fail). Only the direct call, on the SE3.
+- `eyes: "dvt"` on the XR through `devices.json` (the file was not edited). The same eyes were measured with
+  the `wda.dvt` option.
+- The MCP tools, the dashboard and the scripts that run in the real apps.
+- `ble:calibrate` and `ble:gain-probe` (they take their frames from the same `HelperEyes` as `ble:cursor-check`).
+- A phone below iOS 27 with CoreDevice hands (unit test only).
+
+### State left
+
+The three phones are unlocked on the Home screen (one frame of each was looked at). devicectl says
+`passcodeRequired: false` on each and lists no Farm Bench process; Settings is closed. No helper process is
+left on the Mac.
+
+As in the earlier checks, background processes came back after a confirmed close: about ten minutes after
+the runs each of the three phones listed a Farm Bench and a Settings process with neighbouring process ids,
+with the Home screen in front (Settings was never opened on the XR in this check). They were closed again
+(`terminateApp` true for each), and 45 s later no phone listed one. Why they come back is still not known.

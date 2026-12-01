@@ -2,8 +2,8 @@
 
 > Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
 > (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
-> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
-> `docs/architecture.md`.
+> factory) were replaced by `Phone`, hands and eyes, and files moved. `DvtScreenCapture` is now `HelperEyes`
+> on the device helper (`src/devices/helper/`). See "Hands, eyes, brain" in `docs/architecture.md`.
 
 You are finishing Track 2 of `docs/control-hardening-and-ble-plan.md` in the git worktree
 `/Users/JR/VSCode/tiktok-farm-ble` (branch `ble-hid-backend`, 24 commits on top of farm-bench `af2c31d`).

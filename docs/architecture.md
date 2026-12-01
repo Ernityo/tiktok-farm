@@ -227,11 +227,11 @@ plays it differs.
 | Phone | `hands` | Hands | Eyes | Apps (open, close) |
 | --- | --- | --- | --- | --- |
 | iPhone XR (iOS 18) | `wda` | `WdaHands`: WebDriverAgent over HTTP | `WdaEyes`: MJPEG frame, lossless PNG | WDA app session |
-| iPhone SE3 (iOS 27) | `coredevice` | `CoreDeviceHands`: HID touches through a helper process on the USB cable | `HelperEyes`: PNG from the same helper | `devicectl` |
-| iPhone 11 Pro Max (iOS 27) | `ble` | `BleHands`: the ESP32 BLE mouse and the AssistiveTouch pointer | `DvtEyes`: DVT PNG | `devicectl` |
+| iPhone SE3 (iOS 27) | `coredevice` | `CoreDeviceHands`: HID touches through the phone's device helper on the USB cable | `HelperEyes`: DVT PNG from the same helper | `devicectl` |
+| iPhone 11 Pro Max (iOS 27) | `ble` | `BleHands`: the ESP32 BLE mouse and the AssistiveTouch pointer | `HelperEyes`: DVT PNG from the phone's device helper | `devicectl` |
 
 On the 11 Pro Max the USB cable carries images and app commands. Touches go
-through the mouse. `BleHands` also has private eyes of its own (a `DvtEyes`
+through the mouse. `BleHands` also has private eyes of its own (a `HelperEyes`
 on the `coredevice` service, the capture that always draws the pointer) to
 see where the pointer is; the brain never asks for those frames.
 
@@ -253,15 +253,15 @@ src/devices/
   gestures.ts         planTouchGesture, validateAction
   humanize.ts         human taps and swipes as pointer actions
   swipe-profiles.ts   recorded swipe styles
-  eyes/               wda-eyes.ts, dvt-eyes.ts, helper-eyes.ts,
+  eyes/               wda-eyes.ts, helper-eyes.ts,
                       with-last-frame.ts, last-frame.ts
   hands/              wda-hands.ts, coredevice-hands.ts
   ble/                ble-hands.ts, pointer-planner.ts, cursor-tracker.ts,
                       serial-link.ts, and the ble:* check tools
   apps/               devicectl.ts, devicectl-app-session.ts, wda-app-session.ts
-  coredevice/         hid-link.ts and hid_helper.py (the HID helper),
+  helper/             device_helper.py (the one Python helper),
+                      device-helper-link.ts, shared-helper.ts,
                       lock-screen-helper.ts
-  dvt/                dvt_screenshot.py, dvt_kill.py (dvt-capture.ts starts them)
   skills/             typing.ts, typing-engine.ts, screen-keyboard.ts,
                       unlock.ts, lock-screen.ts, actions.ts, ocr.ts
   keyboards/          reference keyboards for the typing skill
@@ -272,8 +272,7 @@ src/devices/
 ```
 
 `BleHands` is in `ble/`, next to the planner and the tracker it is built on,
-not in `hands/`. The two Python helpers are still separate processes (step 3
-of `docs/hands-eyes-brain-plan.md` merges them).
+not in `hands/`.
 
 Brain code (`src/agent`, `src/tiktok`, `src/instagram`, `src/facebook`,
 `src/bench`, `src/scheduler`, `src/api`, `src/plugin.ts`, `src/*-plugin.ts`)
@@ -295,7 +294,7 @@ is still read; when an entry has both they must be the same.
 | `hands` | What `openPhone` does first |
 | --- | --- |
 | `wda` | Finds the WDA URL, then checks that the WDA there is this phone's (`verifyWdaTarget`). Nothing reaches the phone before that. |
-| `coredevice` | Starts the phone's HID helper, or takes a lease on the one this process already runs. The helper stops when the last `Phone` that uses it is closed. |
+| `coredevice` | Takes a lease on the phone's device helper (it starts with the first command). The helper stops when the last lease on it is given back. A phone below iOS 27 is refused. |
 | `ble` | Reads the BLE fields of the entry (`bleSerialPort`, `bleCalibration`, `blePointer`). A DVT frame gives the screen size. The serial port opens on the first gesture. |
 
 The WDA URL comes from one function, `wdaUrlsFor`: env `WDA_URL`, else the
@@ -347,13 +346,15 @@ are in `src/devices/skills/`.
 
 A mouse cannot press the side button and cannot read the lock state. So
 `BleHands` has a lock screen helper
-(`src/devices/coredevice/lock-screen-helper.ts`): the CoreDevice HID helper
-of the SE3, started on the USB cable only for an unlock, a lock or a
-lock-state question. `hands.withLockScreenHands(fn)` opens it, runs `fn` with
-hands that can work the lock screen, closes it and waits until the helper
-process is gone. The helper is closed before any app is opened. Each
-`isLocked()` on a BLE phone opens and closes it (about 0.7 s). After it
-closes, the hands look for the pointer in a frame before the next press.
+(`src/devices/helper/lock-screen-helper.ts`): `CoreDeviceHands` on the phone's
+device helper, the process its eyes already use. The touch, button and
+lock-state services are opened on the phone only for an unlock, a lock or a
+lock-state question. `hands.withLockScreenHands(fn)` runs `fn` with hands that
+can work the lock screen, then closes those three services inside the helper
+(the eyes go on). They are closed before any app is opened. An `isLocked()`
+on a BLE phone in a session takes about 20 ms and opens the lock-state
+service only. After it closes, the hands look for the pointer in a frame
+before the next press.
 
 ### What stays WDA-only
 
@@ -381,10 +382,10 @@ Every phone has **eyes** (`Eyes` in `src/devices/phone.ts`, code in
 
 | Phone | Eyes | `frame()` | `lossless()` |
 | --- | --- | --- | --- |
-| WDA, `eyes: "wda"` (default) | `WdaEyes` | MJPEG frame (JPEG), else lossless | DVT PNG, else WDA `/screenshot` |
-| WDA, `eyes: "dvt"` | `DvtEyes` | DVT PNG | DVT PNG |
-| CoreDevice | `HelperEyes` | PNG from the HID helper | the same |
-| BLE | `DvtEyes` (`dvt` service) | DVT PNG | DVT PNG |
+| WDA, `eyes: "wda"` (default) | `WdaEyes` | MJPEG frame (JPEG), else lossless | WDA `/screenshot` (PNG) |
+| WDA, `eyes: "dvt"` | `HelperEyes` | DVT PNG | DVT PNG |
+| CoreDevice | `HelperEyes` | DVT PNG | DVT PNG |
+| BLE | `HelperEyes` | DVT PNG | DVT PNG |
 
 `eyes` is a field of the phone's `devices.json` entry: `"wda"` or `"dvt"`.
 It defaults to `"wda"` on a WDA phone and `"dvt"` on CoreDevice and BLE
@@ -399,19 +400,44 @@ lossless screenshot, and a stream frame is only used when it has the same
 pixel size, because OCR crops, templates and pixel checks work in screenshot
 pixels. A failed or wrong-size frame falls back to the lossless source
 (warned once) and leaves the stream alone for 10 s. The lossless source is
-DVT in a live run when pymobiledevice3's interpreter is installed on the Mac,
-else WDA `/screenshot` (a PNG, ~400 ms); unit tests with a mock fetch never
-start a DVT helper. If a DVT grab fails, that one call falls back to WDA
-`/screenshot`.
+WDA `/screenshot` (a PNG, ~240 ms on the XR). It is faster there than a DVT
+screenshot (~375 ms) and needs no second connection to the phone, so a WDA
+phone runs no device helper. The `wda.dvt` option of `openPhone` makes it a
+DVT PNG instead; if a DVT grab fails, that one call falls back to WDA
+`/screenshot`. The two are not the same pixels (8-bit sRGB against 16-bit
+with a colour profile).
 
-**`DvtEyes`** (`eyes/dvt-eyes.ts`). Every image is a lossless PNG from one
-helper process (`dvt-capture.ts`, `dvt/dvt_screenshot.py`). The helper starts
-on the first grab and is restarted once when a grab fails. Its `service`
-option is `dvt` (the default) or `coredevice`; `BleHands` uses a second,
-private `DvtEyes` on `coredevice` for its pointer frames.
+**`HelperEyes`** (`eyes/helper-eyes.ts`). Every image is a lossless PNG from
+the phone's device helper (next part). Its `service` option is `dvt` (the
+default) or `coredevice`; `BleHands` uses a second, private `HelperEyes` on
+`coredevice` for its pointer frames. A failed grab is asked for once more.
+On the SE3 a frame takes about 235 ms, on the 11 Pro Max about 960 ms; most
+of it passes on the phone and on the cable ("Step 3 notes" in
+`docs/hands-eyes-brain-plan.md`).
 
-**`HelperEyes`** (`eyes/helper-eyes.ts`). The CoreDevice HID helper already
-has a DVT screenshot channel, so the eyes ask the helper link.
+### The device helper
+
+`src/devices/helper/device_helper.py` is the one Python helper (it runs under
+pymobiledevice3's interpreter; `PYMOBILEDEVICE3_PYTHON` names another one).
+`device-helper-link.ts` is its Node link, and `shared-helper.ts` keeps one
+helper per phone and Node process: eyes, CoreDevice hands, the BLE pointer
+eyes, the BLE lock screen helper and the DVT kill of an app each take a lease
+on it. The process starts with the first command and stops when the last
+lease is given back. The dashboard, a worker child and the MCP server are
+different processes and each start their own.
+
+- Commands: `ping`, `info`, `touch`, `button`, `lockstate`, `screenshot`
+  (`service: dvt | coredevice`), `kill`, `release`, `open`. Requests and
+  replies are JSON lines; a screenshot's PNG follows its reply line as raw
+  bytes.
+- It opens a service on the phone only when a command needs it. Eyes only
+  send `screenshot`, so the eyes of a WDA phone or a BLE phone never open the
+  HID touch service. `release` closes services again inside the live process.
+- It never opens a media or video stream (that sets `UIScreen.isCaptured`).
+- The link sends one command at a time, with a timeout per command, and
+  starts a new helper when the old one exited.
+- A CoreDevice screenshot (`coredevice`) needs the Developer Disk Image
+  mounted; the error says how to mount it. Touches and buttons need iOS 27.
 
 Two things always use `lossless()`: the on-screen keyboard, compared key by
 key with PNG references, and `phone_screenshot` saving a `.png` (fixtures,

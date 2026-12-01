@@ -40,7 +40,7 @@ const EXCEPTIONS: Record<string, { imports: string[]; why: string }> = {
         why: 'agent:frame-check compares WDA /screenshot with WDA\'s MJPEG stream: a WDA-only tool',
     },
     'api/app.ts': {
-        imports: ['registration.ts', 'wda-service-client.ts', 'connection-manager.ts', 'coredevice/hid-link.ts'],
+        imports: ['registration.ts', 'wda-service-client.ts', 'connection-manager.ts', 'helper/device-helper-link.ts'],
         why: 'the registration wizard and the connection status: wda-service\'s state, and the lowest iOS CoreDevice control works on (a constant)',
     },
     'api/server.ts': {

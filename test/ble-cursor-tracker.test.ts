@@ -15,7 +15,7 @@ import {
     type PositionLink,
     type RgbImage,
 } from '../src/devices/ble/cursor-tracker.js';
-import { explainCaptureError } from '../src/devices/dvt-capture.js';
+import { explainCaptureError } from '../src/devices/helper/device-helper-link.js';
 import {
     PX_PER_PT,
     blank,

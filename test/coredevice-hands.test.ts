@@ -10,7 +10,7 @@ import sharp from 'sharp';
 import { pidsForApp, type DevicectlRunner } from '../src/devices/apps/devicectl.js';
 import { DevicectlAppSession } from '../src/devices/apps/devicectl-app-session.js';
 import { CoreDeviceHands, pointerActionsToFrames, TOUCH_SAMPLE_PERIOD_MS } from '../src/devices/hands/coredevice-hands.js';
-import type { HidButtonAction, HidButtonName, HidDeviceInfo, HidFrame, HidLinkHandle, HidTouchResult } from '../src/devices/coredevice/hid-link.js';
+import type { DeviceHelperHandle, HelperChannel, HelperDeviceInfo, HidButtonAction, HidButtonName, HidFrame, HidTouchResult, KillResult } from '../src/devices/helper/device-helper-link.js';
 import type { PointerAction } from '../src/devices/humanize.js';
 import type { LastFrameStore } from '../src/devices/eyes/last-frame.js';
 import { openCoreDevicePhone } from '../src/devices/open-phone.js';
@@ -24,7 +24,7 @@ let UDID = '';
 const SCREEN = { width: 375, height: 667 };
 const SETTINGS_URL = 'file:///Applications/Preferences.app/';
 
-class FakeLink implements HidLinkHandle {
+class FakeLink implements DeviceHelperHandle {
     touches: HidFrame[][] = [];
     buttons: Array<{ name: HidButtonName; action?: HidButtonAction; holdMs?: number }> = [];
     locked = false;
@@ -51,14 +51,17 @@ class FakeLink implements HidLinkHandle {
         return this.png;
     }
     async lockState(): Promise<{ locked: boolean }> { return { locked: this.locked }; }
-    async info(): Promise<HidDeviceInfo> {
+    async info(): Promise<HelperDeviceInfo> {
         return {
             udid: UDID, productVersion: '27.2.1', productType: 'iPhone14,6', buildVersion: 'X', touchServiceId: 1,
-            display: { nativeSize: [750, 1334], pointSize: [375, 667], pointScale: 2 },
+            display: { nativeSize: [750, 1334], pointSize: [375, 667], pointScale: 2 }, open: [],
         };
     }
     async ping(): Promise<void> {}
+    async kill(_bundleId: string): Promise<KillResult> { return { pid: 0, killed: false }; }
+    async release(_channels: readonly HelperChannel[]): Promise<HelperChannel[]> { return []; }
     close(): void { this.closed = true; }
+    async stop(): Promise<void> { this.closed = true; }
 }
 
 let pngCache: Buffer | undefined;

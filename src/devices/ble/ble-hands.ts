@@ -41,7 +41,7 @@
 // as BleRemoteError kind 'press-uncertain'; BleLinkDownError surfaces as kind 'link-down' and drops the link so
 // the next call reopens it.
 //
-// Captures: pointer frames come from a DvtEyes on the 'coredevice' service (the only capture that always draws
+// Captures: pointer frames come from a HelperEyes on the 'coredevice' service (the only capture that always draws
 // the pointer), private to these hands; the brain never asks for them. The phone's own eyes (DVT) belong to the
 // Phone. The serial port is opened on the first input and closed after idleCloseMs without input, so a
 // dashboard process taking frames never holds it.
@@ -67,8 +67,8 @@ import {
     type ScreenOcclusion,
     type ScreenSize,
 } from '../phone.js';
-import { openLockScreenHelper, type LockScreenHelper } from '../coredevice/lock-screen-helper.js';
-import { DvtEyes } from '../eyes/dvt-eyes.js';
+import { HelperEyes } from '../eyes/helper-eyes.js';
+import { openLockScreenHelper, type LockScreenHelper } from '../helper/lock-screen-helper.js';
 import { withLastFrame } from '../eyes/with-last-frame.js';
 import { CursorTracker, type CursorObservation, type PressCorrection, type VerifyOptions } from './cursor-tracker.js';
 import {
@@ -102,7 +102,7 @@ export interface BleLink extends PointerLink {
     close(options?: { release?: boolean }): Promise<void>;
 }
 
-/** The pointer-frame source: eyes of which only frame() is used (a DvtEyes, or a fake). */
+/** The pointer-frame source: eyes of which only frame() is used (a HelperEyes, or a fake). */
 export type PointerEyes = Pick<Eyes, 'frame' | 'close'>;
 
 /** The part of CursorTracker the hands use. */
@@ -266,14 +266,14 @@ export interface BleHandsOptions {
     /** Close the serial port after this long without input, ms (0 = keep it open). Default 20 s. */
     idleCloseMs?: number;
     openLink?: () => Promise<BleLink>;
-    /** CoreDevice frames (pointer drawn), private to these hands. Default: a DvtEyes on the 'coredevice' service. */
+    /** CoreDevice frames (pointer drawn), private to these hands. Default: a HelperEyes on the 'coredevice' service. */
     pointerEyes?: PointerEyes;
     tracker?: PointerTracker;
     /** Tests: a fake devicectl runner (apps/devicectl.ts). */
     devicectl?: DevicectlRunner;
     /**
-     * Opens the hands that work the lock screen (withLockScreenHands). Default: the CoreDevice HID helper
-     * over the USB cable (coredevice/lock-screen-helper.ts). null: none, the phone is then unlocked by hand.
+     * Opens the hands that work the lock screen (withLockScreenHands). Default: the phone's device helper
+     * over the USB cable (helper/lock-screen-helper.ts). null: none, the phone is then unlocked by hand.
      */
     lockScreenHelper?: (() => Promise<LockScreenHelper>) | null;
     random?: Random;
@@ -485,7 +485,7 @@ export class BleHands implements Hands {
         this.openLinkImpl = options.openLink ?? (() => openBleSerialLink(this.serialPort, { log: this.log }));
         // The pointer frames are kept as the last frame for the dashboard, as before.
         this.pointerEyes = options.pointerEyes
-            ?? withLastFrame(new DvtEyes({ udid: options.udid, service: 'coredevice' }), options.udid);
+            ?? withLastFrame(new HelperEyes({ udid: options.udid, service: 'coredevice' }), options.udid);
         this.pointerLook = options.pointer;
         this.trackerImpl = options.tracker;
         this.apps = new DevicectlApps(options.udid, { run: options.devicectl, sleep: this.sleep });

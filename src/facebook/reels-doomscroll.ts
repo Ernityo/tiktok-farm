@@ -111,7 +111,7 @@ const interactionPauseMs = () => Math.round(200 + Math.random() * 400);
 const glanceMs = () => Math.round(700 + Math.random() * 800);
 
 let app: AppSession | undefined;
-// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
+// Closed at the end: a phone's device helper would otherwise keep this process alive.
 let phone: Phone | undefined;
 let reelsViewed = 0;
 let swipes = 0;

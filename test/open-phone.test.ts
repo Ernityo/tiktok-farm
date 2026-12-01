@@ -8,7 +8,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 
 import { BleHands } from '../src/devices/ble/ble-hands.js';
-import type { HidButtonAction, HidButtonName, HidDeviceInfo, HidFrame, HidLinkHandle, HidTouchResult } from '../src/devices/coredevice/hid-link.js';
+import type { DeviceHelperHandle, HelperChannel, HelperDeviceInfo, HidButtonAction, HidButtonName, HidFrame, HidTouchResult, KillResult } from '../src/devices/helper/device-helper-link.js';
 import { CoreDeviceHands } from '../src/devices/hands/coredevice-hands.js';
 import { WdaHands } from '../src/devices/hands/wda-hands.js';
 import {
@@ -192,7 +192,7 @@ test('WDA phone: stream "now" sets the stream at open and puts it back at close;
 
 // ---- CoreDevice ----
 
-class FakeLink implements HidLinkHandle {
+class FakeLink implements DeviceHelperHandle {
     closed = 0;
     infos = 0;
     screenshots = 0;
@@ -200,12 +200,15 @@ class FakeLink implements HidLinkHandle {
     async button(_name: HidButtonName, _action?: HidButtonAction, _holdMs?: number): Promise<void> {}
     async screenshot(): Promise<Buffer> { this.screenshots += 1; return Buffer.from('png'); }
     async lockState(): Promise<{ locked: boolean }> { return { locked: false }; }
-    async info(): Promise<HidDeviceInfo> {
+    async info(): Promise<HelperDeviceInfo> {
         this.infos += 1;
-        return { udid: 'x', productVersion: '27.2.1', productType: 'iPhone14,6', buildVersion: 'X', touchServiceId: 1, display: { pointSize: [375, 667], pointScale: 2 } };
+        return { udid: 'x', productVersion: '27.2.1', productType: 'iPhone14,6', buildVersion: 'X', touchServiceId: 1, display: { pointSize: [375, 667], pointScale: 2 }, open: [] };
     }
     async ping(): Promise<void> {}
+    async kill(_bundleId: string): Promise<KillResult> { return { pid: 0, killed: false }; }
+    async release(_channels: readonly HelperChannel[]): Promise<HelperChannel[]> { return []; }
     close(): void { this.closed += 1; }
+    async stop(): Promise<void> { this.closed += 1; }
 }
 
 test('CoreDevice phone: one shared helper per phone, a lease per Phone, stopped when the last one closes', async () => {

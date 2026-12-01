@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0, 1, 2, 4, 5, 5b and 7 done and checked on the three phones; steps 6 and 8 done in code (refactors, no hardware check). Step 3 is skipped for now and done later. Next: step 3 or step 9.
+Written 2026-12-01. Status: steps 0 to 5, 5b and 7 done and checked on the three phones (step 3 was done last, after step 8); steps 6 and 8 done in code (refactors, no hardware check). Next: step 9.
 
 The structure as it is now is described in `docs/architecture.md`, "Hands, eyes, brain".
 
@@ -98,7 +98,7 @@ src/devices/
   phone.ts            Phone, Eyes, Hands, AppSession, shared types
   open-phone.ts       the one factory: devices.json entry -> Phone
   gestures.ts         planTouchGesture, validateAction (moved out of wda-remote.ts)
-  eyes/               wda-eyes.ts, dvt-eyes.ts, last-frame.ts
+  eyes/               wda-eyes.ts, helper-eyes.ts, last-frame.ts
   hands/              wda-hands.ts, coredevice-hands.ts, ble/ (planner, tracker, serial link)
   apps/               devicectl.ts (one copy), wda-app-session.ts
   helper/             device_helper.py + its Node link (touch, buttons, lock state, screenshots, kill)
@@ -145,6 +145,7 @@ closed after a run.
    back as raw bytes instead of base64. One process and one tunnel serve hands and eyes of a
    phone, shared through the existing lease. Check on the SE3 and the 11 Pro Max that taps,
    frames and pointer frames still work, and compare latency with step 0.
+   **Done** (see "Step 3 notes"), checked on the three phones.
 4. **Hands.** Three classes implementing `Hands`. Both non-WDA hands use the single
    `DevicectlApps` (so the SE3 gains the "Failed to allocate RSD device" recovery and the kill
    fallback) and one `AppSession` class. Add `can` and `limits`.
@@ -189,6 +190,7 @@ phone and end with a hardware check.
   Stays by hand. Reading lock state and pressing the side button
   over the USB helper is possible but could add a detectable signal; it is out of scope here.
 - **XR lossless source.** WDA `/screenshot` or DVT. Step 0 measures both; `eyes` picks one.
+  Decided in step 3: WDA `/screenshot` (see "Step 3 notes").
 
 ## Step 2 notes
 
@@ -837,8 +839,188 @@ longer skipped by the "never tests which backend class" test.
 ### For step 3 and step 9
 
 - Step 3 can delete `HelperEyes` and `dvt-capture.ts` once one helper serves touches and screenshots, and
-  then move `coredevice/` to `helper/`.
+  then move `coredevice/` to `helper/`. (Done: see "Step 3 notes".)
 - `PhoneTouch` could become `Pick<Hands, 'perform'>`.
 - The four scripts could let the app session set the stream (see "For step 8" above); that needs a run in the
   real apps first.
+
+## Step 3 notes
+
+Built (2026-12-01), after step 8. Checked on the three phones ("Step 3 check" in
+`docs/hands-eyes-brain-baseline.md`).
+
+### What was built
+
+- `src/devices/helper/device_helper.py`: the one Python helper. Commands: `ping`, `info`, `touch`, `button`,
+  `lockstate`, `screenshot` (`service: dvt | coredevice`), `kill` (DVT process control), `release` and `open`
+  (close or open named services inside the live process). It never opens a media stream.
+- `src/devices/helper/device-helper-link.ts`: the one Node link. `DeviceHelperLink` is one helper process;
+  `RestartingHelperLink` starts it on first use and starts a new one after it exits or after a timeout.
+- `src/devices/helper/shared-helper.ts`: `leaseDeviceHelper(udid)`. One helper per phone and Node process.
+  Everything that needs it takes a lease; the process starts with the first command and stops when the last
+  lease is given back (the release waits until the process is gone).
+- `src/devices/eyes/helper-eyes.ts`: `HelperEyes`, the one eyes class on the helper (`service` option). It
+  replaces the old `HelperEyes` and `DvtEyes`.
+- `src/devices/helper/lock-screen-helper.ts`: the BLE phone's lock screen hands, now on the phone's shared helper.
+- `dvtKillApp` (`src/devices/apps/devicectl.ts`) is the helper's `kill` command, through a lease.
+- Deleted: `coredevice/hid_helper.py`, `coredevice/hid-link.ts`, `dvt/dvt_screenshot.py`, `dvt/dvt_kill.py`,
+  `dvt-capture.ts`, `eyes/dvt-eyes.ts`. The folders `coredevice/` and `dvt/` are gone.
+- Different Node processes (dashboard, worker child, MCP) still each start their own helper. Not changed.
+
+### The protocol
+
+- Requests: one JSON object per line on stdin, each with an `id`. End of stdin stops the helper.
+- Replies: one JSON line per request. A screenshot reply says `"bytes": N`, and the N raw PNG bytes follow
+  its newline. No base64.
+- A screenshot reply also says `deviceMs`: the time of the call to the phone inside the helper. The link keeps
+  it with its own total in `lastScreenshot`.
+- Node side: one command is sent at a time (a queue in the link). The timeout of a command starts when it is
+  sent: 10 s, a touch adds the length of its timeline, a kill has 20 s. A command that times out fails and the
+  helper is given up on; the next command starts a new one. A failed command is not sent again by the link.
+- `HelperEyes` asks for a failed screenshot once more.
+- Errors kept: "the Developer Disk Image is probably not mounted" for a CoreDevice screenshot without the
+  capture service, and "CoreDevice control needs iOS 27+" for touches and buttons (in the link before anything
+  is sent, and in `CoreDeviceHands.screenInfo()`, so `openPhone` refuses such a phone at open). Screenshots
+  work on any iOS.
+
+### What each phone's helper opens
+
+The helper opens nothing on the phone at start but the tunnel. A service opens the first time a command needs it.
+
+| Channel | Service on the phone | Opened by |
+| --- | --- | --- |
+| `dvt` | Instruments DVT (screenshot, process control) | `screenshot` with `dvt`, `kill` |
+| `capture` | `com.apple.coredevice.screencaptureservice` | `screenshot` with `coredevice` |
+| `touch` | `com.apple.coredevice.hid.universalhidservice` | `touch` |
+| `buttons` | `com.apple.coredevice.hid.indigo` | `button` |
+| `lockstate` | RemoteXPC notification proxy | `lockstate` |
+| (none) | CoreDevice device info, one short request | `info`, `touch` |
+
+| Phone | Helper processes | What is open |
+| --- | --- | --- |
+| XR (WDA) | none | Nothing: `lossless()` is WDA `/screenshot` now. With `eyes: "dvt"` or the `wda.dvt` option: one process, `dvt` only. |
+| SE3 (CoreDevice) | one, while a `Phone` is open | `dvt` and one device info request at open. `touch` from the first touch, `buttons` from the first button press, `lockstate` from the first lock question. Seen in a session: `touch, buttons, lockstate, dvt`. |
+| 11 Pro Max (BLE) | one, while a `Phone` is open | `dvt` (the brain's frames) and `capture` (the hands' pointer frames, from the first pointer look). `touch`, `buttons` and `lockstate` only inside an unlock, a lock or a lock question, and closed again before it returns. Seen in a session after the unlock: `dvt` only. |
+
+Before this step the 11 Pro Max had two screenshot processes for a whole session (one `dvt`, one
+`coredevice`), and a third short one for each lock question, with its own tunnel, HID touch service and DVT
+channel. The eyes of the XR and of the 11 Pro Max never send `touch`, so they never open the HID touch service
+(a test checks it on the fake helper; on the 11 Pro Max `info` listed `dvt` only).
+
+### The lock screen helper shares the eyes' process
+
+Services can be closed inside the live process, so the lock screen helper is not a process of its own any more.
+`withLockScreenHands` takes a lease, works, sends `release` for `touch`, `buttons` and `lockstate`, and gives the
+lease back. Measured on the 11 Pro Max (Home screen, unlocked):
+
+- Network sockets of the helper process (`lsof`): 2 with `dvt` only, 4 with `touch` and `lockstate` open, 5
+  with `buttons` too, 2 again after `release`. `info` then lists `dvt` only.
+- DVT frames before, with `touch` and `lockstate` open (2 frames, 2 s apart), right after the release, 5 s and
+  15 s after: the same picture. 0 pixels differ by more than 24 levels in the first three; the last two differ
+  in 854 pixels, the clock (14:16 became 14:17). This is the step 5 result.
+- New fact: opening the `buttons` service alone (no press) shows the red-ring pointer. It is in the frame 3 s
+  after the service opens and gone 15 s after. Opening `touch`, `lockstate`, `dvt` or asking `info` shows nothing
+  (0 pixels each). This explains the pointer step 5 saw after an unlock. `buttons` only opens for a real button
+  press (the wake of an unlock, a lock), as before.
+- `hands.isLocked()` on the BLE phone inside a session: 17 to 18 ms (0.7 s before, a process per question). It
+  opens `lockstate` only.
+- Lock: 0.85 s (1.4 to 1.7 s before). The session's connect from a locked phone: 8.7 s (9.7 s in step 7).
+
+### Where the time of a screenshot goes
+
+Measured on the Home screen, medians of 20 to 30 grabs. "First bytes" is the time from the request until the
+first kilobyte of the PNG reaches the Mac: the phone renders and encodes. "Rest" is the time until the last
+byte: the PNG crosses the cable.
+
+| Phone, source | PNG | First bytes | Rest | Device call | Old helper, on top | New helper, on top |
+| --- | --- | --- | --- | --- | --- | --- |
+| SE3, DVT | 2.2 MB, 16-bit RGB | 150 ms | 82 ms | 230 ms | 43 ms (7 ms base64 and 18 ms JSON in Python, the rest in the pipe and Node) | 4 ms |
+| 11 Pro Max, DVT | 7.2 MB, 16-bit RGB | 637 ms | 350 ms | 970 to 988 ms | already raw bytes; total 1007 ms | 9 ms |
+| 11 Pro Max, CoreDevice capture (pointer frames) | 8.5 MB, 16-bit RGBA | 799 ms | 527 ms | 1327 ms | already raw bytes | 3 ms |
+| XR, DVT | 2.8 MB, 16-bit RGB | not split | not split | 369 ms | already raw bytes; total 380 to 390 ms | 5 to 8 ms |
+
+`eyes:check`, 50 grabs, Home screen, the old code (`86f83bf`, in a worktree) and the new code one after the other:
+
+| Phone | `frame()` before | `frame()` after | `lossless()` before | `lossless()` after |
+| --- | --- | --- | --- | --- |
+| SE3 | 275 ms | 234 ms | 273 ms | 234 ms |
+| 11 Pro Max | 1007 ms | 955 ms | 1007 ms | 974 ms |
+| XR | 45 ms (JPEG) | 45 ms (JPEG) | 380 ms (DVT) | 244 ms (WDA `/screenshot`) |
+
+What this says:
+
+- Raw bytes instead of base64 is a real gain on the SE3 only (40 ms of 275), because only the SE3's helper
+  used base64. The other two paths were raw already.
+- On the 11 Pro Max about 640 ms of each frame pass on the phone before the first byte, and 350 ms are the
+  7 MB crossing the cable (about 20 MB/s). Neither can be removed on the Mac. The 30 to 50 ms it gained may be
+  the spread between runs (the new link joins the pieces of a frame once; the old one copied the buffer at
+  every piece).
+- **Nothing faster was found without a new signal on the phone.** DVT `takeScreenshot` takes no argument.
+  CoreDevice capture only accepts `png`: `jpeg`, `jpg`, `heic`, `public.jpeg`, `tiff`, `bmp` and `raw` are
+  refused ("Cannot initialize ScreenshotImageFormat"), tried on the SE3. A smaller or JPEG image from the phone
+  would need the media stream, which sets `UIScreen.isCaptured`. Nothing is scaled or re-encoded on the Mac:
+  that would add time, not remove it.
+- CoreDevice capture is slower than DVT on the 11 Pro Max (1327 against 980 ms) and the same on the SE3
+  (234 against 232 ms).
+
+### XR lossless source: WDA `/screenshot`
+
+`WdaEyes.lossless()` is WDA `/screenshot` by default now. Before, it was DVT when pymobiledevice3 was installed.
+
+- Speed, same Home screen, 30 grabs each, two runs each: `/screenshot` 236 and 247 ms, DVT 376 and 373 ms.
+  The first grab of a process: 262 ms against 963 ms.
+- What each means on the phone: `/screenshot` is one more request to the WDA that already takes every touch
+  and serves the MJPEG frames. DVT is a second connection (developer services) held open for the whole
+  session, and a helper process on the Mac. With `/screenshot` an XR session starts no helper at all.
+- Both are reliable: `/screenshot` was the fallback of every run so far, and the XR bench passed with it
+  (typing reads the keyboard from `lossless()`: 22 taps, exact).
+- The two PNGs are not the same pixels. `/screenshot` is 8-bit sRGB (1143 KB). DVT is 16-bit with a colour
+  profile (2754 KB). Decoded to 8 bits, 78% of the colour values differ and 14% differ by more than 8 levels.
+  So a reference image made from one source should not be compared with the other.
+- This undoes point 1.2 of `docs/control-hardening-and-ble-plan.md` (lossless screenshots over DVT on a WDA
+  phone), which wanted fewer WDA requests. To get DVT back for a phone: `"eyes": "dvt"` in its entry (every
+  image over DVT), or the `wda.dvt: true` option of `openPhone` (lossless only). The `live` option of `WdaEyes`
+  is gone.
+
+### Small differences from before
+
+- SE3: the HID touch service opens at the first touch, not when the helper starts. In the bench the first
+  gesture took 42 ms beyond the touch, the others 0 to 5 ms.
+- A phone below iOS 27 with `hands: "coredevice"` is refused when it is opened (it was refused when the helper
+  started). Eyes on the helper work on any iOS.
+- `phone.close()` waits until the helper process is gone. `eyes:check` no longer leaves a `.tmp` last-frame
+  file behind on the 11 Pro Max.
+- The eyes of a CoreDevice phone ask once more after a failed screenshot (they did not before).
+- On the 11 Pro Max the brain's frames and the pointer frames come from one process, one after the other
+  (two processes before). Capture p90 in the bench: 1167 ms (1176 to 1211 ms before).
+- The DVT kill inside a session reuses the helper: 533 ms on the SE3 (1099 ms as a process of its own).
+- `ble:cursor-check` prints the time of its first frame in place of "capture setup".
+- Package exports removed: `DvtScreenCapture`, `DvtCaptureHandle`, `DvtCaptureOptions`, `DvtService`,
+  `DvtTransport`, `DvtEyes`, `DvtEyesOptions`, `defaultPymobiledevice3Python`, `explainCaptureError`.
+  `HelperEyes` takes `{ udid, service?, link? }` now.
+
+### Seen, not changed
+
+- The SE3's screenshots show a purple status bar (known from `docs/ios27-coredevice-control-plan.md`). It is
+  there with only a screenshot service open (`dvt` or `capture`, no HID touch service), also in a new helper
+  20 s after the last one closed. So it does not come from the touch service. What sets it was not found.
+
+### Tests
+
+805 before, 813 after.
+
+| File | Before | After | What happened |
+| --- | --- | --- | --- |
+| `coredevice-hid-link.test.ts` → `device-helper-link.test.ts` | 15 | 23 | 12 kept (new names in the messages). 3 rewritten: "decodes the base64 screenshot" is now raw bytes after the reply line; "matches replies by id, even out of order" is now "commands are sent one at a time" (the link no longer sends two commands at once); "refuses phones below iOS 27" is now "touches and buttons are refused, screenshots are not". 8 added: a screenshot in pieces; services open only when needed, `release` and `open`; `kill`; the Developer Disk Image message; leases share one helper; the lock screen helper closes its three services and leaves the eyes; the DVT kill reuses the helper; one Python helper, one link, no media stream. |
+| `eyes.test.ts` | 13 | 13 | "WdaEyes picks DVT only when asked or in a live run" is now "lossless from WDA /screenshot unless DVT is asked for" (the live rule is deleted). The two `DvtEyes` tests are `HelperEyes` tests (lease at the first grab, given back by close; one more try after a failed grab). The start of a new helper after a failure is tested on `RestartingHelperLink`. |
+| `eyes-check.test.ts`, `open-phone.test.ts`, `coredevice-hands.test.ts`, `ble-cursor-tracker.test.ts`, `brain-imports.test.ts` | | same counts | New import paths; the fake links have `kill`, `release` and `stop`. |
+
+The fake helper is `test/fixtures/helper/fake-device-helper.mjs`. It speaks the new protocol (raw bytes, also
+in pieces) and counts a request that arrives while another one is still being answered.
+
+### For step 9
+
+- Frame times to use: XR 45 ms (JPEG) and 244 ms (PNG), SE3 234 ms, 11 Pro Max 955 to 975 ms.
+- The `open` command of the helper is only for measuring what an open service shows on the phone
+  (`RestartingHelperLink.open`). No flow uses it.
 

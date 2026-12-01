@@ -20,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import sharp from 'sharp';
 
 import { seededRandom } from '../../bench/feed-order.js';
-import { DvtScreenCapture } from '../dvt-capture.js';
+import { HelperEyes } from '../eyes/helper-eyes.js';
 import type { Point } from '../humanize.js';
 import { CursorTracker, type CursorObservation, type PointerBorder } from './cursor-tracker.js';
 import { DEFAULT_BLE_CALIBRATION, executePointerPlan, planPointerMove, planSpringBoardHoming } from './pointer-planner.js';
@@ -110,13 +110,17 @@ async function main(): Promise<void> {
     const cal = DEFAULT_BLE_CALIBRATION;
 
     console.log(`starting CoreDevice capture on ${udid} ...`);
-    const capture = await DvtScreenCapture.start({ udid, service: 'coredevice' });
+    const capture = new HelperEyes({ udid, service: 'coredevice' });
+    // The first frame starts the helper and opens the capture service (it fails here when the Developer Disk Image is not mounted).
+    const setupStarted = performance.now();
+    await capture.frame();
+    const setupMs = Math.round(performance.now() - setupStarted);
     const link = await openBleSerialLink(port, { log: (m) => console.log(m) });
     const tracker = new CursorTracker({ link, border, ...(radiusPt ? { radiusPt } : {}) });
     try {
         const pong = await link.ping();
         if (!pong.ready) throw new Error('phone not ready (not connected or mouse not subscribed): check npm run ble:ping');
-        console.log(`serial ok on ${port}, capture setup ${capture.setupMs} ms, seed ${seed}, crops -> ${out}`);
+        console.log(`serial ok on ${port}, first frame ${setupMs} ms, seed ${seed}, crops -> ${out}`);
         console.log('The phone must be on the Home screen. Moves only, no taps.');
         for (let s = 5; s > 0; s -= 1) {
             console.log(`starting in ${s} s (Ctrl+C to stop)`);
@@ -140,7 +144,7 @@ async function main(): Promise<void> {
         }
 
         // Start: locate the pointer (full frame when not homed). A confident hit clears link.positionLost.
-        let frame = await capture.grab();
+        let frame = await capture.frame();
         let obs = await tracker.observe(frame);
         report('start', obs, null);
         await saveCrop(out, '00-start', frame, obs, null);
@@ -153,7 +157,7 @@ async function main(): Promise<void> {
             const plan = planPointerMove(from, target, cal, { random, reportIntervalMs: link.reportIntervalMs });
             tracker.predict(await executePointerPlan(link, plan));
             await delay(SETTLE_MS);
-            frame = await capture.grab();
+            frame = await capture.frame();
             obs = await tracker.observe(frame);
             const label = `move ${i + 1}`;
             report(label, obs, target);
@@ -163,7 +167,7 @@ async function main(): Promise<void> {
                 if (c.needed && c.plan) {
                     tracker.predict(await executePointerPlan(link, c.plan));
                     await delay(SETTLE_MS);
-                    frame = await capture.grab();
+                    frame = await capture.frame();
                     obs = await tracker.observe(frame);
                     report(`${label} corrected`, obs, target);
                     await saveCrop(out, `${String(i + 1).padStart(2, '0')}-corrected`, frame, obs, target);
@@ -176,7 +180,7 @@ async function main(): Promise<void> {
         console.log(`done: ${s.found}/${s.frames} frames with the pointer, ${s.resyncs} re-syncs, max drift ${s.maxErrorPt.toFixed(1)} pt. Crops in ${out}`);
         await writeFile(path.join(out, 'stats.json'), `${JSON.stringify({ seed, ...s }, null, 2)}\n`);
     } finally {
-        capture.close();
+        await capture.close();
         await link.close({ release: false }); // moves only: never send a button report
     }
 }

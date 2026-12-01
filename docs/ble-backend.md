@@ -139,7 +139,7 @@ runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 ## How BleHands works
 
 `src/devices/ble/ble-hands.ts` (`BleHands`) is the hands of a BLE phone. `openPhone` (`src/devices/open-phone.ts`)
-builds them for an entry with `"hands": "ble"`, with `DvtEyes` as the phone's eyes. See "Hands, eyes, brain" in
+builds them for an entry with `"hands": "ble"`, with `HelperEyes` (DVT screenshots) as the phone's eyes. See "Hands, eyes, brain" in
 `docs/architecture.md`.
 
 - **Gestures.** Every tap / swipe / key press is a list of `humanize.ts` pointer actions, the same lists WDA
@@ -186,7 +186,7 @@ builds them for an entry with `"hands": "ble"`, with `DvtEyes` as the phone's ey
   pink send button found at (376, 552), the text deleted with a held delete key, the sheet closed by a swipe.
 - **Apps.** `openApp`, `launchApp` (cold), `activateApp`, `terminateApp`, `openUrl` over `xcrun devicectl`
   (`src/devices/apps/devicectl.ts`). "Failed to allocate RSD device" restarts CoreDeviceService and retries once.
-  `terminateApp` gives devicectl 25 s, then kills the app over DVT (`src/devices/dvt/dvt_kill.py`): a hung
+  `terminateApp` gives devicectl 25 s, then kills the app over DVT (the `kill` command of the phone's device helper, `src/devices/helper/device_helper.py`): a hung
   devicectl once left TikTok playing for minutes after a test.
 - **Serial port.** Opened on the first input, closed after 20 s without input, so only the process that is
   driving the phone holds it.
@@ -194,9 +194,10 @@ builds them for an entry with `"hands": "ble"`, with `DvtEyes` as the phone's ey
 ## Not available on a BLE phone
 
 - Home / wake / volume (hardware buttons; a mouse can't press them): `hands.can.buttons` is false.
-- Unlock, lock and `isLocked` do work since 2026-12-01, but not through the mouse: a CoreDevice helper over
-  the USB cable is opened only for them and closed after (`src/devices/coredevice/lock-screen-helper.ts`,
-  "Step 5 notes" in `docs/hands-eyes-brain-plan.md`). The passcode must be saved in `devices.json`.
+- Unlock, lock and `isLocked` do work since 2026-12-01, but not through the mouse: the touch, button and
+  lock-state services of the phone's device helper (the process its eyes use, over the USB cable) are opened
+  only for them and closed after (`src/devices/helper/lock-screen-helper.ts`, "Step 5 notes" and "Step 3
+  notes" in `docs/hands-eyes-brain-plan.md`). The passcode must be saved in `devices.json`.
 - A video stream (no WDA). The dashboard shows the last frame, and "Take new frame" works.
 - Posting (the media import needs WDA) and the registration wizard (a WDA-only tool). The doomscroll
   scripts, the agent session, the task executor, the dashboard and the MCP tools all get the phone from

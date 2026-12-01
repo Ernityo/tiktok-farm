@@ -116,7 +116,7 @@ const adLookMs = () => Math.round(800 + Math.random() * 1700);
 const cardLookMs = () => Math.round(1000 + Math.random() * 1500);
 
 let app: AppSession | undefined;
-// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
+// Closed at the end: a phone's device helper would otherwise keep this process alive.
 let phone: Phone | undefined;
 let reelsViewed = 0;
 let swipes = 0;

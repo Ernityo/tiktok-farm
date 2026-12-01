@@ -40,9 +40,7 @@ export * from './devices/skills/typing-engine.js';
 export * from './devices/skills/unlock.js';
 export * from './devices/skills/actions.js';
 // Eyes and hands of each tool (openPhone builds them; tools about one backend name them).
-export * from './devices/dvt-capture.js';
 export * from './devices/eyes/wda-eyes.js';
-export * from './devices/eyes/dvt-eyes.js';
 export * from './devices/eyes/helper-eyes.js';
 export * from './devices/eyes/with-last-frame.js';
 export * from './devices/eyes/last-frame.js';
