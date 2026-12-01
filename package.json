@@ -46,6 +46,7 @@
     "agent:resume": "node --import tsx src/agent/resume.ts",
     "agent:report": "node --import tsx src/agent/report.ts",
     "agent:frame-check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/agent/frame-check.ts",
+    "eyes:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/devices/eyes-check.ts",
     "agent:mcp": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/agent/mcp.ts",
     "keyboard:calibrate": "node --import tsx src/devices/keyboard-calibrate.ts",
     "bench:seed": "node --import tsx src/bench/seed.ts",
