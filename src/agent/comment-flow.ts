@@ -168,20 +168,25 @@ async function onFeed(context: AppContext, spec: CommentSheetSpec): Promise<bool
 
 /**
  * Closes the sheet: swipes down (the first may only drop the keyboard), then
- * a tap on the dimmed Reel above it. Throws AppStuckError when the Reel
- * doesn't come back: the feed can't go on from inside the sheet.
+ * taps the dimmed Reel above it (which cannot scroll the feed backwards), and
+ * only falls back to a second downward swipe if the sheet is still up. Waits
+ * briefly for the dismiss animation before polling so a slow DVT screenshot
+ * doesn't expire the poll window mid-animation and swipe down on the feed.
+ * Throws AppStuckError when the Reel doesn't come back: the feed can't go on
+ * from inside the sheet.
  */
 export async function closeCommentSheet(context: AppContext, spec: CommentSheetSpec): Promise<void> {
     const { width, height } = context.window;
     const down = (fromY: number) => () => swipeCoordinates(context.touch, { x: width * 0.5, y: height * fromY }, { x: width * 0.5, y: height * 0.95 }, 340);
     const attempts = [
         down(0.35),
-        down(0.4),
         () => tapCoordinate(context.touch, width * 0.5, height * 0.1, 'above the comment sheet', { radius: 12 }),
+        down(0.4),
     ];
     for (const attempt of attempts) {
         await attempt();
-        if (await poll(1200, 200, async () => ((await onFeed(context, spec)) ? true : undefined))) return;
+        await sleep(600);
+        if (await poll(3500, 300, async () => ((await onFeed(context, spec)) ? true : undefined))) return;
     }
     throw new AppStuckError(`Could not close the ${spec.label} comment sheet; the feed cannot go on`);
 }
