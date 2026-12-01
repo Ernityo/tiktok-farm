@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs';
 
 import { coordinatesForProfile } from './coordinates.js';
 import { defaultPymobiledevice3Python } from './dvt-capture.js';
-import { humanSwipe, humanTap, pathFromActions, type PointerAction, type Random } from './humanize.js';
-import type { AppSession, AppSessionOptions, PhoneControl } from './phone-control.js';
+import { planTouchGesture, unlockWithKeypad, validateAction, validatePoint } from './gestures.js';
+import type { PointerAction } from './humanize.js';
+import { RemoteDeviceError, type AppSession, type AppSessionOptions, type AppState, type PasscodeKeypadLayout, type PhoneTouch, type RemoteAction, type ScreenInfo } from './phone.js';
+import type { PhoneControl } from './phone-control.js';
 import { ScreenCapture, type DvtOption, type ScreenCaptureSource } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
@@ -15,75 +17,29 @@ const HID_CONSUMER_PAGE = 0x0c;
 const HID_POWER_USAGE = 0x30;
 const SIDE_BUTTON_PRESS_S = 0.15;
 
-export interface ScreenSize {
-    width: number;
-    height: number;
-}
-
-export interface ScreenInfo {
-    screenSize: ScreenSize;
-    scale: number;
-    statusBarSize?: ScreenSize;
-}
-
-export type RemoteAction =
-    // `humanize`: vary press length and add a tiny finger roll; the point
-    // itself is kept (a mouse click is already imprecise).
-    | { type: 'tap'; x: number; y: number; humanize?: boolean }
-    | { type: 'home' }
-    | { type: 'lock' }
-    | { type: 'wake' }
-    | { type: 'unlock' }
-    | { type: 'volumeUp' }
-    | { type: 'volumeDown' }
-    // Type text by tapping each key on the on-screen keyboard, with human
-    // timing (see typing.ts). Opens the keyboard first if needed: by tapping
-    // (x, y) when given, else the first text field on screen.
-    | { type: 'type'; text: string; x?: number; y?: number; wpm?: number; typoRate?: number }
-    | {
-        type: 'swipe';
-        startX: number;
-        startY: number;
-        endX: number;
-        endY: number;
-        durationMs: number;
-        // 'path': keep the given endpoints and duration but follow a curved,
-        // variable-speed trajectory. 'full': also randomize endpoints and
-        // duration. Omitted: exact straight-line swipe (calibration, plugins).
-        humanize?: 'path' | 'full';
-    };
-
-/** A point the finger passed through, `t` ms after touch-down. */
-export interface TouchPathPoint { x: number; y: number; t: number }
-
-/** What a tap or swipe actually does on screen (after any randomization). */
-export type TouchEvent =
-    | { type: 'tap'; x: number; y: number }
-    | {
-        type: 'swipe'; startX: number; startY: number; endX: number; endY: number; durationMs: number;
-        /** The real trajectory (curved path, variable speed). */
-        path?: TouchPathPoint[];
-    };
-
-export interface PasscodeKeypadLayout {
-    // x for columns [1,4,7/0], [2,5,8], [3,6,9]
-    columnX: [number, number, number];
-    // y for rows [1,2,3], [4,5,6], [7,8,9], [0]
-    rowY: [number, number, number, number];
-}
-
-// Standard iOS numeric keypad: 1-9 in a 3x3 grid, 0 centered beneath it.
-// Row spacing may vary by device profile, so rows are stored explicitly.
-export function passcodeDigitPoint(digit: number, layout: PasscodeKeypadLayout): { x: number; y: number } {
-    if (digit === 0) {
-        return { x: layout.columnX[1], y: layout.rowY[3] };
-    }
-    const index = digit - 1;
-    return {
-        x: layout.columnX[index % 3],
-        y: layout.rowY[Math.floor(index / 3)],
-    };
-}
+// The backend-neutral types and gesture code moved to phone.ts and gestures.ts;
+// re-exported here so older imports keep working.
+export {
+    AppState,
+    RemoteDeviceError,
+    type PasscodeKeypadLayout,
+    type PhoneTouch,
+    type RemoteAction,
+    type ScreenInfo,
+    type ScreenSize,
+    type TouchEvent,
+    type TouchPathPoint,
+} from './phone.js';
+export {
+    passcodeDigitPoint,
+    planTouchGesture,
+    swipeTouch,
+    unlockWithKeypad,
+    validateAction,
+    validatePoint,
+    type TouchGesture,
+    type UnlockDevice,
+} from './gestures.js';
 
 interface WdaPayload<T> {
     value: T;
@@ -117,31 +73,6 @@ export interface RemoteControl {
     isLocked(udid: string): Promise<boolean>;
     /** Drop any cached client for this device so its next use re-reads devices.json. */
     forget?(udid: string): void;
-}
-
-export class RemoteDeviceError extends Error {
-    /** WDA's HTTP status, when WDA answered with an error (unset when it couldn't be reached). */
-    status?: number;
-}
-
-/** XCUIApplicationState, as WDA's /wda/apps/state answers it. */
-export const AppState = {
-    unknown: 0,
-    notRunning: 1,
-    runningBackgroundSuspended: 2,
-    runningBackground: 3,
-    runningForeground: 4,
-} as const;
-export type AppState = typeof AppState[keyof typeof AppState];
-
-/**
- * A phone's touch screen as automation sees it: `perform` plays one
- * finger's pointer actions on the device (WDA: straight through its
- * coordinate route). Get one from PhoneControl.touch(udid).
- */
-export interface PhoneTouch {
-    readonly udid: string;
-    perform(actions: readonly PointerAction[]): Promise<void>;
 }
 
 const HEADER_END = Buffer.from('\r\n\r\n');
@@ -700,99 +631,12 @@ export class WdaRemoteControl implements PhoneControl {
     }
 }
 
-/** What unlockWithKeypad needs from a phone. */
-export interface UnlockDevice {
-    isLocked(): Promise<boolean>;
-    /** Wakes the screen (WDA: the Home button). */
-    pressHome(): Promise<void>;
-    screenSize(): Promise<ScreenSize>;
-    perform(actions: readonly PointerAction[]): Promise<void>;
-    sleep?(ms: number): Promise<void>;
-}
-
-/**
- * Wakes and unlocks a phone, the same way for every backend: press Home to
- * wake the screen, swipe up from the bottom edge, then tap the passcode on the
- * keypad. Does nothing when the phone is unlocked.
- *
- * WDA's own /wda/unlock just presses Home twice, which only works on
- * Home-button phones: on Face ID models (iPhone X and later) the lock screen
- * stays up until it is swiped away. Without a passcode the swipe lands on the
- * last app / Home Screen; with one, on the keypad.
- */
-export async function unlockWithKeypad(
-    device: UnlockDevice,
-    passcode: string | undefined,
-    layout: PasscodeKeypadLayout,
-): Promise<void> {
-    const wait = device.sleep ?? sleep;
-    if (!(await device.isLocked())) return;
-    if (passcode !== undefined && !/^\d+$/.test(passcode)) {
-        throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
-    }
-    const swipeUpFromBottom = async ({ width, height }: ScreenSize): Promise<void> => {
-        const x = Math.round(width / 2);
-        const gesture = planTouchGesture({
-            type: 'swipe', startX: x, startY: height - 8, endX: x, endY: Math.round(height * 0.45),
-            durationMs: 250, humanize: 'path',
-        }, { width, height });
-        await device.perform(gesture.actions);
-    };
-    await device.pressHome();
-    await wait(600);
-    const screenSize = await device.screenSize();
-    await swipeUpFromBottom(screenSize);
-    await wait(800);
-    if (!passcode) {
-        if (await device.isLocked()) {
-            // A notification or the screen dimming can eat the first swipe.
-            await device.pressHome();
-            await wait(600);
-            await swipeUpFromBottom(screenSize);
-            await wait(800);
-        }
-        if (await device.isLocked()) {
-            throw new RemoteDeviceError('Device is still locked after swiping up; if it has a passcode, save it on the device page');
-        }
-        return;
-    }
-    for (const character of passcode) {
-        const digit = Number(character);
-        if (!Number.isInteger(digit) || digit < 0 || digit > 9) {
-            throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
-        }
-        const { x, y } = passcodeDigitPoint(digit, layout);
-        const { actions } = planTouchGesture({ type: 'tap', x, y, humanize: true }, { width: Infinity, height: Infinity });
-        await device.perform(actions);
-        await wait(250);
-    }
-    if (await device.isLocked()) {
-        throw new RemoteDeviceError('Device is still locked after entering the passcode');
-    }
-}
-
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
-}
-
-export function validatePoint(x: number, y: number, { width, height }: ScreenSize): boolean {
-    return Number.isFinite(x) && Number.isFinite(y)
-        && x >= 0 && x <= width && y >= 0 && y <= height;
-}
-
-export function validateAction(action: RemoteAction, screenSize: ScreenSize): void {
-    if (action.type !== 'tap' && action.type !== 'swipe') return;
-    const valid = action.type === 'tap'
-        ? validatePoint(action.x, action.y, screenSize)
-        : validatePoint(action.startX, action.startY, screenSize)
-            && validatePoint(action.endX, action.endY, screenSize);
-    if (!valid) {
-        throw new RemoteDeviceError('Touch coordinates are outside the device screen');
-    }
 }
 
 function pointerSource(actions: W3cActionItem[]): W3cPointerSource[] {
@@ -802,69 +646,6 @@ function pointerSource(actions: W3cActionItem[]): W3cPointerSource[] {
         parameters: { pointerType: 'touch' },
         actions,
     }];
-}
-
-export interface TouchGesture {
-    actions: PointerAction[];
-    touch: TouchEvent;
-}
-
-const EXACT_TAP_HOLD_MS = 80;
-const EXACT_SWIPE_HOLD_MS = 100;
-
-/**
- * Turn a tap/swipe action into the pointer actions to perform plus a summary
- * of the touch they make, applying the requested randomization.
- * Points are kept on screen.
- */
-export function planTouchGesture(
-    action: Extract<RemoteAction, { type: 'tap' | 'swipe' }>,
-    screenSize: ScreenSize,
-    random: Random = Math.random,
-): TouchGesture {
-    const keepOnScreen = (items: PointerAction[]): PointerAction[] => items.map((item) => item.type === 'pointerMove'
-        ? { ...item, x: Math.min(screenSize.width, Math.max(0, item.x)), y: Math.min(screenSize.height, Math.max(0, item.y)) }
-        : item);
-    if (action.type === 'tap') {
-        const actions = keepOnScreen(action.humanize === true
-            ? humanTap({ x: action.x, y: action.y }, { radius: 0 }, random).actions
-            : [
-                { type: 'pointerMove', duration: 0, x: action.x, y: action.y },
-                { type: 'pointerDown', button: 0 },
-                { type: 'pause', duration: EXACT_TAP_HOLD_MS },
-                { type: 'pointerUp', button: 0 },
-            ]);
-        return { actions, touch: { type: 'tap', x: action.x, y: action.y } };
-    }
-    const from = { x: action.startX, y: action.startY };
-    const to = { x: action.endX, y: action.endY };
-    let actions: PointerAction[];
-    if (action.humanize === 'full') {
-        actions = humanSwipe(from, to, action.durationMs, {}, random).actions;
-    } else if (action.humanize === 'path') {
-        const none = { x: 0, y: 0 };
-        actions = humanSwipe(from, to, action.durationMs, { startRadius: none, endRadius: none, durationJitter: 0 }, random).actions;
-    } else {
-        actions = [
-            { type: 'pointerMove', duration: 0, x: from.x, y: from.y },
-            { type: 'pointerDown', button: 0 },
-            { type: 'pause', duration: EXACT_SWIPE_HOLD_MS },
-            { type: 'pointerMove', duration: action.durationMs, x: to.x, y: to.y },
-            { type: 'pointerUp', button: 0 },
-        ];
-    }
-    actions = keepOnScreen(actions);
-    const touch = swipeTouch(actions);
-    // The exact swipe reports the movement time it was given (its fixed hold comes before it).
-    return { actions, touch: action.humanize ? touch : { ...touch, durationMs: action.durationMs } };
-}
-
-/** Summary of a swipe, including its real trajectory. `durationMs` is finger down to lift, the touch-down pause included (as the phone measures it). */
-export function swipeTouch(actions: readonly PointerAction[]): Extract<TouchEvent, { type: 'swipe' }> {
-    const path = pathFromActions(actions);
-    const start = path[0] ?? { x: 0, y: 0, t: 0 };
-    const end = path.at(-1) ?? start;
-    return { type: 'swipe', startX: start.x, startY: start.y, endX: end.x, endY: end.y, durationMs: end.t - start.t, path };
 }
 
 function withViewportOrigin(item: PointerAction): W3cActionItem {

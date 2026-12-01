@@ -15,24 +15,23 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import { coordinatesForProfile } from '../coordinates.js';
+import { planTouchGesture, unlockWithKeypad, validateAction, validatePoint } from '../gestures.js';
 import type { PointerAction, Random } from '../humanize.js';
 import { sharedLastFrameStore, type LastFrameStore } from '../last-frame.js';
-import type { AppSession, AppSessionOptions, PhoneControl } from '../phone-control.js';
-import { ScreenKeyboard } from '../screen-keyboard.js';
-import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
 import {
     AppState,
     RemoteDeviceError,
-    planTouchGesture,
-    unlockWithKeypad,
-    validateAction,
-    validatePoint,
+    type AppSession,
+    type AppSessionOptions,
     type PasscodeKeypadLayout,
     type PhoneTouch,
     type RemoteAction,
     type ScreenInfo,
     type ScreenSize,
-} from '../wda-remote.js';
+} from '../phone.js';
+import type { PhoneControl } from '../phone-control.js';
+import { ScreenKeyboard } from '../screen-keyboard.js';
+import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
 import { pointToHid, RestartingHidLink, type HidFrame, type HidLinkHandle } from './hid-link.js';
 
 // ---- pointer actions → one helper touch timeline ----

@@ -5,34 +5,13 @@
 // checks) uses WdaRemoteControl itself. Which backend a phone uses is
 // RegisteredDevice.controlBackend (registry.ts).
 
+import type { AppSession, AppSessionOptions, AppState, PhoneTouch, RemoteAction, ScreenInfo } from './phone.js';
 import type { TypingReport } from './typing.js';
-import type { AppState, PhoneTouch, RemoteAction, ScreenInfo } from './wda-remote.js';
+
+// Moved to phone.ts; re-exported so older imports keep working.
+export type { AppSession, AppSessionOptions } from './phone.js';
 
 export type ControlBackend = 'wda' | 'coredevice' | 'ble';
-
-/** How to open an app for automation (PhoneControl.openApp). */
-export interface AppSessionOptions {
-    /**
-     * true: relaunch the app from cold (terminating it first if it runs).
-     * false: attach to it as it is: launched if not running, brought to the
-     * front if in the background, left alone if already in front.
-     */
-    launch: boolean;
-    /** Close the app when the session closes. Defaults to `launch`. */
-    terminateOnClose?: boolean;
-}
-
-/** One app opened for automation (WDA: a WDA session on that app). */
-export interface AppSession {
-    readonly udid: string;
-    readonly bundleId: string;
-    /** False once the app session is gone (WDA: another session replaced it, or WDA restarted). */
-    isAlive(): Promise<boolean>;
-    /** Brings the app back to the front (launching it if it was closed). */
-    activate(): Promise<void>;
-    /** Ends the session (once); closes the app when it was opened with terminateOnClose. */
-    close(): Promise<void>;
-}
 
 /**
  * One phone's controls. Methods take the phone's udid (like the dashboard's

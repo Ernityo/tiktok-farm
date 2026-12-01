@@ -1,9 +1,10 @@
 import { coordinatesForProfile } from './coordinates.js';
+import type { PhoneTouch, RemoteAction, ScreenInfo } from './phone.js';
 import type { PhoneControl } from './phone-control.js';
 import { bleControlForDevice, phoneControlForDevice, type PhoneControlOptions } from './phone-control-factory.js';
 import { controlBackendOf, loadRegisteredDevices, type ControlBackend, type RegisteredDevice } from './registry.js';
 import type { TypingReport } from './typing.js';
-import { WdaRemoteControl, type PhoneTouch, type RemoteAction, type RemoteControl, type ScreenInfo } from './wda-remote.js';
+import { WdaRemoteControl, type RemoteControl } from './wda-remote.js';
 import { passcodeForDevice } from './secrets.js';
 import { verifyWdaTarget } from './verify-wda.js';
 

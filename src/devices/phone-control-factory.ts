@@ -17,9 +17,10 @@
 import { BleRemoteControl } from './ble/ble-remote.js';
 import { coordinatesForProfile } from './coordinates.js';
 import { CoreDeviceRemoteControl, type CoreDeviceRemoteOptions } from './coredevice/coredevice-remote.js';
+import type { PasscodeKeypadLayout } from './phone.js';
 import type { ControlBackend, PhoneControl } from './phone-control.js';
 import { controlBackendOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
-import { WdaRemoteControl, type PasscodeKeypadLayout } from './wda-remote.js';
+import { WdaRemoteControl } from './wda-remote.js';
 
 /** What a WDA control is built with (WdaRemoteControl's constructor, minus the udid). */
 export type WdaControlOptions = Omit<NonNullable<ConstructorParameters<typeof WdaRemoteControl>[0]>, 'deviceUdid'>;

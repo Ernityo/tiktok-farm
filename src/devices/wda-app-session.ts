@@ -1,7 +1,7 @@
-import type { AppSession, AppSessionOptions } from './phone-control.js';
+import type { AppSession, AppSessionOptions } from './phone.js';
 import type { WdaRemoteControl } from './wda-remote.js';
 
-export type { AppSessionOptions } from './phone-control.js';
+export type { AppSessionOptions } from './phone.js';
 
 /**
  * The capabilities the Appium XCUITest driver (7.26.3, startWdaSession in

@@ -52,21 +52,23 @@ import { setTimeout as delay } from 'node:timers/promises';
 import sharp from 'sharp';
 
 import { DevicectlApps, type DevicectlRunner } from '../devicectl.js';
+import { planTouchGesture } from '../gestures.js';
 import type { Point, PointerAction, Random } from '../humanize.js';
+import {
+    AppState,
+    RemoteDeviceError,
+    type AppSession,
+    type AppSessionOptions,
+    type PhoneTouch,
+    type RemoteAction,
+    type ScreenInfo,
+    type ScreenSize,
+} from '../phone.js';
 import { ScreenCapture } from '../screen-capture.js';
 import { ScreenKeyboard } from '../screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
-import type { AppSession, AppSessionOptions, PhoneControl } from '../phone-control.js';
-import {
-    AppState,
-    planTouchGesture,
-    RemoteDeviceError,
-    type PhoneTouch,
-    type RemoteAction,
-    type RemoteControl,
-    type ScreenInfo,
-    type ScreenSize,
-} from '../wda-remote.js';
+import type { PhoneControl } from '../phone-control.js';
+import type { RemoteControl } from '../wda-remote.js';
 import { CursorTracker, type CursorObservation, type PressCorrection, type VerifyOptions } from './cursor-tracker.js';
 import {
     BLE_REST_MS,
