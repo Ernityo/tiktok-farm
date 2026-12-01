@@ -278,7 +278,8 @@ Both phones were left on the Home screen with Farm Bench closed.
 
 ### Still to measure
 
-- **SE3, all of it.** The phone was locked with a passcode (`devicectl device info lockState`:
+- **SE3, all of it.** Done at `79c584d`, see "Step 4 check" below. What follows is the note from
+  the step 2 check. The phone was locked with a passcode (`devicectl device info lockState`:
   `passcodeRequired: true`) and no passcode is saved. After unlocking it by hand:
 
   ```sh
@@ -292,3 +293,294 @@ Both phones were left on the Home screen with Farm Bench closed.
   (`web` was not started for this check).
 - **A saved `ble` bench baseline.** Not saved, because the run fails. After the touch matching is
   fixed: `npm run bench:e2e -- --udid 00008030-00096C380238802E --app tiktok --backend ble`.
+
+## Step 4 check (2026-12-01, commit `79c584d`)
+
+Step 4 is the new hands classes, one devicectl module and one app session. `npm run check` was green
+at `79c584d` before the phones were touched (763 tests). Only the Home screen and Farm Bench were
+used. `bench:e2e --app tiktok` drives Farm Bench (`com.example.farmbench`) with recorded TikTok
+screens; the real TikTok app is not opened (checked in `src/bench/e2e.ts` and `src/bench/e2e-agent.ts`).
+
+The app and gesture checks below were done with small throwaway scripts that call
+`phoneControlFor(udid)` and use its `hands`. `appState` numbers: 0 unknown, 1 not running,
+2 background suspended, 3 background, 4 foreground.
+
+| Phone | Lock state found | Bench at `79c584d` | Apps, tap, swipe through `hands` | Capture |
+| --- | --- | --- | --- | --- |
+| XR | unlocked, no passcode | PASS, no regression | work | same as before |
+| 11 Pro Max | unlocked (by hand, before) | FAIL on the known BLE checks, plus swipe curvature this time | work | same as before |
+| SE3 | locked; unlocked by a script written for this check (see below) | FAIL on the two known CoreDevice checks only | work | first Home screen number |
+
+### iPhone XR (WDA)
+
+**Bench.** Same command as above (6 videos). **PASS**, no regression against the saved `tiktok/wda`
+baseline. Run folder `.bench-runs/2026-12-01T10-18-29-763/`.
+
+| Check | Step 2 `6f4c85a` | Step 4 `79c584d` |
+| --- | --- | --- |
+| Gestures recorded, all from the farm | 15 of 15 | 14 of 14 |
+| Taps in their button | 7/7, worst miss 0.0 pt | 7/7, worst miss 0.0 pt |
+| Swipes that paged | 8/8 | 7/7 |
+| Typed text exact | 1/1 | 1/1 |
+| Planned actions done | 3/3 | 3/3 |
+| Decisions matched | 6/6 | 6/6 |
+| Capture time in the session | median 97 ms, p90 114 ms, worst 1123 ms (50) | median 99 ms, p90 111 ms, worst 806 ms (50) |
+| Action time beyond the touch | median 315 ms, p90 352 ms (14) | median 316 ms, p90 344 ms (13) |
+| Tap down time | median 108 ms | median 108 ms |
+| Swipe speed | median 1.00 pt/ms | median 0.91 pt/ms |
+| Tap drawings hidden from captures | yes (0 of 42) | yes (0 of 41) |
+| Offline suite | 63/63 | 63/63 |
+
+The one swipe less is in the creator's profile: the step 2 run swiped once between the tap on the
+profile video and the tap on Back, this run did not. The other 14 touches are the same ones in the
+same order.
+
+**Apps through WDA** (`hands.openApp`, a `WdaAppSession`):
+
+| Step | Result |
+| --- | --- |
+| `openApp(Farm Bench, launch: true)` | 1358 ms and 2513 ms (two runs); `appState` 4; `isAlive()` true; devicectl lists the process |
+| Go Home (`/wda/homescreen`), then `appState` | 2; `isAlive()` true |
+| `hands.activateApp` | 177 ms; `appState` 4 |
+| `session.activate()` after Home | 161 ms; `appState` 4 |
+| `session.close()` | 1067 ms, 1069 ms and 1109 ms (three runs); `isAlive()` false; devicectl lists no process; `appState` 1 |
+| `terminateApp` when not running | false |
+
+**Actions through `hands`.**
+
+- Swipe on the Home screen (`hands.perform`): the page changed, and the swipe back returned to the
+  first page.
+- Tap in Farm Bench (`hands.perform` on the Replay row of its menu): the Replay screen opened.
+- `button('volumeUp')` and `button('volumeDown')`: 239 ms and 255 ms, no error.
+- `control.lock`: 622 ms, `isLocked()` true. `button('lock')` alone: `isLocked()` true 1.5 s later.
+- `control.unlock` (no passcode): 2.6 s, `isLocked()` false. Done twice.
+- Typing: the bench comment (22 taps, typed text exact).
+
+**`hands.button('home')` does not leave an app on this phone.** With Farm Bench in front,
+`/wda/pressButton` with `home` answers 200 and nothing happens: `appState` stays 4 after 0.5 s,
+2 s and 5 s, and the screenshot still shows Farm Bench. `/wda/homescreen` (`WdaHands.goHome()`, what
+the `home` action uses) does go to the Home screen. This is not a change of step 4: the `home` action
+used `/wda/homescreen` before too, and wake and unlock use the button press on the lock screen, where
+it works (unlock passed). It matters for steps 5 to 7: on WDA, code that wants the Home screen must
+not use `Hands.button('home')`. On the SE3 the same call does go to the Home screen.
+
+**Capture** (`eyes:check --count 20`, Home screen):
+
+| Method | Grabs | Median (ms) | p90 (ms) | Worst (ms) | Format | Pixels | Median size (KB) | Warm-up grabs (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frame | 20 | 46 | 49 | 49 | jpg | 828x1792 | 219 | 956, 90 |
+| lossless | 20 | 391 | 401 | 407 | png | 828x1792 | 2747 | 443, 429 |
+
+The same as at `97595f5` and `6f4c85a` (46 and 391 ms). File:
+`.bench-runs/eyes-check/xr-2026-12-01-step4-79c584d.json`.
+
+### iPhone 11 Pro Max (BLE)
+
+The phone was unlocked on the Home screen at the start and stayed unlocked. `ble:ping`: connected,
+encrypted, ready.
+
+**Bench.** Same command as above (6 videos). **FAIL**, as before. Run folder
+`.bench-runs/2026-12-01T10-25-26-062/`.
+
+| | Baseline `97595f5` | Step 2 `6f4c85a` | Step 4 `79c584d` |
+| --- | --- | --- | --- |
+| Gestures recorded by Farm Bench | 14 (7 taps, 7 swipes) | 14 (7 taps, 7 swipes) | 14 (7 taps, 7 swipes) |
+| Taps in their button (Farm Bench's own count) | 7 hits, 0 misses | 7 hits, 0 misses | 7 hits, 0 misses |
+| Screens shown | 12 | 12 | 12 |
+| Typed text exact | 1/1 | 1/1 | 1/1 |
+| Planned actions done | 3/3 | 3/3 | 3/3 |
+| Decisions matched | 6/6 | 6/6 | 6/6 |
+| Capture time in the session | median 981 ms, p90 1129 ms (37) | median 973 ms, p90 1152 ms (35) | median 858 ms, p90 1127 ms (37) |
+| Swipe durations on the phone (ms) | 436, 206, 297, 203, 181, 219, 326 | 442, 206, 317, 236, 208, 210, 294 | 404, 245, 313, 187, 210, 181, 308 |
+| Gestures the scorer matched to the farm | 12 of 14 | 2 of 14 | 12 of 14 |
+| Action time beyond the touch (scorer) | median 4438 ms, p90 9062 ms (11) | median 8924 ms, p90 12176 ms (2) | median 5648 ms, p90 9936 ms (11) |
+| Accessibility tree reads | 42 | 42 | 60 |
+| Hover events | 786 | 789 | 758 |
+| Tap drawings hidden from captures | no (4 of 42 regions) | no (4 of 40 regions) | yes (0 of 38 regions) |
+| Offline suite | 63/63 | 63/63 | 63/63 |
+
+Failed checks at `79c584d`: radius tolerance, predicted touches on swipes, mice connected (1), hover
+events, accessibility tree reads, action latency, and **swipe curvature** (median 0.121 of 5 swipes;
+the limit is 0.107). Against the earlier list:
+
+- Swipe curvature is new in the list. The five values are 0.059, 0.121, 0.080, 0.126, 0.149. At
+  `97595f5` they were 0.043, 0.133, 0.146, 0.102, 0.072 (median 0.102, passed). The values are in the
+  same range in both runs; the median of five fell on the other side of the limit.
+- "Tap drawings hidden" is no longer in the list (it passed this time).
+- Accessibility reads went from 42 to 60. They come from typing: Farm Bench counts two reads for
+  each change of the text. This run typed 30 changes (28 taps and 2 slips, each slip is a wrong
+  letter and a delete), the earlier runs 21. The XR shows 42 for its 21 changes too.
+- The scorer's clock guess was -28.1 s this time and matched 12 of 14 gestures (the known
+  `touch-match.ts` problem).
+
+Lines seen in the log: "comment failed: Typed the comment but found no send button" (known), one
+"ble: recovering (no #ok reply)", one "still 2.6 pt off after 3 corrections".
+
+**Apps through the single devicectl module** (`hands.openApp`, a `DevicectlAppSession`):
+
+| Step | Result |
+| --- | --- |
+| `openApp(Farm Bench, launch: true)` | 369 ms; `appState` 4 (560 ms to ask); `isAlive()` true (527 ms to ask) |
+| `button('home')` | not possible: `can.buttons` is false and the call throws, as written |
+| `hands.activateApp` | 267 ms; `appState` 4 |
+| `session.close()` | 1245 ms; `isAlive()` false; devicectl lists no process; `appState` 1 |
+| DVT kill fallback | not used (no warning printed) |
+| `terminateApp` when not running | false (533 ms) |
+| `appState` of a bundle id that is not installed | 0 (unknown) |
+
+A second close of a Farm Bench process in the background (`DevicectlApps.terminateApp`): true, 1282 ms.
+
+**Actions through `hands`**, inside Farm Bench:
+
+- Tap (`hands.perform` on the Replay row of the menu): the pointer was found, the press landed, the
+  Replay screen opened (3960 ms; "still 3.6 pt off after 3 corrections" was printed).
+- Swipe (`hands.perform`, 414 pt screen, from y 600 up to y 358): played without error in 4115 ms.
+  The menu does not scroll, so this only shows the gesture runs; the bench run shows swipes page
+  (7 swipes recorded, all screens reached).
+- Typing: the bench comment (typed text exact).
+
+**`ble:tap-check`, dry run (moves only, no press), Home screen.** The pointer was found at every
+one of the 24 targets, with no homing. The tool's own pass rule (20 targets in a row within 2 pt)
+**failed**, at both commits, with the same seed (124884):
+
+| | Step 2 `6f4c85a` (in a worktree) | Step 4 `79c584d` |
+| --- | --- | --- |
+| Targets within 2 pt | 11 of 24 | 15 of 24 |
+| Longest streak | 4 | 7 |
+| Worst error | 4.99 pt | 4.73 pt |
+| Mean error | 2.42 pt | 1.95 pt |
+| Targets where the corrections stopped short | 16 | 11 |
+| Corrections, frames | 62, 111 | 54, 103 |
+| Homings | 0 | 0 |
+
+So step 4 did not make it worse. It is worse than the result written in `docs/ble-handoff-2.md`
+(24 of 24, worst 1.48 pt). In the log, small corrections move the pointer more than planned
+(planned 2.8 pt, moved 5.0 pt; planned 4.2 pt, moved 7.1 pt), so the pointer jumps over the target.
+Not looked into here. `ble:tap-check --press` was not run: the Home page shown has app icons at
+most targets, and the presses are covered by the bench run and the tap above.
+
+**Capture** (`eyes:check --count 20`, Home screen):
+
+| Method | Grabs | Median (ms) | p90 (ms) | Worst (ms) | Format | Pixels | Median size (KB) | Warm-up grabs (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frame | 20 | 981 | 1001 | 1017 | png | 1242x2688 | 7091 | 1608, 1065 |
+| lossless | 20 | 1003 | 1012 | 1072 | png | 1242x2688 | 7091 | 985, 994 |
+
+Near the earlier numbers (939 to 969 ms and 953 to 958 ms). File:
+`.bench-runs/eyes-check/11pm-2026-12-01-step4-79c584d.json`. The stray `.tmp` last-frame file
+appeared again and was deleted.
+
+### iPhone SE3 (CoreDevice)
+
+All SE3 numbers here are from `79c584d`. There is no SE3 number from before the refactor on an app
+or Home screen (only the lock-screen ones at the top of this file).
+
+**Lock state and unlock.** The phone was locked. A passcode is now saved in `devices.json`.
+**`control.unlock` does not work on this phone**, and it is not a step 4 change (the unlock code is
+the one from before; it was never run on an SE3 with a passcode):
+
+- It presses Home, swipes up from the bottom edge and taps the digits. That is the Face ID way.
+  On the SE3 (Home button) the swipe scrolls the notification list of the lock screen up, and
+  no keypad is shown. The six digit taps then land on that list. In this check the list held
+  TikTok and Instagram notifications. The phone stayed locked, no app came to the front, and the
+  call ended with "Device is still locked after entering the passcode".
+- What works, measured by hand with screenshots: Home (wakes the screen), Home again (a "Touch ID"
+  screen with a "Use Passcode" line), tap "Use Passcode" at about (187, 391) pt, then the keypad.
+  Key centres on this screen: columns x 84, 188, 291 pt; rows y 244, 332, 419, 508 pt. The
+  `iphonese3` profile has columns 103, 191, 275 and rows 220, 347, 425, 506 (copied from `iphone8`,
+  up to 30 pt off; the keys have a radius of about 37 pt).
+- A script doing exactly that with the saved passcode unlocked the phone, twice, in 8.6 s each time.
+  It is not in the repo.
+
+Until the unlock is fixed for Home-button phones, do not call `control.unlock` (or start a session)
+on a locked SE3: unlock it first. `bench:e2e` and the agent session call it when the phone is locked.
+
+After the unlock the phone showed a banner "Device Hub: This device was viewed remotely from Mac".
+
+**Capture** (`eyes:check --count 50`, Home screen, unlocked):
+
+| Method | Grabs | Median (ms) | p90 (ms) | Worst (ms) | Format | Pixels | Median size (KB) | Size range (KB) | Warm-up grabs (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frame | 50 | 308 | 317 | 337 | png | 750x1334 | 2159 | 2159-2160 | 352, 322 |
+| lossless | 50 | 308 | 315 | 322 | png | 750x1334 | 2159 | 2159-2160 | 311, 308 |
+
+The lock-screen numbers at `b6cfa54` were 310 and 312 ms. The phone did not lock during the run.
+File: `.bench-runs/eyes-check/se3-2026-12-01-step4-79c584d-home.json`.
+
+**Bench.** First SE3 run (7 SE3 screens in the feed, 6 videos):
+
+```sh
+npm run bench:e2e -- --udid 00008110-0004189901FB801E --app tiktok --backend coredevice --videos 6
+```
+
+**FAIL** on two checks, both the known CoreDevice ones (`docs/ios27-coredevice-control-plan.md`):
+contact radius (3335 pt on every sample) and radius tolerance (0). There is no saved `coredevice`
+baseline to compare with. Run folder `.bench-runs/2026-12-01T10-43-05-763/`.
+
+| Check | Result |
+| --- | --- |
+| Gestures recorded, all from the farm | 12 of 12 (6 taps, 6 swipes) |
+| Taps in their button | 6/6, worst miss 0.0 pt |
+| Swipes that paged | 6/6 |
+| Typed text | no comment in this run (the SE3 screens have no comment sheet with a text box) |
+| Planned actions done | 4/4 (like, save, follow +, follow from profile) |
+| Decisions matched | 6/6 |
+| Capture time in the session | median 178 ms, p90 189 ms, worst 197 ms (43 captures) |
+| Action time beyond the touch | median 2 ms, p90 3 ms (12 actions) |
+| Tap down time | median 75 ms |
+| Swipe speed | median 0.91 pt/ms |
+| Swipe durations on the phone (ms) | 408, 291, 401, 300, 366, 332 |
+| Mice, hover events, accessibility reads | 0, 0, 0 |
+| Tap drawings hidden from captures | yes (0 of 46 regions) |
+| Offline suite | 63/63 |
+
+After every swipe the log says "the frame after the swipe was stale (grab 163 to 197 ms)"; the
+session took another frame each time and all six decisions matched.
+
+**Apps through the single devicectl module** (`hands.openApp`, a `DevicectlAppSession`):
+
+| Step | Result |
+| --- | --- |
+| `openApp(Farm Bench, launch: true)` | 363 ms; `appState` 4 (532 ms to ask); `isAlive()` true |
+| `button('home')` (237 ms), then `appState` | 3 (background); `isAlive()` true; the screenshot shows the Home screen |
+| `hands.activateApp` | 261 ms; `appState` 4; the menu is shown again |
+| `session.close()` | 1161 ms; `isAlive()` false; devicectl lists no process; `appState` 1 |
+| `hands.terminateApp` while running | true, 1186 ms; devicectl lists no process |
+| DVT kill fallback | not used in any close (no warning printed) |
+| DVT kill called directly (`dvtKillApp`) with Farm Bench running | true, 1099 ms; devicectl lists no process |
+| `terminateApp` when not running | false (497 ms) |
+| `appState` of a bundle id that is not installed | 0 (unknown) |
+
+**Actions through `hands`.**
+
+- Swipe on the Home screen (`hands.perform`, 251 to 253 ms): the page changed, and the swipe back
+  returned to the first page.
+- Tap in Farm Bench (`hands.perform` on the Replay row, 103 ms): the Replay screen opened.
+- `button('home')`: leaves the app (see the table).
+- `control.lock`: 539 ms, `isLocked()` true.
+- Unlock: only with the script described above.
+
+### Not checked in step 4
+
+- **RSD recovery** ("Failed to allocate RSD device" with `-q`) on any phone: the error did not
+  happen and was not provoked (killing CoreDeviceService on the Mac touches every phone). Still
+  unsure, as written in the plan.
+- **The DVT kill as a fallback inside `terminateApp`**: no close needed it. Only the direct call was
+  checked, on the SE3.
+- **Typing on the SE3**: the bench run had no comment, and no text was typed elsewhere.
+  To check: `npm run bench:e2e -- --udid 00008110-0004189901FB801E --app tiktok --backend coredevice`
+  once an SE3 comment sheet screen exists (`docs/bench-screens.md`).
+- **`control.unlock` on the SE3**: broken as described; to check again after a fix, lock the phone
+  and run a session, or call `control.unlock` from a script.
+- **`ble:tap-check --press`** on the 11 Pro Max, on an empty Home page or the Farm Bench canvas:
+  `npm run ble:tap-check -- --udid 00008030-00096C380238802E --devices devices.json --press`.
+- **Dashboard** page: `web` was not started.
+
+### State left
+
+All three phones are unlocked on the Home screen and devicectl lists no Farm Bench process.
+`bench:e2e` leaves Farm Bench open in front at the end of a run (it attaches without a relaunch, so
+its session does not close the app); it was closed by the app-session check after each run. On the
+XR and the 11 Pro Max a Farm Bench process was found again in the background some minutes after a
+close that had been confirmed (Home screen in front); why was not found. It was closed again
+(`terminateApp` true, 1452 ms and 1282 ms) and had not come back 45 s later.
