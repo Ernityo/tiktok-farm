@@ -111,26 +111,53 @@ Two optional calibration fields absorb that, written by `npm run ble:gain-probe 
 `planGain` (multiplier on the model for planned moves, default 1) and `restBonusPt` (extra points on a move's
 first report when the pointer was still >= 1 s, default 0). `ble:calibrate` keeps them when it rewrites the rest.
 
+## Swipe timing and radio rationing (Farm Bench, 2026-11-30/12-01)
+
+`runs/bench-swipes.ts N` (gitignored) swipes N times on Farm Bench replay and compares what the Mac sent
+(`BleRemoteControl.lastDrag`) with what iOS recorded.
+
+| | Mac sent / planned | iOS duration / planned | release speed (iOS) |
+| --- | --- | --- | --- |
+| one report per USB round trip (before) | 1.5-1.8 x | 1.6-3.1 x (352-703 ms for 152-242 ms) | 0.0-0.4 pt/ms |
+| batched, ESP32-paced | ~1.1 x | median 1.11-1.33 x | ~0.5-0.7 pt/ms |
+| + planned from the end, release in the batch | 1.03 x | median 0.90 x, max 1.16 x | median 1.26 pt/ms (cap ~1.5) |
+
+Before: each report waited for its USB echo plus the link's report interval (which throttles itself to
+25.5 ms on notify retries), and every drag ended on a small remainder report with the release one round trip
+later. TikTok A4 after the fix (2026-12-01, 6 swipes >= 200 pt): 6/6 paged, checked frame by frame.
+
+Radio rationing: at times iOS serves the link in clumps of ~3 connection events 15 ms apart, then an ~85 ms
+gap (Farm Bench hover events; bluetoothd's per-link stats show only 16-19 packets/s during a 66 reports/s
+burst, rssi -47, no failures). It comes and goes (absent for whole runs, then present for an hour), with or
+without screenshots, at any ESP32 TX power (-9/+3/+9 dBm gave the same timing; `P <dBm>` sets it live). During
+it, reports arrive bunched, iOS accelerates the bunches, and glides overshoot: a 209 pt glide landed 17 pt past
+its target. Hence the 4 %/pt drift in the verify policy: taps after glides over ~100 pt get a frame first.
+`runs/hover-gaps.ts` measures it.
+
 ## How BleRemoteControl works
 
 `src/devices/ble/ble-remote.ts`, selected per phone by `RegistryRemoteControl` (`src/devices/registry-remote.ts`).
 
 - **Gestures.** Every tap / swipe / key press is a list of `humanize.ts` pointer actions, the same lists WDA
   plays. Button up: a curved glide in linear-range reports (`pointer-planner.ts`). Press: settle 80-140 ms,
-  link health check, button down. Button down: the path is resampled on the link's report clock (~17 ms) and
-  sent as relative reports. Release, settle 60-100 ms.
+  link health check, button down. Button down: the path is resampled on a 15 ms clock and sent as relative
+  reports in one batched serial line the ESP32 paces itself (`m ..;t 15;m ..;...;t 3;b 0`), ending with the
+  release. Settle 60-100 ms.
 - **Swipes are press-drags.** AssistiveTouch turns "button held + movement" into a finger drag, so lists and
   the TikTok feed scroll with it. Drag reports stay in the linear range (<= maxStep, ~21.2 pt per report with
   the defaults), so a drag is at most ~1240 pt/s; a faster requested swipe is stretched to fit
   (`policy.dragMaxStep` raises the cap, but never past 26 units: iOS accelerates the pointer from ~28 units).
-  The finger lifts while still moving, like a flick. Every non-zero component is >= minStep (8): sideways
+  The finger lifts while still moving, like a flick: drag reports are planned from the END backwards, so the
+  rounding remainder lands at the slow start and the drag ends on full-size reports, and the release goes out
+  in the same connection event as the last move. Every non-zero component is >= minStep (8): sideways
   components appear as occasional +-8-unit reports where the bowed path needs them, so near-vertical swipes
   are mostly axis-only reports (no 3 identical reports in a row is still kept).
 - **Verify / press policy.** The pointer estimate carries an uncertainty: +2 pt + 1 % of the distance per
-  glide, +5 % of the length per drag, back to 1 pt when the pointer is seen in a frame. A CoreDevice frame
+  glide (4 %: see "Radio rationing" below), +5 % of the length per drag, back to 1 pt when the pointer is seen in a frame. A CoreDevice frame
   (0.5-1.5 s) is grabbed before a press only when the position is lost (link opened / reconnected / report
   dropped), the uncertainty exceeds the press tolerance (taps 6 pt, keys 8 pt, swipe starts 15 pt), or 6 moves
-  went unchecked. Then: re-sync, and a small corrective move if the pointer is more than 2 pt off. A pointer
+  went unchecked. Then: re-sync, and a small corrective move if the pointer is more than 2 pt off (5 pt for
+  keys: the typing engine aims +-5 pt around the key centre anyway). A pointer
   that is not found is nudged awake and looked for again; if the position is lost the gesture fails
   (`cursor-lost`) rather than press blind. All numbers are in `DEFAULT_BLE_VERIFY_POLICY`.
 - **No homing in apps.** Homing runs only from `relocate({ onSpringBoard: true })` (the caller states the
@@ -138,12 +165,25 @@ first report when the pointer was still >= 1 s, default 0). `ble:calibrate` keep
 - **Link errors.** A recovered hiccup (`BleLinkError`, nothing pressed) re-runs the stroke after finding the
   pointer again. `BlePressUncertainError` is never retried: `BleRemoteError` kind `press-uncertain`.
   `BleLinkDownError`: kind `link-down`, the port is closed and reopened on the next call.
-- **Screens.** `captureScreen` / `getScreenshot` (flows, keyboard matching) come from DVT, which never draws
-  the pointer; pointer frames come from CoreDevice. Neither needs WDA.
-- **Typing** reuses `screen-keyboard.ts` + `typing.ts`; each key is a mouse press. Glides and the occasional
-  frame make it slower than the requested WPM.
+- **Screens.** `captureScreen` / `getScreenshot` (flows, keyboard matching) come from DVT; pointer frames
+  come from CoreDevice. Neither needs WDA. On iOS 27.2.1 DVT frames DO show the pointer from ~2 s to ~15 s after
+  the last move, so keyboard matching leaves the keys under the pointer out, and taps right of 72 % width glide
+  the pointer back toward the middle afterwards. `BLE_FRAME_DIR=<dir>` keeps every pointer frame (debugging),
+  `BLE_VERIFY_LOG=1` logs each pre-press check (miss vs expected uncertainty).
+- **Typing** reuses `screen-keyboard.ts` + `typing.ts`; each key is a mouse press. References for iOS 27's
+  glass keyboard on the 11 Pro Max: `keyboards/iphone1242-fr-azerty-glass` (system keyboard, bottom row
+  123 | emoji | espace | envoyer, calibrated on Farm Bench) and `...-glass-tiktok` (TikTok's comment box: no
+  emoji key in the bottom row). After a layer toggle the engine looks again up to 3 x 300 ms if the frame
+  still shows the old layer (a DVT frame grabbed right after a BLE release can predate the switch). Speed:
+  ~2.3 s per character (21-22 characters in 47-55 s), because a frame check is due every 1-2 keys while key
+  glides miss by 1.5-12 pt (median ~5) on a rationed radio.
+- **Typing results.** Farm Bench: "trop bien cette video" exact (Farm Bench's own text log). Real TikTok
+  (2026-12-01, not sent): "j'adore cette ambiance" typed with every key right (iOS capitalized the J), the
+  pink send button found at (376, 552), the text deleted with a held delete key, the sheet closed by a swipe.
 - **Apps.** `launchApp` (cold), `activateApp`, `terminateApp`, `openUrl` over `xcrun devicectl`
-  (`src/devices/devicectl.ts`).
+  (`src/devices/devicectl.ts`). "Failed to allocate RSD device" restarts CoreDeviceService and retries once.
+  `terminateApp` gives devicectl 25 s, then kills the app over DVT (`src/devices/dvt/dvt_kill.py`): a hung
+  devicectl once left TikTok playing for minutes after a test.
 - **Serial port.** Opened on the first input, closed after 20 s without input, so only the process that is
   driving the phone holds it.
 
@@ -152,6 +192,9 @@ first report when the pointer was still >= 1 s, default 0). `ble:calibrate` keep
 - Home / lock / unlock / wake / volume (hardware buttons; a mouse can't press them) and `isLocked`. Unlock the
   phone by hand before automation.
 - The dashboard's live MJPEG view (no WDA). "Take new frame" works.
-- The TikTok / Instagram / Facebook doomscroll and post scripts still build `WdaRemoteControl` +
-  `WdaAppSession` themselves; they are not switched to the dispatcher yet. The dashboard and the MCP
-  `type_text` tool are.
+- Posting (media import needs WDA). The doomscroll scripts, the agent session, the dashboard and the MCP
+  tools go through the per-device dispatcher (`src/devices/flow-control.ts`); the scheduler executor and
+  `registration.ts` still build WDA clients.
+- Detection tells Farm Bench sees on BLE: a mouse is connected (`mice=1`), hover events (~400-700 per run),
+  touch radius constant (44.80, tolerance 0), no predicted touches, and 42 accessibility reads during typing
+  (cause not known yet).
