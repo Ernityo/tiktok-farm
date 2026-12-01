@@ -1,8 +1,8 @@
 // BleRemoteControl: the PhoneControl of a phone driven with the ESP32 BLE HID mouse + AssistiveTouch, with
 // WebDriverAgent fully stopped (docs/ble-backend.md). A thin wrapper: it holds the phone's eyes (DVT frames:
 // UI state, keyboard matching) and its hands (ble-hands.ts: everything that moves and presses the pointer, and
-// apps over devicectl), and keeps what is not split out yet: performAction, typing, and the "no unlock over a
-// mouse" answers. How a gesture becomes mouse reports is described in ble-hands.ts.
+// apps over devicectl), and keeps what is not split out yet: performAction. Typing, unlock and lock are the
+// skills in skills/. How a gesture becomes mouse reports is described in ble-hands.ts.
 
 import sharp from 'sharp';
 
@@ -16,14 +16,15 @@ import {
     type AppSessionOptions,
     type AppState,
     type Eyes,
+    type PasscodeKeypadLayout,
     type PhoneTouch,
     type RemoteAction,
     type ScreenInfo,
     type ScreenSize,
 } from '../phone.js';
 import type { PhoneControl } from '../phone-control.js';
-import { ScreenKeyboard } from '../screen-keyboard.js';
-import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
+import { typeText, type TypingReport } from '../skills/typing.js';
+import { lock, unlock } from '../skills/unlock.js';
 import type { RemoteControl } from '../wda-remote.js';
 import {
     BleHands,
@@ -45,10 +46,10 @@ export { DevicectlAppSession } from '../apps/devicectl-app-session.js';
 export interface BleRemoteControlOptions extends Omit<BleHandsOptions, 'readScreen'> {
     /** The phone's eyes: DVT frames (UI state, keyboard matching). Default: a DvtEyes on the 'dvt' service. */
     eyes?: Eyes;
-}
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
+    /** The phone's passcode, for the unlock (devices.json `passcode`). Not given: the phone must have none. */
+    passcode?: string;
+    /** Where the profile expects the passcode keys; only compared with the keys seen on screen. */
+    passcodeKeypadLayout?: PasscodeKeypadLayout;
 }
 
 function validPoint(x: number, y: number, { width, height }: ScreenSize): boolean {
@@ -71,12 +72,16 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     /** The pointer: strokes, verify/press policy, link handling, stats; and apps over devicectl. */
     readonly hands: BleHands;
     private readonly log: (message: string) => void;
+    private readonly passcode: string | undefined;
+    private readonly passcodeKeypadLayout: PasscodeKeypadLayout | undefined;
 
     constructor(options: BleRemoteControlOptions) {
         this.deviceUdid = options.udid;
         this.log = options.log ?? ((message) => console.log(`[ble] ${message}`));
         this.eyes = options.eyes ?? withLastFrame(new DvtEyes({ udid: options.udid, service: 'dvt' }), options.udid);
-        const { eyes: _eyes, ...handsOptions } = options;
+        this.passcode = options.passcode;
+        this.passcodeKeypadLayout = options.passcodeKeypadLayout;
+        const { eyes: _eyes, passcode: _passcode, passcodeKeypadLayout: _layout, ...handsOptions } = options;
         this.hands = new BleHands({ ...handsOptions, readScreen: () => this.readScreen() });
     }
 
@@ -142,15 +147,28 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
         return this.hands.isLocked();
     }
 
-    /** A mouse can't press the side button or read the lock state: the phone must already be unlocked (by hand). */
+    /**
+     * The unlock skill (skills/unlock.ts). A mouse can't press the side button or read the lock state, so
+     * the hands lend a lock screen helper (CoreDevice HID over the cable) that is open only for the unlock.
+     * Hands built without a helper: nothing is done, the phone must already be unlocked (by hand).
+     */
     async unlock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        this.log('BLE phone: no unlock over a mouse; it must already be unlocked (by hand)');
+        if (!this.hands.can.unlock) {
+            this.log('BLE phone: no unlock over a mouse; it must already be unlocked (by hand)');
+            return;
+        }
+        await unlock(this.eyes, this.hands, {
+            passcode: this.passcode, keypad: this.passcodeKeypadLayout, screen: await this.hands.screenInfo(),
+            log: (message) => this.log(`unlock: ${message}`),
+        });
     }
 
+    /** The lock skill, through the lock screen helper. */
     async lock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        throw new BleRemoteError('unsupported', 'A BLE phone cannot be locked over the mouse; lock it by hand');
+        if (!this.hands.can.unlock) throw new BleRemoteError('unsupported', 'A BLE phone cannot be locked over the mouse; lock it by hand');
+        await lock(this.hands);
     }
 
     // ---- input
@@ -207,36 +225,13 @@ export class BleRemoteControl implements RemoteControl, PhoneControl {
     }
 
     /**
-     * Types like WdaRemoteControl.typeText: opens the keyboard (tapping `field`), reads keys off DVT frames
-     * and taps each key with the mouse.
+     * The typing skill (skills/typing.ts): opens the keyboard (tapping `field`), reads keys off DVT frames and
+     * taps each key with the mouse. The hands are held for the whole text, each press uses the key tolerance,
+     * and keys under the drawn pointer are not compared (iOS 27 draws it into DVT frames for ~15 s after a move).
      */
     async typeText(udid: string, text: string, options: { field?: Point; wpm?: number; typoRate?: number } = {}): Promise<TypingReport> {
         this.assertTarget(udid);
-        if (typeof text !== 'string' || !text.length) throw new RemoteDeviceError('Enter some text to type');
-        if (Array.from(text).length > MAX_TYPING_LENGTH) {
-            throw new RemoteDeviceError(`Text is too long to type (max ${MAX_TYPING_LENGTH} characters)`);
-        }
-        const { screenSize, scale } = await this.hands.screenInfo();
-        if (options.field && !validPoint(options.field.x, options.field.y, screenSize)) {
-            throw new RemoteDeviceError('Text field coordinates are outside the device screen');
-        }
-        return this.hands.exclusive(async () => {
-            try {
-                const keyboard = new ScreenKeyboard({
-                    screenshot: () => this.getScreenshot(udid),
-                    scale,
-                    perform: (actions) => this.hands.performKey(actions),
-                    // iOS 27 draws the pointer into DVT frames too, for ~15 s after it last moved: while typing it sits on
-                    // the keyboard, so the keys under it (where dead reckoning says it is, give or take) are not compared.
-                    occluded: () => this.hands.occlusion(),
-                });
-                await keyboard.open(options.field);
-                return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate });
-            } catch (error) {
-                if (error instanceof RemoteDeviceError) throw error;
-                throw new RemoteDeviceError(errorMessage(error));
-            }
-        });
+        return typeText(this.eyes, this.hands, text, { ...options, screen: await this.hands.screenInfo() });
     }
 
     /** Find the pointer again (see BleHands.relocate). */

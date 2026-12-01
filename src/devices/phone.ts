@@ -3,8 +3,9 @@
 // CoreDevice HID or the BLE mouse). See docs/hands-eyes-brain-plan.md.
 //
 // Phone, Eyes and Hands are the target interfaces. Eyes are implemented in
-// eyes/, Hands in hands/ (and ble/ble-hands.ts). Phone is not yet: flows still
-// take a PhoneControl (phone-control.ts), which holds an eyes and a hands.
+// eyes/, Hands in hands/ (and ble/ble-hands.ts). Typing and unlock are skills
+// built on both (skills/). Phone is not yet: flows still take a PhoneControl
+// (phone-control.ts), which holds an eyes and a hands.
 
 import type { PointerAction } from './humanize.js';
 
@@ -120,6 +121,12 @@ export interface ScreenOcclusion { x: number; y: number; radiusPt: number }
 /** The hardware buttons hands can press. */
 export type PhoneButton = 'home' | 'lock' | 'volumeUp' | 'volumeDown';
 
+/** What a gesture is for, when the hands may play it differently (BLE only; the other hands ignore it). */
+export interface PerformHint {
+    /** 'key': a key of the on-screen keyboard. BLE: the key tolerance and correction, and no rest glide after the press. */
+    press?: 'key';
+}
+
 /** Returns images of the screen. Reading them (OCR, pixel checks) is the brain's job. */
 export interface Eyes {
     /** The screen now, full resolution, as fast as the tool allows. May be JPEG. */
@@ -138,13 +145,29 @@ export interface Hands {
         buttons: boolean;
         /** Reading the lock state (`isLocked`). */
         lockState: boolean;
-        /** Unlocking with the passcode (BLE: no, the phone is unlocked by hand). */
+        /**
+         * The phone can be unlocked without a human (skills/unlock.ts): its lock screen can be worked through
+         * these hands, or through the ones `withLockScreenHands` lends. A phone with a passcode still needs
+         * that passcode saved.
+         */
         unlock: boolean;
     };
     /** Limits the brain must respect when it plans a gesture (BLE: minimum swipe travel, highest swipe start). */
     readonly limits: { minSwipeTravelPt?: number; maxSwipeStartYPt?: number };
     /** Plays one planned gesture (the PointerAction lists from humanize.ts / gestures.ts), exactly as given. */
-    perform(actions: readonly PointerAction[]): Promise<void>;
+    perform(actions: readonly PointerAction[], hint?: PerformHint): Promise<void>;
+    /**
+     * Runs `fn` alone on these hands: other gestures wait until it ends. `fn` must use the hands it is given
+     * (`held`), not the outer ones. Only on hands that queue their gestures (BLE: typing holds the pointer
+     * for a whole text). Without it, call `fn(hands)`.
+     */
+    exclusive?<T>(fn: (held: Hands) => Promise<T>): Promise<T>;
+    /**
+     * Lends hands that can work the lock screen (buttons, lock state, touches there) for the time of `fn`.
+     * Only on hands that cannot do it themselves (BLE: a CoreDevice helper is opened for `fn` and closed
+     * completely before this returns). Without it, the hands themselves are used.
+     */
+    withLockScreenHands?<T>(fn: (hands: Hands) => Promise<T>): Promise<T>;
     /**
      * Several taps in one go, for fast typing (WDA's tap-sequence route).
      * False when these hands cannot: the caller then plays one tap per `perform`.
@@ -152,8 +175,14 @@ export interface Hands {
     performTapSequence?(actions: readonly PointerAction[]): Promise<boolean>;
     /** Where the hands may cover the screen now (BLE: the pointer). Empty on WDA and CoreDevice. */
     occlusion(): ScreenOcclusion[];
-    /** Presses a hardware button. Throws when `can.buttons` is false. */
+    /**
+     * Presses a hardware button. Throws when `can.buttons` is false. 'home' is the button press only: it
+     * lights a dark screen and works on the lock screen, but on a WDA phone it does not leave an app. To
+     * reach the Home Screen, use goHome().
+     */
     button(name: PhoneButton): Promise<void>;
+    /** Goes to the Home Screen from an app, the way that works on this phone. Throws when `can.buttons` is false. */
+    goHome(): Promise<void>;
     /** Throws when `can.lockState` is false. */
     isLocked(): Promise<boolean>;
     /** Opens `bundleId` for automation and hands back its session. */

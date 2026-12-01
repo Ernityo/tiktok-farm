@@ -246,11 +246,18 @@ export class CoreDeviceHands implements Hands {
 
     /**
      * One button press. Home and lock move the front app away (appState then
-     * answers runningBackground). The lock press is short (LOCK_PRESS_MS).
+     * answers runningBackground), except Home on a locked phone: that only
+     * wakes the screen or asks for the passcode. The lock press is short
+     * (LOCK_PRESS_MS).
      */
     async button(name: PhoneButton): Promise<void> {
-        if (name === 'home' || name === 'lock') this.apps.leftFront();
+        if (name === 'lock' || (name === 'home' && !(await this.isLocked()))) this.apps.leftFront();
         await this.pressButton(name, name === 'lock' ? LOCK_PRESS_MS : undefined);
+    }
+
+    /** The Home button leaves an app on this backend. */
+    goHome(): Promise<void> {
+        return this.button('home');
     }
 
     /** A raw button press that leaves the front-app record alone (Home on the lock screen: wake, unlock). */

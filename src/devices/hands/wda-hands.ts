@@ -102,18 +102,31 @@ export class WdaHands implements Hands {
     /**
      * One button press. 'home' is a plain Home press (/wda/pressButton): it
      * lights a dark screen and stays on the lock screen. To go to the Home
-     * Screen and wait for it, use goHome(). 'lock' is one side-button press
-     * (see pressSideButton); it is not checked here.
+     * Screen and wait for it, use goHome(). 'lock' is a side-button press
+     * (see pressSideButton), checked: the first IOHID event on a freshly
+     * opened session is sometimes dropped, so it is pressed a second time in
+     * the same session when the phone did not lock. (A late-landing first
+     * press just leaves the second one waking the still locked screen.)
      */
     async button(name: PhoneButton): Promise<void> {
         if (name === 'lock') {
-            await this.client.withSession((sessionId) => this.pressSideButton(sessionId));
+            // The side-button press needs a session: the running one (an app
+            // session, say) is reused, else a short-lived one is opened.
+            await this.client.withSession(async (sessionId) => {
+                for (let press = 0; press < 2; press += 1) {
+                    await this.pressSideButton(sessionId);
+                    for (let check = 0; check < 6; check += 1) {
+                        await new Promise((resolve) => setTimeout(resolve, 200));
+                        if (await this.isLocked()) return;
+                    }
+                }
+            });
             return;
         }
         await this.client.postJson('/wda/pressButton', { name: name === 'home' ? 'home' : name === 'volumeUp' ? 'volumeup' : 'volumedown' });
     }
 
-    /** Goes to the Home Screen (POST /wda/homescreen). */
+    /** Goes to the Home Screen (POST /wda/homescreen). A Home button press (`button('home')`) does nothing inside an app on this backend. */
     async goHome(): Promise<void> {
         await this.client.request('/wda/homescreen', { method: 'POST' });
     }

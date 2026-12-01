@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0, 1, 2 and 4 done in code (step 4 still needs its hardware check; step 3 is skipped for now and done later).
+Written 2026-12-01. Status: steps 0, 1, 2, 4, 5 and 5b done and checked on the three phones (step 3 is skipped for now and done later).
 
 ## Goal
 
@@ -149,6 +149,7 @@ closed after a run.
    **Done in code** (see "Step 4 notes"); the hardware check is still open.
 5. **Skills.** `typeText` and `unlock` become functions over a `Phone`. The BLE pointer
    occlusion and key tolerance reach typing through an optional hint from the hands.
+   **Done** (see "Step 5 notes"). 5b, the unlock of the BLE phone without a hand, is done too.
 6. **One factory.** `openPhone(device)` builds eyes and hands, resolves the WDA URL and runs the
    WDA identity check. Add the `hands` / `eyes` fields. Remove every other `new ...RemoteControl`.
 7. **Move the brain.** The agent session, the three doomscroll scripts, posting, comments, the
@@ -320,3 +321,116 @@ For steps 5 to 8:
   them with the controls. `WdaAppSession.remote` is now the `WdaClient` (the agent session reads
   session settings through it). `wda-app-session.ts` was not moved to `apps/`.
 - The BLE pointer eyes still record the last frame (left as it was).
+
+## Step 5 notes
+
+Built (2026-12-01), in `src/devices/skills/`:
+
+- `typing.ts`: `typeText(eyes, hands, text, { screen, field, wpm, typoRate })`. The three controls'
+  `typeText` are one call to it. `typing.ts` and `screen-keyboard.ts` did not move (step 8 can move them).
+- `unlock.ts`: `unlock(eyes, hands, { passcode, screen, keypad, homeButton })` and `lock(hands)`. The three
+  controls' `unlock` and `lock` call them. `unlockWithKeypad` is gone.
+- `lock-screen.ts`: `readLockScreen(image, scale)` says what a lock screen image shows: `dark`, `keypad`
+  (with the key centres), `usePasscode` (with the place of the line) or `other`.
+
+New in `Hands` (`phone.ts`):
+
+- `perform(actions, hint?)`. The hint `{ press: 'key' }` is for keyboard keys. Only BLE uses it (key
+  tolerance and correction, no rest glide).
+- `exclusive?(fn)`. Runs `fn` alone and gives it the hands to use meanwhile. Only BLE has it (typing holds
+  the pointer for a whole text). `fn` must use the hands it is given.
+- `goHome()`. WDA: `/wda/homescreen`. CoreDevice: the Home button. BLE: throws. `button('home')` is the
+  button press only; on WDA it does nothing inside an app. Brain code that wants the Home Screen calls `goHome()`.
+- `withLockScreenHands?(fn)`. Lends hands that can work the lock screen for the time of `fn`. Only BLE has it.
+- `can.unlock`: true when the phone can be unlocked without a human. BLE: true (and `can.lockState` too) when
+  the hands have a lock screen helper, which is the default. `can.buttons` stays false on BLE.
+
+How the unlock works:
+
+- It reads the screen before every action (`eyes.lossless()`, then OCR of the white text). It taps only a
+  passcode key that was read at its place, or the "Use Passcode" line that was read. It never taps blind.
+- The keypad is found by its keys: the digits and the letters under them ("ABC" to "WXYZ") must sit on one
+  3 x 4 grid, at least 8 of the 10 keys. The key centres come from that grid, not from the profile. The
+  profile's `passcodeKeypad` is only compared with it; a difference above 12 pt prints a warning.
+- Home-button phones (screen shorter than 2:1): Home, Home, tap "Use Passcode", the keys. No swipe at all.
+- Face ID phones: Home (wakes the screen), one swipe straight up from the bottom edge, the keys.
+- When the keypad does not show after 10 looks (at most 5 Home presses, 3 swipes, 2 "Use Passcode" taps) it
+  throws "Could not unlock ... Nothing else was tapped".
+- The passcode is entered once per call. Still locked after it: an error, no second try.
+- A keypad on a phone without a saved passcode: an error, nothing tapped.
+- `lock`: one side-button press, checked through the lock state, pressed once more when it did not take.
+
+The `iphonese3` keypad in `coordinates.ts` is now the measured one: columns 84, 188, 291 pt, rows 244, 332,
+420, 508 pt. The 11 Pro Max keypad was measured too (columns 91.5, 206.5, 322 pt, rows 371, 471, 570.5,
+670 pt) but is not in a profile: that phone has no `coordinateProfile`, and the skill does not need one.
+
+### Step 5b: unlock of the BLE phone
+
+- `BleHands` gets a lock screen helper: `src/devices/coredevice/lock-screen-helper.ts` starts the CoreDevice
+  HID helper (the one `CoreDeviceHands` uses) and wraps it in a `CoreDeviceHands`. `withLockScreenHands` opens
+  it, runs the work, closes it and waits until the helper process is gone (`CoreDeviceHidLink.stop()`).
+- `BleRemoteControl.unlock`, `lock` and `isLocked` work through it. The passcode comes from `devices.json`.
+- The digits are helper touches. They work on the lock screen of the 11 Pro Max (4 unlocks of 4). The
+  fallback with the BLE pointer was not needed and is not built.
+- `isLocked()` on BLE opens and closes the helper each time: 0.7 s.
+- After the helper closes, the hands forget where the pointer is, so the next press looks for it in a frame first.
+- `lockScreenHelper: null` builds BLE hands without a helper (tests): `can.unlock` is false and
+  `control.unlock` only logs, as before.
+
+### Measured on the phones (2026-12-01)
+
+Each phone was locked with the side button and unlocked by the skill. No passcode entry failed on any phone.
+
+| Phone | Flow (steps) | Unlocks | Time per unlock | Lock | Unlock when already unlocked |
+| --- | --- | --- | --- | --- | --- |
+| SE3 (CoreDevice, passcode) | Home, Home, "Use Passcode", 6 keys; 4 looks | 4 of 4 | 7.3 to 7.4 s | 0.5 to 0.7 s | 3 ms, nothing done |
+| 11 Pro Max (BLE, passcode, through the helper) | Home, swipe up, 6 keys; 3 looks | 4 of 4 | 8.5 to 8.6 s | 1.4 s | 0.7 s (helper opened and closed), nothing done |
+| XR (WDA, no passcode) | Home, swipe up; 2 looks | 13 of 13 | 3.8 to 4.5 s | 0.6 to 0.9 s (twice 7.4 s, see below) | 4 to 6 ms, nothing done |
+
+The XR unlock took 2.6 s before this step. The difference is the two screen reads (a lossless image and OCR each).
+
+What the helper leaves visible on the 11 Pro Max (DVT screenshots, Home screen, phone unlocked):
+
+- Before the helper, while it was connected (2 frames) and 5 s and 15 s after it closed: the five frames are
+  the same picture (0 pixels differ by more than 24 levels). No purple status bar, no banner, no extra pointer.
+- After an unlock, the frame taken right after the helper closed and the one 5 s later show the red-ring
+  pointer near the middle of the screen. The frame 15 s later does not. The lock screen frames show the same
+  ring as soon as the screen wakes. It has the look of the BLE mouse's AssistiveTouch pointer. Whether
+  the wake alone shows it, or the helper's touches do, was not separated.
+- No banner "Device Hub: This device was viewed remotely" was seen on the 11 Pro Max after an unlock (the
+  SE3 showed one in the step 4 check).
+- Not measurable from screenshots: whether an app sees one more mouse (GCMouse) while the helper is
+  connected. Farm Bench counts 1 mouse on this phone anyway (the BLE mouse). The helper is closed before
+  any app is opened.
+- After every run `pgrep` found no helper process left.
+
+### Differences from before
+
+- XR (WDA): the unlock reads the screen twice, so it takes about 1.3 s more. The `home` action is unchanged
+  (`/wda/homescreen`). `WdaHands.button('lock')` now checks the lock state and presses a second time in the
+  same WDA session (the old `control.lock` loop moved into it). With one session per press, 2 of 7 locks
+  took 7.4 s; with the loop in one session, 6 of 6 took 0.84 to 0.88 s.
+- SE3 (CoreDevice): the unlock works now (it did not before). `button('home')` on a locked phone no longer
+  marks the front app as left; it asks the lock state first (one more helper command per Home press).
+- 11 Pro Max (BLE): `unlock`, `lock` and `isLocked` work instead of logging or throwing. Every session start
+  calls `unlock`, so the helper is now opened for 0.7 s at each start even when the phone is unlocked.
+- Typing: same requests as before on the three phones. On WDA the keyboard reader is now also given
+  `occlusion()` (always empty there).
+- The skill imports the OCR from `src/tiktok/ocr.ts` (a `devices` file importing a `tiktok` one).
+
+### For steps 6 to 8
+
+- Step 6: `openPhone` should pass the passcode and the profile's keypad to whatever calls `unlock`, and read
+  the screen once (`unlock` and `typeText` take `screen`). The BLE helper needs nothing from devices.json but the udid.
+- Step 7: `src/agent/mcp.ts` still refuses `unlock_phone` on a BLE phone (`instanceof BleRemoteControl`).
+  Replace it with `hands.can.unlock`. Flows can call `unlock(phone.eyes, phone.hands, ...)`,
+  `lock(phone.hands)` and `typeText(phone.eyes, phone.hands, ...)` directly; the controls' methods are one line each.
+- Step 7: brain code that goes to the Home Screen uses `hands.goHome()`, never `button('home')`.
+- Step 8: move `typing.ts`, `screen-keyboard.ts` and the OCR (`src/tiktok/ocr.ts`) where the plan wants them;
+  remove `passcodeKeypadLayout` from the controls if nothing else needs it.
+- The lock screen reader knows English and French ("Use Passcode", "Utiliser le code", "Saisir le code").
+  Only the English line was seen on a phone (SE3); the French ones are a guess until a French Home-button phone is tried.
+- The `iphonexr` and `iphone8` keypads in `coordinates.ts` were not measured (the XR has no passcode). They
+  are only used for the warning.
+- A passcode keypad is also what the "Emergency" dialer and some apps show. The skill only looks while the
+  phone says it is locked.

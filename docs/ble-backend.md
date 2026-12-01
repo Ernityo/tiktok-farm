@@ -191,8 +191,10 @@ runs confirm no non-latency gaps remain. `runs/hover-gaps.ts` measures it.
 
 ## Not available on a BLE phone
 
-- Home / lock / unlock / wake / volume (hardware buttons; a mouse can't press them) and `isLocked`. Unlock the
-  phone by hand before automation.
+- Home / wake / volume (hardware buttons; a mouse can't press them).
+- Unlock, lock and `isLocked` do work since 2026-12-01, but not through the mouse: a CoreDevice helper over
+  the USB cable is opened only for them and closed after (`src/devices/coredevice/lock-screen-helper.ts`,
+  "Step 5 notes" in `docs/hands-eyes-brain-plan.md`). The passcode must be saved in `devices.json`.
 - The dashboard's live MJPEG view (no WDA). "Take new frame" works.
 - Posting (media import needs WDA). The doomscroll scripts, the agent session, the dashboard and the MCP
   tools go through the per-device dispatcher (`src/devices/flow-control.ts`); the scheduler executor and

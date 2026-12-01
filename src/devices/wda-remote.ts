@@ -2,12 +2,12 @@ import { coordinatesForProfile } from './coordinates.js';
 import { DvtEyes } from './eyes/dvt-eyes.js';
 import { WdaEyes, type DvtSettings } from './eyes/wda-eyes.js';
 import { withLastFrame } from './eyes/with-last-frame.js';
-import { planTouchGesture, unlockWithKeypad, validateAction, validatePoint } from './gestures.js';
+import { planTouchGesture, validateAction } from './gestures.js';
 import { WdaHands } from './hands/wda-hands.js';
 import { RemoteDeviceError, type Eyes, type AppSession, type AppSessionOptions, type AppState, type PasscodeKeypadLayout, type PhoneTouch, type RemoteAction, type ScreenInfo } from './phone.js';
 import type { PhoneControl } from './phone-control.js';
-import { ScreenKeyboard } from './screen-keyboard.js';
-import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
+import { typeText, type TypingReport } from './skills/typing.js';
+import { lock, unlock } from './skills/unlock.js';
 import { DEFAULT_WDA_TIMEOUT_MS, WdaClient } from './wda/wda-client.js';
 
 // The backend-neutral types and gesture code moved to phone.ts and gestures.ts;
@@ -27,11 +27,9 @@ export {
     passcodeDigitPoint,
     planTouchGesture,
     swipeTouch,
-    unlockWithKeypad,
     validateAction,
     validatePoint,
     type TouchGesture,
-    type UnlockDevice,
 } from './gestures.js';
 
 export interface RemoteControl {
@@ -53,7 +51,7 @@ export type WdaEyesKind = 'wda' | 'dvt';
 /**
  * PhoneControl of a WDA phone: a thin wrapper that holds the phone's eyes
  * (eyes/) and hands (hands/wda-hands.ts) on one WDA client (wda/wda-client.ts).
- * Typing, unlock and lock still live here until they become skills. The
+ * Typing, unlock and lock are the skills in skills/, called on them. The
  * WDA-only extras (request, sessions, settings, MJPEG) stay reachable for
  * registration, wda-service and frame-check.
  */
@@ -193,38 +191,16 @@ export class WdaRemoteControl implements PhoneControl {
         return this.hands.isLocked();
     }
 
+    /** The unlock skill (skills/unlock.ts) on this phone's eyes and hands. */
     async unlock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        await unlockWithKeypad({
-            isLocked: () => this.hands.isLocked(),
-            pressHome: () => this.hands.button('home'),
-            screenSize: async () => (await this.getScreenInfo(udid)).screenSize,
-            perform: (actions) => this.hands.perform(actions),
-        }, this.passcode, this.passcodeKeypadLayout);
+        await unlock(this.eyes, this.hands, { passcode: this.passcode, keypad: this.passcodeKeypadLayout, screen: await this.getScreenInfo(udid) });
     }
 
+    /** The lock skill: a side-button press, checked and pressed once more when it did not take. */
     async lock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        if (await this.hands.isLocked()) return;
-        // The side-button press needs a session, so reuse the running one
-        // (an app session, say) rather than replacing it, else open a
-        // short-lived one.
-        const locked = await this.client.withSession(async (sessionId) => {
-            // The first IOHID event on a freshly opened session is sometimes
-            // dropped, so press a second time if the first one didn't take.
-            // A late-landing first press just leaves the second one waking
-            // the (still locked) screen.
-            for (let press = 0; press < 2; press += 1) {
-                await this.hands.pressSideButton(sessionId);
-                for (let check = 0; check < 6; check += 1) {
-                    await sleep(200);
-                    if (await this.hands.isLocked()) return true;
-                }
-            }
-            return false;
-        });
-        if (locked) return;
-        throw new RemoteDeviceError('Device did not lock after pressing the side button');
+        await lock(this.hands);
     }
 
     /**
@@ -288,44 +264,14 @@ export class WdaRemoteControl implements PhoneControl {
         await this.hands.openUrl(url, options);
     }
 
-    /**
-     * Types `text` on the phone like a person: opens the keyboard if needed,
-     * then taps every key with realistic rhythm. The keyboard is read off
-     * screenshots and matched against reference keyboards (screen-keyboard.ts);
-     * one that matches none throws (KeyboardLayoutMismatch's message) before
-     * anything is typed on it.
-     */
+    /** The typing skill (skills/typing.ts) on this phone's eyes and hands. */
     async typeText(
         udid: string,
         text: string,
         options: { field?: { x: number; y: number }; wpm?: number; typoRate?: number } = {},
     ): Promise<TypingReport> {
         this.assertTarget(udid);
-        if (typeof text !== 'string' || !text.length) throw new RemoteDeviceError('Enter some text to type');
-        if (Array.from(text).length > MAX_TYPING_LENGTH) {
-            throw new RemoteDeviceError(`Text is too long to type (max ${MAX_TYPING_LENGTH} characters)`);
-        }
-        if (options.field) {
-            const screen = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
-            if (!validatePoint(options.field.x, options.field.y, screen.screenSize)) {
-                throw new RemoteDeviceError('Text field coordinates are outside the device screen');
-            }
-        }
-        try {
-            const { scale } = this.cachedScreenInfo ?? await this.getScreenInfo(udid);
-            const keyboard = new ScreenKeyboard({
-                // Lossless PNG: keys must match PNG references without JPEG artefacts.
-                screenshot: () => this.getLosslessScreenshot(udid),
-                scale,
-                perform: (actions) => this.hands.perform(actions),
-                performSequence: (actions) => this.hands.performTapSequence(actions),
-            });
-            await keyboard.open(options.field);
-            return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate });
-        } catch (error) {
-            if (error instanceof RemoteDeviceError) throw error;
-            throw new RemoteDeviceError(errorMessage(error));
-        }
+        return typeText(this.eyes, this.hands, text, { ...options, screen: this.cachedScreenInfo ?? await this.getScreenInfo(udid) });
     }
 
     /** This device's touch screen, for automation that plans its own gestures (src/tiktok/actions.ts). */
@@ -372,10 +318,3 @@ export class WdaRemoteControl implements PhoneControl {
     }
 }
 
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}

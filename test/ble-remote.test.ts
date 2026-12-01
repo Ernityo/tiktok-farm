@@ -123,6 +123,7 @@ function rig(overrides: Partial<BleRemoteControlOptions> = {}) {
         udid: UDID,
         screen: SCREEN,
         idleCloseMs: 0,
+        lockScreenHelper: null,
         openLink: async () => {
             opened += 1;
             if (opened > 1) link = new FakeLink(log);
@@ -264,7 +265,7 @@ test('link errors: press-uncertain is not retried, link-down drops the link and 
 
     const c = rig();
     await assert.rejects(c.remote.performAction(UDID, { type: 'home' }), (caught: unknown) => caught instanceof BleRemoteError && caught.kind === 'unsupported');
-    await assert.rejects(c.remote.isLocked(UDID), /needs WDA/);
+    await assert.rejects(c.remote.isLocked(UDID), /needs the lock screen helper/);
     await assert.rejects(c.remote.performAction('other', { type: 'tap', x: 1, y: 1 }), /not configured for this device/);
     await assert.rejects(c.remote.performAction(UDID, { type: 'tap', x: 500, y: 1 }), /outside the device screen/);
 });

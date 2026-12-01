@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import sharp from 'sharp';
@@ -311,34 +312,68 @@ test('lock presses a second time when the first press did not take, then gives u
     await assert.rejects(second.remote.lock(UDID), /did not lock/);
 });
 
-test('unlock wakes with Home, swipes up and taps the passcode on the keypad', async () => {
+test('unlock on a Home-button phone: Home, Home, "Use Passcode", then the keys where they are seen', async () => {
     const { remote, link } = await control({ passcode: '1590' });
-    link.locked = true;
-    const original = link.touch.bind(link);
+    const screens = {
+        dark: await readFile(new URL('./fixtures/lock-screen/se3-dark.png', import.meta.url)),
+        lock: await readFile(new URL('./fixtures/lock-screen/se3-lock.jpg', import.meta.url)),
+        touchId: await readFile(new URL('./fixtures/lock-screen/se3-touch-id.jpg', import.meta.url)),
+        keypad: await readFile(new URL('./fixtures/lock-screen/se3-keypad.jpg', import.meta.url)),
+    };
+    // The phone: Home wakes it, Home again shows Touch ID, a tap on "Use Passcode" shows the keypad, four digits unlock.
+    let screen: keyof typeof screens = 'dark';
     let digits = 0;
+    link.locked = true;
+    link.png = screens.dark;
+    const press = link.button.bind(link);
+    link.button = async (name, action, holdMs) => {
+        await press(name, action, holdMs);
+        if (name === 'home') screen = screen === 'dark' ? 'lock' : 'touchId';
+        link.png = screens[screen];
+    };
+    const touch = link.touch.bind(link);
     link.touch = async (frames) => {
-        const result = await original(frames);
-        if (link.touches.length > 1) digits += 1;
+        const result = await touch(frames);
+        if (screen === 'touchId') screen = 'keypad';
+        else if (screen === 'keypad') digits += 1;
         if (digits === 4) link.locked = false;
+        link.png = screens[screen];
         return result;
     };
     await remote.unlock(UDID);
-    assert.equal(link.buttons[0]!.name, 'home');
-    assert.equal(link.touches.length, 5, 'one swipe + four digits');
-    const swipe = link.touches[0]!;
-    assert.ok(downContact(swipe[0]!).y > downContact(swipe.at(-1)!).y, 'the swipe goes up');
-    const hid = (x: number, y: number) => ({ x: Math.round((x / 375) * 65535), y: Math.round((y / 667) * 65535) });
-    const points = link.touches.slice(1).map((frames) => ({ x: downContact(frames[0]!).x, y: downContact(frames[0]!).y }));
-    assert.deepEqual(points, [hid(90, 300), hid(187, 380), hid(285, 460), hid(187, 540)]);
+    assert.deepEqual(link.buttons.map((b) => b.name), ['home', 'home']);
+    assert.equal(link.touches.length, 5, 'the "Use Passcode" tap + four digits, no swipe');
+    const at = (frames: HidFrame[]) => ({ x: Math.round((downContact(frames[0]!).x / 65535) * 375), y: Math.round((downContact(frames[0]!).y / 65535) * 667) });
+    const near = (point: { x: number; y: number }, x: number, y: number) => Math.hypot(point.x - x, point.y - y) <= 2;
+    assert.ok(near(at(link.touches[0]!), 188, 391), 'the tap is on the "Use Passcode" line');
+    // The keys of 1, 5, 9, 0 as seen on the screenshot (not the control's made-up layout).
+    const expected = [[84, 244], [188, 332], [291, 420], [188, 508]];
+    link.touches.slice(1).forEach((frames, index) => {
+        assert.ok(near(at(frames), expected[index]![0]!, expected[index]![1]!), `digit ${index}: ${JSON.stringify(at(frames))}`);
+        assert.equal(frames.filter((frame) => downContact(frame).down).every((frame) => Math.abs(downContact(frame).y - downContact(frames[0]!).y) < 700), true, 'a tap, not a swipe');
+    });
     assert.equal(await remote.isLocked(UDID), false);
+});
+
+test('Home on a locked phone does not mark the front app as left; Home on an unlocked one does', async () => {
+    const { remote, link } = await control({ pids: [10] });
+    await remote.activateApp(UDID, 'com.apple.Preferences');
+    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningForeground);
+    link.locked = true;
+    await remote.hands.button('home');
+    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningForeground);
+    link.locked = false;
+    await remote.hands.goHome();
+    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningBackground);
 });
 
 test('unlock does nothing on an unlocked phone and refuses a non-numeric passcode', async () => {
     const { remote, link } = await control({ passcode: '12ab' });
     await remote.unlock(UDID);
-    assert.equal(link.buttons.length + link.touches.length, 0);
+    assert.equal(link.buttons.length + link.touches.length + link.screenshots, 0);
     link.locked = true;
     await assert.rejects(remote.unlock(UDID), /only digits/);
+    assert.equal(link.buttons.length + link.touches.length, 0);
 });
 
 // ---- screen ----

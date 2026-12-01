@@ -584,3 +584,92 @@ its session does not close the app); it was closed by the app-session check afte
 XR and the 11 Pro Max a Farm Bench process was found again in the background some minutes after a
 close that had been confirmed (Home screen in front); why was not found. It was closed again
 (`terminateApp` true, 1452 ms and 1282 ms) and had not come back 45 s later.
+
+## Step 5 check (2026-12-01)
+
+Step 5 is the typing and unlock skills, and the unlock of the BLE phone through a temporary CoreDevice
+helper (5b). `npm run check` was green after the last change (785 tests). The first unlocks on the SE3 and the 11 Pro Max
+were done while the code was written, before its tests existed; all later ones with the tested code.
+Only the lock screen, the Home screen, Farm Bench and Settings were used. Notes was opened once on the SE3
+and closed without a touch (it showed an existing note). The numbers of the unlock and of what the helper
+leaves visible are in "Step 5 notes" of [hands-eyes-brain-plan.md](hands-eyes-brain-plan.md).
+
+| Phone | Lock, then unlock by the skill | Failed passcode entries | Unlock when unlocked | Typing | Bench |
+| --- | --- | --- | --- | --- | --- |
+| XR | 13 of 13 (3.8 to 4.5 s), no passcode | none (no passcode) | nothing done | bench comment exact (22 taps) | PASS, no regression |
+| SE3 | 4 of 4 (7.3 to 7.4 s) | 0 | nothing done | "wallpaper" in Settings search, exact | FAIL on the two known checks (second run); first run also failed swipe speed |
+| 11 Pro Max | 4 of 4 (8.5 to 8.6 s), through the helper | 0 | nothing done (0.7 s) | bench comment exact (22 taps) | FAIL on the known BLE checks |
+
+### Unlock
+
+The screens the skill met, as saved in `test/fixtures/lock-screen/` (the notification is blurred):
+
+- SE3 (English): dark screen; lock screen "Press home to unlock"; Touch ID screen with "Use Passcode" at
+  (188, 391) pt; keypad "Touch ID or Enter Passcode". Key centres read off the screenshot: columns 84.5, 187.5,
+  290.5 pt; rows 244, 332, 420, 508 pt. All 10 keys were read.
+- 11 Pro Max (French): dark screen; lock screen (one frame had a Facebook notification); keypad "Saisissez le
+  code" after one swipe up by a helper touch. Key centres: columns 91.5, 206.5, 322 pt; rows 371, 471, 570.5,
+  670 pt. The red-ring pointer is drawn over the keys 5, 7 and 8; 9 or 10 keys were read.
+- XR: dark screen, lock screen, one swipe up. No keypad (no passcode).
+
+Reading one screen (image to answer) took 0.13 to 0.45 s for a keypad or a Touch ID screen and 0.34 to 0.85 s
+for a lock screen without a keypad (two OCR passes), on the Mac that ran the check. A Touch ID screen captured
+1.1 s after the Home press was still fading in and was not read; the skill waits and looks again in that case.
+
+The helper's Home command (HID usage "Menu") wakes the 11 Pro Max onto its lock screen, although the phone
+has no Home button. The side button was only used to lock.
+
+While the code was written, the SE3 was woken once from a dark screen and one tap landed on the wallpaper
+of its lock screen at (187, 391) pt (the scratch script expected the Touch ID screen there). The lock screen
+had no notification. This was not the skill.
+
+### Bench
+
+XR, `--backend wda --videos 6`: **PASS**, no regression. Run folder `.bench-runs/2026-12-01T11-11-45-466/`.
+15 gestures, all from the farm; typed text exact 1/1; decisions 6/6; planned actions 3/3; capture p90
+115 ms; drawings hidden yes (50 captures); offline suite 63/63.
+
+SE3, `--backend coredevice --videos 6`, two runs:
+
+| Run | Failed checks | Swipe speed (median of 6) |
+| --- | --- | --- |
+| `.bench-runs/2026-12-01T11-14-22-543/` | contact radius, radius tolerance, **swipe speed** | 1.15 pt/ms (limit 1.11) |
+| `.bench-runs/2026-12-01T11-16-18-027/` | contact radius, radius tolerance | 0.98 pt/ms |
+
+The step 4 run had 0.91 pt/ms. The swipes are random per run and nothing in the swipe path changed in step 5,
+so the first run's swipe speed is taken as the spread between runs of six swipes; it was not looked into
+further. Second run: 12 gestures, all from the farm; decisions 6/6; planned actions 4/4; capture p90 196 ms;
+drawings hidden yes. No comment in these runs (no SE3 comment screen), so typing was checked in Settings.
+
+11 Pro Max, `--backend ble --videos 6`: **FAIL**. Run folder `.bench-runs/2026-12-01T11-18-15-058/`.
+Failed checks: radius tolerance, predicted touches on swipes, swipe curvature (0.139, n=1), mice connected (1),
+hover events (746), accessibility tree reads (42), action latency, drawings hidden (4 of 42 regions). All of
+them were in the lists of the earlier runs (swipe curvature at `79c584d`, drawings hidden at `97595f5` and
+`6f4c85a`). Typed text exact 1/1; decisions 6/6; planned actions 3/3; capture p90 1176 ms. The scorer
+matched 4 of 14 gestures to the farm (the known `touch-match.ts` problem). Log lines: two "still 3.1 / 4.7 pt
+off after 3 corrections".
+
+### Typing
+
+- XR and 11 Pro Max: the bench comment, "trop bien cette video", 22 taps, 0 slips, exact on both.
+- SE3: `control.typeText('wallpaper', field (150, 615))` in the search field of Settings: 10 key presses,
+  0 typos, the field shows "wallpaper". In Spotlight search the keyboard is dark and matches no reference:
+  the skill threw `KeyboardLayoutMismatch` and typed nothing (as designed).
+
+### Not checked in step 5
+
+- The BLE pointer as a fallback for the passcode digits: not built, the helper touches worked.
+- A Home-button phone in French, and a Face ID phone in English: not available.
+- A keypad that never shows on a real phone (the error path) and a wrong passcode: only in the unit tests.
+- Whether the helper adds a GCMouse while it is connected (see "Step 5 notes").
+- The 7.4 s lock seen twice on the XR with one WDA session per press: the cause was not found; the old
+  one-session loop was put back and it did not come again in 6 locks.
+
+### State left
+
+All three phones are unlocked on the Home screen. devicectl lists no Farm Bench process on any of them, and
+`passcodeRequired: false`. Settings and Notes are closed on the SE3. No helper process is running on the Mac.
+
+As in the step 4 check, a Farm Bench process was found again in the background some minutes after a
+confirmed close: once on the SE3 and once on the 11 Pro Max, with the Home screen in front. Each was closed
+again (`terminateApp` true), and 60 s later no phone had one. Why it comes back is still not known.

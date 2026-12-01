@@ -2,9 +2,8 @@
 // without WebDriverAgent. A thin wrapper: it holds the phone's eyes (helper
 // screenshots) and hands (hands/coredevice-hands.ts: HID touches, buttons, lock
 // state, apps over devicectl) on one HID helper link. Gestures are planned by
-// the same code as WdaRemoteControl (planTouchGesture, humanize.ts, typing.ts /
-// screen-keyboard.ts, unlockWithKeypad). Typing, unlock and lock still live
-// here until they become skills.
+// the same code as WdaRemoteControl (planTouchGesture, humanize.ts). Typing,
+// unlock and lock are the skills in skills/, called on the eyes and hands.
 //
 // See docs/ios27-coredevice-control-plan.md and docs/hands-eyes-brain-plan.md.
 
@@ -12,7 +11,7 @@ import sharp from 'sharp';
 
 import type { DevicectlRunner } from '../apps/devicectl.js';
 import { coordinatesForProfile } from '../coordinates.js';
-import { planTouchGesture, unlockWithKeypad, validateAction, validatePoint } from '../gestures.js';
+import { planTouchGesture, validateAction } from '../gestures.js';
 import { HelperEyes } from '../eyes/helper-eyes.js';
 import { withLastFrame } from '../eyes/with-last-frame.js';
 import { CoreDeviceHands, type TouchSampling } from '../hands/coredevice-hands.js';
@@ -29,8 +28,8 @@ import {
     type ScreenInfo,
 } from '../phone.js';
 import type { PhoneControl } from '../phone-control.js';
-import { ScreenKeyboard } from '../screen-keyboard.js';
-import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
+import { typeText, type TypingReport } from '../skills/typing.js';
+import { lock, unlock } from '../skills/unlock.js';
 import { RestartingHidLink, type HidLinkHandle } from './hid-link.js';
 
 // The touch timeline code moved to hands/coredevice-hands.ts; re-exported so older imports keep working.
@@ -225,7 +224,7 @@ export class CoreDeviceRemoteControl implements PhoneControl {
                 return;
             }
             case 'home':
-                await this.hands.button('home');
+                await this.hands.goHome();
                 return;
             case 'unlock':
                 await this.unlock(udid);
@@ -250,10 +249,8 @@ export class CoreDeviceRemoteControl implements PhoneControl {
     }
 
     /**
-     * Types like a person on the on-screen keyboard (typing.ts), exactly as WDA
-     * does: keys read off lossless helper screenshots, every key a real HID tap,
-     * and a word's taps played as one timeline. Never a HID keyboard (iOS would
-     * hide the on-screen one).
+     * The typing skill (skills/typing.ts): keys read off lossless helper screenshots, every key a real HID
+     * tap, a word's taps played as one timeline. Never a HID keyboard (iOS would hide the on-screen one).
      */
     async typeText(
         udid: string,
@@ -261,26 +258,7 @@ export class CoreDeviceRemoteControl implements PhoneControl {
         options: { field?: { x: number; y: number }; wpm?: number; typoRate?: number } = {},
     ): Promise<TypingReport> {
         this.assertTarget(udid);
-        if (typeof text !== 'string' || !text.length) throw new RemoteDeviceError('Enter some text to type');
-        if (Array.from(text).length > MAX_TYPING_LENGTH) {
-            throw new RemoteDeviceError(`Text is too long to type (max ${MAX_TYPING_LENGTH} characters)`);
-        }
-        const screen = await this.getScreenInfo(udid);
-        if (options.field && !validatePoint(options.field.x, options.field.y, screen.screenSize)) {
-            throw new RemoteDeviceError('Text field coordinates are outside the device screen');
-        }
-        try {
-            const keyboard = new ScreenKeyboard({
-                screenshot: () => this.getLosslessScreenshot(udid),
-                scale: screen.scale,
-                perform: (actions) => this.hands.perform(actions),
-                performSequence: (actions) => this.hands.performTapSequence(actions),
-            });
-            await keyboard.open(options.field);
-            return await typeOnKeyboard(keyboard, text, { wpm: options.wpm, typoRate: options.typoRate });
-        } catch (error) {
-            throw asRemoteError(error);
-        }
+        return typeText(this.eyes, this.hands, text, { ...options, screen: await this.getScreenInfo(udid) });
     }
 
     // ---- buttons and lock ----
@@ -290,30 +268,22 @@ export class CoreDeviceRemoteControl implements PhoneControl {
         return this.hands.isLocked();
     }
 
+    /** The unlock skill (skills/unlock.ts) on this phone's eyes and hands. */
     async unlock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        await unlockWithKeypad({
-            isLocked: () => this.hands.isLocked(),
-            // A raw press: Home on the lock screen does not move the front app away.
-            pressHome: () => this.hands.pressButton('home'),
-            screenSize: async () => (await this.hands.screenInfo()).screenSize,
-            perform: (actions) => this.hands.perform(actions),
-            sleep: this.sleep,
-        }, this.passcode, this.passcodeKeypadLayout);
+        try {
+            await unlock(this.eyes, this.hands, {
+                passcode: this.passcode, keypad: this.passcodeKeypadLayout, screen: await this.hands.screenInfo(), sleep: this.sleep,
+            });
+        } catch (error) {
+            throw asRemoteError(error);
+        }
     }
 
-    /** A short side-button press (a ~0.4 s hold would open Siri), checked through the lock state and pressed once more if it didn't take. */
+    /** The lock skill: a short side-button press (a ~0.4 s hold would open Siri), checked and pressed once more if it didn't take. */
     async lock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        if (await this.hands.isLocked()) return;
-        for (let press = 0; press < 2; press += 1) {
-            await this.hands.button('lock');
-            for (let check = 0; check < 6; check += 1) {
-                await this.sleep(200);
-                if (await this.hands.isLocked()) return;
-            }
-        }
-        throw new RemoteDeviceError('Device did not lock after pressing the side button');
+        await lock(this.hands, { sleep: this.sleep });
     }
 
     /**

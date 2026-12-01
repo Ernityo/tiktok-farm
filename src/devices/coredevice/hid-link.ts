@@ -221,6 +221,16 @@ export class CoreDeviceHidLink implements HidLinkHandle {
         this.child.once('exit', () => clearTimeout(killer));
     }
 
+    /** close(), then waits until the helper process is gone (at most the 3 s before SIGKILL, plus a little). */
+    async stop(): Promise<void> {
+        this.close();
+        if (this.exited) return;
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 5_000);
+            this.child.once('close', () => { clearTimeout(timer); resolve(); });
+        });
+    }
+
     private request(message: Record<string, unknown>, timeoutMs = this.commandTimeoutMs): Promise<Record<string, unknown>> {
         if (this.closed) return Promise.reject(this.exitError ?? new Error('CoreDevice HID link is closed'));
         const id = this.nextId++;

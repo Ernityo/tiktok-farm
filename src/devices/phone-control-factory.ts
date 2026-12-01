@@ -13,7 +13,9 @@
 //   helper stops once the last lease is closed.
 // - 'ble': a BleRemoteControl (ESP32 mouse + AssistiveTouch; frames and apps
 //   over CoreDevice) built from the devices.json BLE fields, one per call like
-//   WDA. There is no unlock over a mouse: the phone must be unlocked by hand.
+//   WDA. The mouse cannot work the lock screen: unlock, lock and the lock
+//   state go through a CoreDevice helper that is open only for that
+//   (coredevice/lock-screen-helper.ts).
 
 import { BleRemoteControl } from './ble/ble-remote.js';
 import { coordinatesForProfile } from './coordinates.js';
@@ -42,6 +44,8 @@ export function bleControlForDevice(device: RegisteredDevice): BleRemoteControl 
         serialPort: device.bleSerialPort,
         calibration: device.bleCalibration,
         pointer: device.blePointer,
+        passcode: device.passcode ?? process.env.IOS_PASSCODE,
+        ...(device.coordinateProfile ? { passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad } : {}),
     });
 }
 

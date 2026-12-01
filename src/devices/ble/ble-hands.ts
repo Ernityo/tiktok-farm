@@ -61,11 +61,13 @@ import {
     type AppState,
     type Eyes,
     type Hands,
+    type PerformHint,
     type PhoneButton,
     type ScreenInfo,
     type ScreenOcclusion,
     type ScreenSize,
 } from '../phone.js';
+import { openLockScreenHelper, type LockScreenHelper } from '../coredevice/lock-screen-helper.js';
 import { DvtEyes } from '../eyes/dvt-eyes.js';
 import { withLastFrame } from '../eyes/with-last-frame.js';
 import { CursorTracker, type CursorObservation, type PressCorrection, type VerifyOptions } from './cursor-tracker.js';
@@ -269,6 +271,11 @@ export interface BleHandsOptions {
     tracker?: PointerTracker;
     /** Tests: a fake devicectl runner (apps/devicectl.ts). */
     devicectl?: DevicectlRunner;
+    /**
+     * Opens the hands that work the lock screen (withLockScreenHands). Default: the CoreDevice HID helper
+     * over the USB cable (coredevice/lock-screen-helper.ts). null: none, the phone is then unlocked by hand.
+     */
+    lockScreenHelper?: (() => Promise<LockScreenHelper>) | null;
     random?: Random;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
@@ -418,8 +425,11 @@ export function screenInfoFromPixels(width: number, height: number): ScreenInfo 
 }
 
 export class BleHands implements Hands {
-    /** A mouse presses no hardware button and reads no lock state: the phone is unlocked by hand. */
-    readonly can = { buttons: false, lockState: false, unlock: false };
+    /**
+     * A mouse presses no hardware button and reads no lock state. With a lock screen helper (the default),
+     * the lock state is read and the phone is unlocked and locked through it (withLockScreenHands).
+     */
+    readonly can: { buttons: boolean; lockState: boolean; unlock: boolean };
     /** Feed swipes: at least this long, starting no lower than this (see the two constants). */
     readonly limits = { minSwipeTravelPt: BLE_MIN_SWIPE_TRAVEL_PT, maxSwipeStartYPt: BLE_MAX_SWIPE_START_Y_PT };
     readonly udid: string;
@@ -451,6 +461,7 @@ export class BleHands implements Hands {
     private readonly idleCloseMs: number;
     private readonly cornerRadiusPt: number | undefined;
     private readonly readScreen: (() => Promise<ScreenInfo>) | undefined;
+    private readonly lockScreenHelper: (() => Promise<LockScreenHelper>) | undefined;
     private screen: ScreenInfo | undefined;
     private link: BleLink | undefined;
     private opening: Promise<BleLink> | undefined;
@@ -478,6 +489,12 @@ export class BleHands implements Hands {
         this.pointerLook = options.pointer;
         this.trackerImpl = options.tracker;
         this.apps = new DevicectlApps(options.udid, { run: options.devicectl, sleep: this.sleep });
+        this.lockScreenHelper = options.lockScreenHelper === null
+            ? undefined
+            : options.lockScreenHelper ?? (() => openLockScreenHelper(options.udid));
+        const helper = Boolean(this.lockScreenHelper);
+        this.can = { buttons: false, lockState: helper, unlock: helper };
+        if (!helper) this.withLockScreenHands = undefined;
     }
 
     /** The pointer estimate (built once the screen width is known: it sets the frames' px per point). */
@@ -517,9 +534,17 @@ export class BleHands implements Hands {
 
     // ---- Hands
 
-    /** Plays one planned gesture with the pointer: a tap's tolerance before each press, then rests off the right rail. */
-    perform(actions: readonly PointerAction[]): Promise<void> {
-        return this.exclusive(() => this.play(actions, { tolerancePt: this.policy.pressTolerancePt, rest: true }));
+    /**
+     * Plays one planned gesture with the pointer: a tap's tolerance before each press, then rests off the right
+     * rail. With the hint `press: 'key'`: the key tolerance and correction threshold, and no rest glide.
+     */
+    perform(actions: readonly PointerAction[], hint?: PerformHint): Promise<void> {
+        return this.exclusive(() => this.playHinted(actions, hint));
+    }
+
+    private playHinted(actions: readonly PointerAction[], hint?: PerformHint): Promise<void> {
+        if (hint?.press === 'key') return this.performKey(actions);
+        return this.play(actions, { tolerancePt: this.policy.pressTolerancePt, rest: true });
     }
 
     /** Like perform, with the pointer tolerance of the gesture's press (policy.swipeTolerancePt for a swipe start). */
@@ -536,11 +561,29 @@ export class BleHands implements Hands {
         return this.play(actions, { tolerancePt: this.policy.keyTolerancePt, correctAbovePt: this.policy.keyCorrectionPt });
     }
 
-    /** Runs `fn` alone: gestures queue behind it (typing holds it for a whole text). */
-    exclusive<T>(fn: () => Promise<T>): Promise<T> {
-        const run = this.queue.then(fn, fn);
-        this.queue = run.catch(() => undefined);
-        return run;
+    /**
+     * Runs `fn` alone: gestures queue behind it (typing holds it for a whole text). `fn` gets the hands to
+     * use meanwhile: the same hands, whose perform plays at once instead of queueing behind `fn` itself.
+     */
+    exclusive<T>(fn: (held: Hands) => Promise<T>): Promise<T> {
+        const run = () => fn(this.heldHands());
+        const result = this.queue.then(run, run);
+        this.queue = result.catch(() => undefined);
+        return result;
+    }
+
+    private held: Hands | undefined;
+
+    private heldHands(): Hands {
+        this.held ??= new Proxy(this, {
+            get: (target, property) => {
+                if (property === 'perform') return (actions: readonly PointerAction[], hint?: PerformHint) => target.playHinted(actions, hint);
+                if (property === 'exclusive') return <T>(fn: (held: Hands) => Promise<T>) => fn(target.heldHands());
+                const value = Reflect.get(target, property, target) as unknown;
+                return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        }) as Hands;
+        return this.held;
     }
 
     /** Where the pointer may be drawn in a frame now (points), for matchers that must look past it. */
@@ -556,9 +599,39 @@ export class BleHands implements Hands {
         throw new BleRemoteError('unsupported', `${name} needs a hardware button press; a BLE mouse can't press it (no WDA on this phone)`);
     }
 
-    async isLocked(): Promise<boolean> {
-        throw new BleRemoteError('unsupported', 'Lock state needs WDA; a BLE phone has none. Unlock it by hand before automation');
+    async goHome(): Promise<void> {
+        throw new BleRemoteError('unsupported', 'Going to the Home Screen needs a hardware button press; a BLE mouse can\'t press it (no WDA on this phone)');
     }
+
+    /** Read through the lock screen helper (opened for this one question, then closed). */
+    async isLocked(): Promise<boolean> {
+        if (!this.withLockScreenHands) {
+            throw new BleRemoteError('unsupported', 'Lock state needs the lock screen helper; this BLE phone has none. Unlock it by hand before automation');
+        }
+        return this.withLockScreenHands((hands) => hands.isLocked());
+    }
+
+    /**
+     * Lends the hands of the lock screen helper (buttons, lock state, touches on the lock screen) for the
+     * time of `fn`. The helper is opened here and closed completely before this returns; pointer gestures
+     * wait meanwhile. Undefined when these hands were built without a helper.
+     */
+    withLockScreenHands: (<T>(fn: (hands: Hands) => Promise<T>) => Promise<T>) | undefined = (fn) => this.exclusive(async () => {
+        let helper: LockScreenHelper;
+        try {
+            helper = await this.lockScreenHelper!();
+        } catch (error) {
+            throw new RemoteDeviceError(`Could not open the lock screen helper: ${errorMessage(error)}`, { cause: error });
+        }
+        try {
+            return await fn(helper.hands);
+        } finally {
+            await helper.close();
+            // A wake or an unlock shows the pointer again, and helper touches may have moved it: the next
+            // press looks for it in a frame first.
+            this.uncertaintyPt = Number.POSITIVE_INFINITY;
+        }
+    });
 
     // ---- gestures for the BLE tools and the control
 

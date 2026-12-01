@@ -132,15 +132,16 @@ export const DEVICE_COORDINATES = {
     // upload, selectMultiple, useLayout, picker, pickerNext, editorNext,
     // caption, keyboardBack, draft, finish: copied from iphone8 (same screen
     // size), unverified. playerBack: the XR's offset under the status bar
-    // applied to the SE's 20 pt one, unverified. passcodeKeypad: copied from
-    // iphone8, unverified.
+    // applied to the SE's 20 pt one, unverified. passcodeKeypad: key centres
+    // measured on the SE3's lock screen (iOS 27.2.1, 2026-12-01; the fixture
+    // test/fixtures/lock-screen/se3-keypad.jpg).
     iphonese3: {
         displayName: 'iPhone SE (2nd/3rd gen)',
         productTypes: ['iPhone14,6', 'iPhone12,8'],
         screenSize: { width: 375, height: 667 },
         passcodeKeypad: {
-            columnX: [103, 191, 275],
-            rowY: [220, 347, 425, 506],
+            columnX: [84, 188, 291],
+            rowY: [244, 332, 420, 508],
         },
         tiktok: {
             profileTab: { x: 337, y: 643 },

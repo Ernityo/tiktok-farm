@@ -21,6 +21,7 @@ function fakeBle(commands: DevicectlCommand[], logs: string[] = []): BleRemoteCo
     let running = false;
     const capture: Eyes = { frame: async () => Buffer.from(''), lossless: async () => Buffer.from(''), close: async () => undefined };
     return new BleRemoteControl({
+        lockScreenHelper: null,
         udid: BLE_UDID,
         screen: { screenSize: { width: 414, height: 896 }, scale: 3 },
         idleCloseMs: 0,
@@ -49,7 +50,7 @@ test('unregistered phone keeps the WDA path (as before)', () => {
     assert.ok(remote instanceof WdaRemoteControl);
 });
 
-test('BLE phone: BleRemoteControl, no WDA client, no unlock attempt', async () => {
+test('BLE phone without a lock screen helper: BleRemoteControl, no WDA client, no unlock attempt', async () => {
     const logs: string[] = [];
     const remote = phoneControlForDevice(bleDevice, BLE_UDID, {
         wda: { wdaUrl: 'http://127.0.0.1:8100' },
