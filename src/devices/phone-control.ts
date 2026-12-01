@@ -3,7 +3,9 @@
 // mouse (BleRemoteControl). Flows take
 // a PhoneControl; only WDA-specific code (registration, wda-service, WDA
 // checks) uses WdaRemoteControl itself. Which backend a phone uses is
-// RegisteredDevice.controlBackend (registry.ts).
+// the `hands` field of its devices.json entry (old name `controlBackend`;
+// controlBackendOf in registry.ts). New code takes a Phone from openPhone
+// (open-phone.ts) instead.
 
 import type { AppSession, AppSessionOptions, AppState, Eyes, Hands, PhoneTouch, RemoteAction, ScreenInfo } from './phone.js';
 import type { TypingReport } from './typing.js';

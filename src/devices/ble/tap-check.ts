@@ -1,6 +1,6 @@
 // npm run ble:tap-check: the Track 2 accuracy check (docs/control-hardening-and-ble-plan.md: 20+ consecutive taps
-// across all quadrants within <= 2 pt, zero in-app edge-homes), run through BleRemoteControl exactly as flows
-// use it. DRY RUN BY DEFAULT: the pointer glides to each target, the verify/correct step runs, and a check
+// across all quadrants within <= 2 pt, zero in-app edge-homes), run through the BLE hands (ble-hands.ts) exactly as flows
+// use them. DRY RUN BY DEFAULT: the pointer glides to each target, the verify/correct step runs, and a check
 // frame measures where it ended up. Nothing is pressed unless --press is given.
 //
 //   npm run ble:tap-check -- --udid <UDID> [--port /dev/cu.usbserial-0001] [--devices devices.json]
@@ -19,8 +19,8 @@ import path from 'node:path';
 
 import { seededRandom } from '../../bench/feed-order.js';
 import type { Point } from '../humanize.js';
-import { loadRegisteredDevices } from '../registry.js';
-import { BleRemoteControl } from './ble-remote.js';
+import { openBlePhone } from '../open-phone.js';
+import { loadRegisteredDevices, type RegisteredDevice } from '../registry.js';
 import { arg, defaultTapTargets, parseTargets, pointerStyleFromArgs } from './cli-args.js';
 
 const fmt = (p: Point | null | undefined) => (p ? `(${p.x.toFixed(1)}, ${p.y.toFixed(1)})` : '—');
@@ -38,18 +38,21 @@ async function main(): Promise<void> {
     const pointer = pointerStyleFromArgs(args) ?? entry?.blePointer;
     const port = arg(args, '--port') ?? entry?.bleSerialPort ?? process.env.BLE_SERIAL_PORT;
 
-    const remote = new BleRemoteControl({
-        udid,
-        serialPort: port,
-        calibration: entry?.bleCalibration,
-        pointer,
-        random: seededRandom(seed),
-        idleCloseMs: 0,
-        // Measure every target: a frame before every press, correct anything over --correct-above.
-        policy: { verifyEveryPress: true, correctionThresholdPt: correctAbove },
+    // The phone's entry, or a bare BLE one for a phone that is not in devices.json.
+    const device: RegisteredDevice = entry ?? { name: udid, udid, hands: 'ble', pluginData: {} };
+    const phone = await openBlePhone(device, {
+        ble: {
+            serialPort: port,
+            pointer,
+            random: seededRandom(seed),
+            idleCloseMs: 0,
+            // Measure every target: a frame before every press, correct anything over --correct-above.
+            policy: { verifyEveryPress: true, correctionThresholdPt: correctAbove },
+        },
     });
+    const remote = phone.hands;
     try {
-        const { screenSize } = await remote.getScreenInfo(udid);
+        const { screenSize } = phone.screen;
         const targetsArg = arg(args, '--targets');
         const targets = targetsArg ? parseTargets(targetsArg) : defaultTapTargets(screenSize.width, screenSize.height);
         console.log(`${udid}: ${screenSize.width} x ${screenSize.height} pt, port ${port}, seed ${seed}, ${targets.length} targets, calibration ${entry?.bleCalibration ? 'from devices.json' : 'default (11 Pro Max)'}, pointer ${JSON.stringify(pointer ?? 'stock')}`);
@@ -59,23 +62,23 @@ async function main(): Promise<void> {
             await delay(1000);
         }
 
-        await remote.relocate(udid, { onSpringBoard: args.includes('--home') });
+        await remote.relocate({ onSpringBoard: args.includes('--home') });
         const homingsAtStart = remote.stats.homings;
         const rows: Array<{ target: Point; predicted: Point | null; detected: Point | null; driftPt: number | null; final: Point | null; errorPt: number | null; corrected: boolean }> = [];
         const verifyProblems: Array<string | undefined> = [];
         for (const [i, target] of targets.entries()) {
             let predicted: Point | null;
             if (press) {
-                await remote.tap(udid, target);
+                await remote.tap(target);
                 predicted = remote.lastVerify?.predicted ?? null;
             } else {
-                predicted = (await remote.aimAt(udid, target)).predicted;
+                predicted = (await remote.aimAt(target)).predicted;
             }
             const verify = remote.lastVerify;
             // The pointer does not move during a click: the check frame shows where the press landed. Let it settle
             // first so the frame is not taken before iOS redraws it.
             await delay(400);
-            const { observation } = await remote.captureWithPointer(udid);
+            const { observation } = await remote.captureWithPointer();
             const final = observation?.detection ? { x: observation.detection.x, y: observation.detection.y } : null;
             const errorPt = final ? Math.hypot(final.x - target.x, final.y - target.y) : null;
             const detected = verify?.detected ?? null;
@@ -113,7 +116,7 @@ async function main(): Promise<void> {
         console.log(pass ? 'PASS: 20+ consecutive targets within 2 pt, no edge-homing during the run' : 'FAIL: fewer than 20 consecutive targets within 2 pt (or an unexpected homing)');
         if (!pass) process.exitCode = 2;
     } finally {
-        await remote.close();
+        await phone.close();
     }
 }
 

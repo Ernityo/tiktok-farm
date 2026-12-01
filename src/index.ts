@@ -39,3 +39,4 @@ export * from './devices/typing.js';
 export * from './devices/wda-app-session.js';
 export * from './devices/phone-control.js';
 export * from './devices/phone-control-factory.js';
+export * from './devices/open-phone.js';

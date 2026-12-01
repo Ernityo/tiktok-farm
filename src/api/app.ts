@@ -310,9 +310,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         await options.registrations.cancel(request.params.id);
         return reply.code(204).send();
     });
-    app.post<{ Body: { name?: string; udid?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; coordinateProfile?: string; controlBackend?: ControlBackend; pluginData?: Record<string, JsonObject> } }>(
+    app.post<{ Body: { name?: string; udid?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; coordinateProfile?: string; hands?: ControlBackend; controlBackend?: ControlBackend; pluginData?: Record<string, JsonObject> } }>(
         '/api/devices', async (request, reply) => {
-            const { name, udid, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, passcode, coordinateProfile, controlBackend, pluginData } = request.body;
+            const { name, udid, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, passcode, coordinateProfile, hands, controlBackend, pluginData } = request.body;
             if (!udid) return reply.code(400).send({ error: 'A device UDID is required' });
             if (passcode !== undefined && !PASSCODE_PATTERN.test(passcode)) {
                 return reply.code(400).send({ error: 'Device passcode must contain at least four digits' });
@@ -328,8 +328,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                     ...(mjpegRemotePort !== undefined ? { mjpegRemotePort } : {}),
                     ...(coordinateProfile !== undefined ? { coordinateProfile: coordinateProfile as RegisteredDevice['coordinateProfile'] } : {}),
                     ...(passcode !== undefined ? { passcode } : {}),
-                    // 'coredevice': driven over USB without WDA (iOS 27+); saveRegisteredDevices validates it.
-                    ...(controlBackend !== undefined ? { controlBackend } : {}),
+                    // What drives the phone ('coredevice': over USB without WDA, iOS 27+); saveRegisteredDevices validates it.
+                    // `hands` is the field's name; `controlBackend` is its old name and is saved as given.
+                    ...(hands !== undefined ? { hands } : controlBackend !== undefined ? { controlBackend } : {}),
                 };
                 devices.push(device);
                 assertPhonePorts(devices);
@@ -338,9 +339,9 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
             return reply.code(201).send(redactDevice(created));
         },
     );
-    app.patch<{ Params: { udid: string }; Body: { name?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; disabled?: boolean; coordinateProfile?: string; controlBackend?: ControlBackend | null; pluginData?: Record<string, JsonObject> } }>(
+    app.patch<{ Params: { udid: string }; Body: { name?: string; wdaLocalPort?: number; mjpegLocalPort?: number; wdaRemotePort?: number; mjpegRemotePort?: number; passcode?: string; disabled?: boolean; coordinateProfile?: string; hands?: ControlBackend | null; controlBackend?: ControlBackend | null; pluginData?: Record<string, JsonObject> } }>(
         '/api/devices/:udid', async (request, reply) => {
-            const { passcode, name, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, disabled, coordinateProfile, controlBackend, pluginData } = request.body;
+            const { passcode, name, wdaLocalPort, mjpegLocalPort, wdaRemotePort, mjpegRemotePort, disabled, coordinateProfile, hands, controlBackend, pluginData } = request.body;
             if (passcode !== undefined && passcode !== '' && !PASSCODE_PATTERN.test(passcode)) {
                 return reply.code(400).send({ error: 'Device passcode must contain at least four digits' });
             }
@@ -348,7 +349,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                 return reply.code(409).send({ error: 'Stop the running automation before disconnecting this device' });
             }
             // New in-phone ports relaunch WDA, which would kill a running task.
-            if ((wdaRemotePort !== undefined || mjpegRemotePort !== undefined || controlBackend !== undefined)
+            if ((wdaRemotePort !== undefined || mjpegRemotePort !== undefined || hands !== undefined || controlBackend !== undefined)
                 && await options.scheduler.activeExecution(request.params.udid)) {
                 return reply.code(409).send({ error: 'Stop the running automation before changing this device’s ports' });
             }
@@ -362,9 +363,14 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
                 if (mjpegRemotePort !== undefined) device.mjpegRemotePort = mjpegRemotePort;
                 if (coordinateProfile !== undefined) device.coordinateProfile = coordinateProfile as RegisteredDevice['coordinateProfile'];
                 if (pluginData !== undefined) device.pluginData = pluginData;
-                // null (or 'wda') puts the phone back on WDA.
-                if (controlBackend === null || controlBackend === 'wda') delete device.controlBackend;
-                else if (controlBackend !== undefined) device.controlBackend = controlBackend;
+                // `hands` (or its old name `controlBackend`; `hands` wins when a request has both). null (or 'wda')
+                // puts the phone back on WDA. The entry keeps one of the two fields: the one the request named.
+                const wanted = hands !== undefined ? hands : controlBackend;
+                if (wanted !== undefined) {
+                    delete device.hands;
+                    delete device.controlBackend;
+                    if (wanted !== null && wanted !== 'wda') device[hands !== undefined ? 'hands' : 'controlBackend'] = wanted;
+                }
                 if (disabled === true) device.disabled = true;
                 else if (disabled === false) delete device.disabled;
                 // passcode: a value sets it, '' clears it, omitting it leaves it

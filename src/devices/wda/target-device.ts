@@ -15,7 +15,7 @@ export interface ResolveTargetOptions {
 
 interface RegisteredTarget { udid: string; name: string; controlBackend?: ControlBackend }
 
-/** Only phones driven through WDA get WDA built, installed or launched ("controlBackend" absent or "wda"). */
+/** Only phones driven through WDA get WDA built, installed or launched ("hands" absent or "wda"; loading devices.json copies it into `controlBackend`). */
 function onWda(device: RegisteredTarget): boolean {
     return (device.controlBackend ?? 'wda') === 'wda';
 }
@@ -24,7 +24,7 @@ function refuseNonWda(udid: string, registered: readonly RegisteredTarget[]): st
     const device = registered.find((entry) => entry.udid === udid);
     if (device && !onWda(device)) {
         throw new Error(`${udid} (${device.name}) is driven over ${device.controlBackend === 'coredevice' ? 'CoreDevice' : device.controlBackend} `
-            + '("controlBackend" in devices.json) and never runs WDA; remove that field to use WDA on it');
+            + '("hands" in devices.json; old name "controlBackend") and never runs WDA; remove that field to use WDA on it');
     }
     return udid;
 }

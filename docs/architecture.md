@@ -146,6 +146,40 @@ present, the DDI mounted, WDA reachable) and surface a specific fix before the
 device is written to `devices.json`. `wda:prepare` is the same signing step
 without the UI, for scripted or bulk (`--all`) setup.
 
+## How a phone is opened
+
+`openPhone(device)` (`src/devices/open-phone.ts`) is the one factory. It takes
+a phone's `devices.json` entry and returns a `Phone` (`src/devices/phone.ts`):
+`{ udid, device, backend, screen, eyes, hands, typeText, unlock, lock, close }`.
+
+The entry's `hands` field says what drives the phone: `"wda"` (the default),
+`"coredevice"` or `"ble"`. `controlBackend` is the old name of this field and
+is still read; when an entry has both they must be the same.
+
+| `hands` | Hands | What `openPhone` does first |
+| --- | --- | --- |
+| `wda` | `WdaHands` | Finds the WDA URL, then checks that the WDA there is this phone's (`verifyWdaTarget`). Nothing reaches the phone before that. |
+| `coredevice` | `CoreDeviceHands` | Starts the phone's HID helper, or takes a lease on the one this process already runs. |
+| `ble` | `BleHands` | Reads the BLE fields of the entry. A DVT frame gives the screen size. |
+
+The WDA URL comes from one function, `wdaUrlsFor`: env `WDA_URL`, else the
+entry's `wdaLocalPort`, else env `WDA_LOCAL_PORT`, else 8100. The MJPEG URL
+follows the same order (`MJPEG_URL`, `mjpegLocalPort`, `MJPEG_LOCAL_PORT`,
+9100).
+
+The screen size is read once and kept as `phone.screen`. `phone.close()`
+releases everything the phone holds (a helper lease, the serial port, the
+eyes) and can be called twice.
+
+On a WDA phone, an app session opened with `phone.hands.openApp` sets the
+MJPEG stream to full resolution and puts WDA's old settings back when it
+closes (`src/devices/wda/stream-settings.ts`).
+
+The flows do not use `openPhone` yet. They still get a `PhoneControl` from
+the old factory (`src/devices/phone-control-factory.ts`,
+`src/devices/registry-remote.ts`), which reads the same `hands` field. See
+"Step 6 notes" in `docs/hands-eyes-brain-plan.md` for what is left to move.
+
 ## Screen capture
 
 Every phone has **eyes** (`Eyes` in `src/devices/phone.ts`, code in

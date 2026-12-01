@@ -25,7 +25,9 @@ export interface RegisteredDevice extends DeviceIdentity {
     passcode?: string;
     coordinates?: Record<string, { x: number; y: number }>;
     disabled?: boolean;
-    /** 'wda' (default), 'coredevice' (USB HID, iOS 27+) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch); the last two have no WDA. */
+    /** What drives the phone: 'wda' (default), 'coredevice' (USB HID, iOS 27+) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch); the last two have no WDA. */
+    hands?: 'wda' | 'coredevice' | 'ble';
+    /** Old name of `hands`; still read. When both are set they must be the same. */
     controlBackend?: 'wda' | 'coredevice' | 'ble';
     /** BLE phones: the ESP32 serial port on the Mac. */
     bleSerialPort?: string;

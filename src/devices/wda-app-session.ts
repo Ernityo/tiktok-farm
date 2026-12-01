@@ -40,6 +40,8 @@ export function appSessionCapabilities(bundleId: string, { launch, terminateOnCl
  */
 export class WdaAppSession implements AppSession {
     private closed = false;
+    /** Runs once, just before the session ends (WdaHands: puts WDA's MJPEG stream settings back). */
+    beforeClose: (() => Promise<void>) | undefined;
 
     constructor(
         readonly hands: WdaHands,
@@ -70,6 +72,7 @@ export class WdaAppSession implements AppSession {
     async close(): Promise<void> {
         if (this.closed) return;
         this.closed = true;
+        await this.beforeClose?.().catch(() => undefined);
         await this.hands.client.deleteSession(this.sessionId);
     }
 }

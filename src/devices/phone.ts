@@ -4,10 +4,14 @@
 //
 // Phone, Eyes and Hands are the target interfaces. Eyes are implemented in
 // eyes/, Hands in hands/ (and ble/ble-hands.ts). Typing and unlock are skills
-// built on both (skills/). Phone is not yet: flows still take a PhoneControl
-// (phone-control.ts), which holds an eyes and a hands.
+// built on both (skills/). A Phone is built by openPhone (open-phone.ts).
+// Flows still take a PhoneControl (phone-control.ts), which holds an eyes and
+// a hands, until step 7.
 
 import type { PointerAction } from './humanize.js';
+import type { RegisteredDevice } from './registry.js';
+import type { TypeTextOptions, TypingReport } from './skills/typing.js';
+import type { UnlockReport } from './skills/unlock.js';
 
 export interface ScreenSize {
     width: number;
@@ -199,13 +203,37 @@ export interface Hands {
     openUrl(url: string, options?: { bundleId?: string }): Promise<void>;
 }
 
-/** One phone, opened once per process. The only thing brain code receives. */
+/** What drives a phone: the `hands` field of its devices.json entry. */
+export type PhoneBackend = 'wda' | 'coredevice' | 'ble';
+
+/**
+ * Where a phone's images come from, for logs and traces: 'wda' (MJPEG frame, lossless PNG), 'dvt' (DVT PNG)
+ * or 'helper' (PNG from the CoreDevice HID helper).
+ */
+export type PhoneEyesKind = 'wda' | 'dvt' | 'helper';
+
+/** One phone, opened by openPhone (open-phone.ts). The only thing brain code receives. */
 export interface Phone {
     readonly udid: string;
+    /** The phone's devices.json entry (name, coordinate profile, plugin data). */
+    readonly device: RegisteredDevice;
+    /** What drives the phone. For logs and traces only: brain code asks `hands.can` and `hands.limits`, never this. */
+    readonly backend: PhoneBackend;
+    /** Where the images come from. For logs and traces only. */
+    readonly eyesKind: PhoneEyesKind;
     /** Screen size in points and the points → pixels scale, read once. */
     readonly screen: ScreenInfo;
     readonly eyes: Eyes;
     readonly hands: Hands;
-    /** Releases background helpers (screenshot processes, connections). */
+    /** The typing skill (skills/typing.ts) on this phone. */
+    typeText(text: string, options?: Omit<TypeTextOptions, 'screen'>): Promise<TypingReport>;
+    /**
+     * The unlock skill (skills/unlock.ts) with this phone's passcode; does nothing when it is unlocked.
+     * Throws when `hands.can.unlock` is false.
+     */
+    unlock(): Promise<UnlockReport>;
+    /** The lock skill; does nothing when the phone is locked. */
+    lock(): Promise<void>;
+    /** Releases everything the phone holds (helpers, serial port, eyes). Safe to call twice. */
     close(): Promise<void>;
 }

@@ -44,7 +44,12 @@ export interface RegisteredDevice {
     eyes?: EyesKind;
     /** Old name of `eyes`: 'dvt' = eyes 'dvt', 'auto' = eyes 'wda'. Still read; `eyes` wins. */
     captureSource?: 'auto' | 'dvt';
-    /** What drives the phone (phone-control.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+) or 'ble'. */
+    /**
+     * What drives the phone (open-phone.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+)
+     * or 'ble' (ESP32 mouse). See controlBackendOf.
+     */
+    hands?: ControlBackend;
+    /** Old name of `hands`. Still read; when both are set they must be the same. */
     controlBackend?: ControlBackend;
     /** Device unlock passcode. Lives here (devices.json is 0600 and git-ignored), never in an API response. */
     passcode?: string;
@@ -66,13 +71,30 @@ export type EyesKind = 'wda' | 'dvt';
 export const CONTROL_BACKENDS: readonly ControlBackend[] = ['wda', 'coredevice', 'ble'];
 export const EYES_KINDS: readonly EyesKind[] = ['wda', 'dvt'];
 
-/** The phone's control backend; 'wda' when devices.json doesn't say. */
-export function controlBackendOf(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
-    return device.controlBackend ?? 'wda';
+/**
+ * What drives the phone: the `hands` field, else the old `controlBackend`, else 'wda'. `hands` wins when
+ * both are set (a devices.json where they differ is refused, see validateHandsSetting).
+ */
+export function controlBackendOf(device: Pick<RegisteredDevice, 'hands' | 'controlBackend'>): ControlBackend {
+    return device.hands ?? device.controlBackend ?? 'wda';
+}
+
+/** The new name of controlBackendOf. */
+export const handsOf = controlBackendOf;
+
+/** Throws unless `hands` is a known value and says the same as `controlBackend` when both are set. */
+export function validateHandsSetting(device: RegisteredDevice): void {
+    const who = device.name || device.udid;
+    if (device.hands !== undefined && !CONTROL_BACKENDS.includes(device.hands)) {
+        throw new Error(`${who}: hands must be one of ${CONTROL_BACKENDS.join(', ')} (got ${JSON.stringify(device.hands)})`);
+    }
+    if (device.hands !== undefined && device.controlBackend !== undefined && device.hands !== device.controlBackend) {
+        throw new Error(`${who}: hands is "${device.hands}" but controlBackend is "${device.controlBackend}"; keep only "hands"`);
+    }
 }
 
 /** The phone's eyes: the `eyes` field, else the old `captureSource`, else 'wda' on a WDA phone and 'dvt' on the others. */
-export function eyesOf(device: Pick<RegisteredDevice, 'eyes' | 'captureSource' | 'controlBackend'>): EyesKind {
+export function eyesOf(device: Pick<RegisteredDevice, 'eyes' | 'captureSource' | 'hands' | 'controlBackend'>): EyesKind {
     if (device.eyes) return device.eyes;
     if (controlBackendOf(device) !== 'wda') return 'dvt';
     return device.captureSource === 'dvt' ? 'dvt' : 'wda';
@@ -229,7 +251,10 @@ export async function loadRegisteredDevices(registryPath = defaultRegistryPath):
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
         validateBleSettings(device);
+        validateHandsSetting(device);
         validateEyesSetting(device);
+        // Code that still reads the old controlBackend field itself (wda/target-device.ts, the dashboard) sees what `hands` says.
+        if (device.hands !== undefined) device.controlBackend = device.hands;
         // Code that still reads the old captureSource (the flows, until step 7) sees what `eyes` says.
         if (device.eyes !== undefined && controlBackendOf(device) === 'wda') device.captureSource = device.eyes === 'dvt' ? 'dvt' : 'auto';
         device.pluginData ??= {};
@@ -242,6 +267,7 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
         validateBleSettings(device);
+        validateHandsSetting(device);
         validateEyesSetting(device);
         if (device.passcode !== undefined && !PASSCODE_PATTERN.test(device.passcode)) {
             throw new Error(`Device ${device.udid} passcode must contain at least four digits`);
@@ -258,7 +284,13 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     validatePhonePorts(devices);
     await mkdir(path.dirname(registryPath), { recursive: true });
     const temporaryPath = `${registryPath}.${process.pid}.tmp`;
-    await writeFile(temporaryPath, `${JSON.stringify(devices, null, 2)}\n`, { mode: 0o600 });
+    // `controlBackend` is only written for an entry that has no `hands` (loading copies `hands` into it in memory).
+    const written = devices.map((device) => {
+        if (device.hands === undefined || device.controlBackend === undefined) return device;
+        const { controlBackend: _oldName, ...rest } = device;
+        return rest;
+    });
+    await writeFile(temporaryPath, `${JSON.stringify(written, null, 2)}\n`, { mode: 0o600 });
     await rename(temporaryPath, registryPath);
 }
 

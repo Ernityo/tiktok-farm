@@ -1,7 +1,12 @@
-// Which PhoneControl drives a phone: the one place that reads
-// RegisteredDevice.controlBackend (registry.ts) and builds the matching
+// The OLD factory: which PhoneControl drives a phone. The new one is openPhone
+// (open-phone.ts), which returns a Phone; this file stays until the flows have
+// moved to it (step 7 of docs/hands-eyes-brain-plan.md) and is deleted in step 8.
+// Do not add callers here.
+//
+// It reads the phone's backend (`hands` in devices.json, old name
+// `controlBackend`: controlBackendOf in registry.ts) and builds the matching
 // control. Flows, the scheduler, the agent, the MCP tools and the dashboard
-// all get their controls here, so a phone with "controlBackend": "coredevice"
+// still get their controls here, so a phone with "hands": "coredevice"
 // in devices.json is never driven, verified or contacted through WDA.
 //
 // - 'wda' (the default): a new WdaRemoteControl per call, exactly as the flows
@@ -54,17 +59,17 @@ export class UnsupportedControlBackendError extends Error {
 }
 
 /** The backend of `udid` in devices.json; 'wda' for a phone that isn't registered. */
-export function backendOfDevice(device: Pick<RegisteredDevice, 'controlBackend'> | undefined): ControlBackend {
+export function backendOfDevice(device: Pick<RegisteredDevice, 'hands' | 'controlBackend'> | undefined): ControlBackend {
     return device ? controlBackendOf(device) : 'wda';
 }
 
 /** Throws unless the phone is driven through WDA: for tools that only make sense on WDA (frame-check, WDA media import). */
-export function requireWdaBackend(device: Pick<RegisteredDevice, 'controlBackend' | 'udid'> | undefined, what: string): void {
+export function requireWdaBackend(device: Pick<RegisteredDevice, 'hands' | 'controlBackend' | 'udid'> | undefined, what: string): void {
     const backend = backendOfDevice(device);
     if (backend === 'wda') return;
     throw new UnsupportedControlBackendError(
         `${what} needs WebDriverAgent, but ${device?.udid ?? 'this phone'} is driven over ${backend === 'coredevice' ? 'CoreDevice' : backend.toUpperCase()} `
-        + `("controlBackend": "${backend}" in devices.json)`,
+        + `("hands": "${backend}" in devices.json)`,
     );
 }
 

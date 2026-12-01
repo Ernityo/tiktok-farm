@@ -12,6 +12,7 @@ import {
     type PhoneButton,
     type ScreenOcclusion,
 } from '../phone.js';
+import type { WdaStreamTuning } from '../wda/stream-settings.js';
 import type { WdaClient } from '../wda/wda-client.js';
 import { openWdaAppSession, type WdaAppSession } from '../wda-app-session.js';
 
@@ -59,7 +60,12 @@ export class WdaHands implements Hands {
     readonly limits = {};
     private noTapSequences = false;
 
-    constructor(readonly client: WdaClient, readonly udid: string) {}
+    /**
+     * `stream`: the MJPEG stream settings of a brain run (wda/stream-settings.ts). When given, every app
+     * session these hands open sets them, and puts the old values back when it closes. openPhone gives one;
+     * the old controls give none (the agent session still sets them itself).
+     */
+    constructor(readonly client: WdaClient, readonly udid: string, private readonly stream?: WdaStreamTuning) {}
 
     /**
      * Plays one finger's pointer actions on WDA's patched coordinate route
@@ -152,8 +158,18 @@ export class WdaHands implements Hands {
     // ---- apps (WDA session routes) ----
 
     /** Opens a WDA session on `bundleId` (see wda-app-session.ts). */
-    openApp(bundleId: string, options: AppSessionOptions): Promise<WdaAppSession> {
-        return openWdaAppSession(this, bundleId, options);
+    async openApp(bundleId: string, options: AppSessionOptions): Promise<WdaAppSession> {
+        const session = await openWdaAppSession(this, bundleId, options);
+        const stream = this.stream;
+        if (!stream) return session;
+        session.beforeClose = () => stream.restore(session.sessionId);
+        try {
+            await stream.apply(session.sessionId);
+        } catch (error) {
+            await session.close().catch(() => undefined);
+            throw error;
+        }
+        return session;
     }
 
     /**

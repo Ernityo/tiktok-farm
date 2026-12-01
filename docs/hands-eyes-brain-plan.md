@@ -1,6 +1,6 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0, 1, 2, 4, 5 and 5b done and checked on the three phones (step 3 is skipped for now and done later).
+Written 2026-12-01. Status: steps 0, 1, 2, 4, 5 and 5b done and checked on the three phones; step 6 done in code (a refactor, no hardware check). Step 3 is skipped for now and done later.
 
 ## Goal
 
@@ -152,6 +152,7 @@ closed after a run.
    **Done** (see "Step 5 notes"). 5b, the unlock of the BLE phone without a hand, is done too.
 6. **One factory.** `openPhone(device)` builds eyes and hands, resolves the WDA URL and runs the
    WDA identity check. Add the `hands` / `eyes` fields. Remove every other `new ...RemoteControl`.
+   **Done** (see "Step 6 notes"). The flows still use the old factory until step 7.
 7. **Move the brain.** The agent session, the three doomscroll scripts, posting, comments, the
    MCP tools, the executor and the dashboard frame route take a `Phone`. Remove the
    `instanceof BleRemoteControl` checks, fix the trace's frame-source label (a BLE run is
@@ -434,3 +435,110 @@ What the helper leaves visible on the 11 Pro Max (DVT screenshots, Home screen, 
   are only used for the warning.
 - A passcode keypad is also what the "Emergency" dialer and some apps show. The skill only looks while the
   phone says it is locked.
+
+## Step 6 notes
+
+Built (2026-12-01):
+
+- `src/devices/open-phone.ts`: `openPhone(device, options?)` and `openPhoneByUdid(udid, options?)`. A
+  devices.json entry in, a `Phone` out. It builds the eyes and the hands itself; it uses none of the three
+  control classes. `openWdaPhone`, `openCoreDevicePhone` and `openBlePhone` are the three parts (they return a
+  `Phone` whose hands type is known, for a tool like `ble:tap-check`).
+- WDA: `wdaUrlsFor(device, env)` is the one function for the URLs. The order is the one `connectApp` has:
+  env `WDA_URL`, else the entry's `wdaLocalPort`, else env `WDA_LOCAL_PORT`, else 8100 (the same for
+  `MJPEG_URL`, `mjpegLocalPort`, `MJPEG_LOCAL_PORT`, 9100). Then `verifyWdaTarget` runs, before the first
+  request. Then one `WdaClient` for `WdaHands` and `WdaEyes` (or `DvtEyes` with `eyes: "dvt"`).
+- CoreDevice: one HID helper per phone and process (`RestartingHidLink`, `CoreDeviceHands`, `HelperEyes`),
+  shared. Each `Phone` is a lease; `phone.close()` gives it back and the helper stops with the last one. There
+  is no Proxy.
+- BLE: `BleHands` from `bleSerialPort`, `bleCalibration` and `blePointer`; `DvtEyes` for the brain. The hands
+  build their private pointer eyes and the lock screen helper of step 5 themselves, as before.
+- The screen size is read once, in `openPhone`: WDA `/wda/screen`; CoreDevice the helper's display info (once
+  per helper); BLE the pixel size of one DVT frame, given to the hands. `phone.screen` holds it and the skills get it.
+- `phone.close()` releases everything, returns a promise, and a second call does nothing more.
+- `phone.typeText(text, options)`, `phone.unlock()` and `phone.lock()` call the skills. The passcode is the
+  entry's `passcode`, then env `IOS_PASSCODE` (`passcodeFor`).
+- The MJPEG stream settings of a run (`mjpegScalingFactor` 100, quality from `AGENT_FRAME_QUALITY` or 80, 30
+  frames per second) are in `src/devices/wda/stream-settings.ts` (`WdaStreamTuning`). `openPhone` gives one to
+  the `WdaHands`. `hands.openApp` reads the old values and sets the new ones on the app session it opened, and
+  the session's `close()` puts the old values back before it ends. These are the same requests in the same
+  order as `connectApp` and `disconnectApp` send today (a test compares them). `phone.close()` puts them back
+  too when an app session was never closed. Option `wda.stream`: `'app'` (default), `'now'` (set while the
+  phone is open, for `eyes:check`) or `'off'`. Nothing is set with `eyes: "dvt"`.
+- `src/devices/eyes-check.ts` and `src/devices/ble/tap-check.ts` use `openPhone` / `openBlePhone`.
+
+Added to `Phone` (`phone.ts`): `device` (the devices.json entry), `backend` (`'wda' | 'coredevice' | 'ble'`,
+for logs and traces), `eyesKind` (`'wda' | 'dvt' | 'helper'`, for the trace's frame-source label of step 7),
+and the three skill calls `typeText`, `unlock`, `lock`. Not added: the coordinates. Brain code keeps
+`resolveDeviceCoordinates(coordinateProfile(phone.device), phone.device.coordinates)`, because the profile
+has an old fallback in the plugin data that `src/devices` does not know.
+
+The `hands` field in devices.json:
+
+- `hands` is `"wda"`, `"coredevice"` or `"ble"`. `controlBackend` is its old name and is still read.
+- The rule: `hands` wins (`controlBackendOf`, also exported as `handsOf`). A devices.json where both are set
+  and differ is refused at load and at save, with the phone's name.
+- Loading copies `hands` into `controlBackend` in memory, so code that reads the old field itself still
+  works (`wda/target-device.ts`, the dashboard's status). Saving does not write that copy.
+- The API (`POST /api/devices`, `PATCH /api/devices/:udid`) accepts `hands` and `controlBackend`. `hands` wins
+  when a request has both. The entry keeps one field, the one the request named. `null` or `"wda"` removes both.
+- The user's `devices.json` was not edited.
+
+Wrapped, not moved:
+
+- Nothing in `openPhone` wraps a control class.
+- `BleHands` still builds its own pointer eyes and lock screen helper (options of `openPhone` replace them in tests).
+- The old factory and `RegistryRemoteControl` are unchanged. They do not share the CoreDevice helper with
+  `openPhone`: a process that opened one phone both ways would start two helpers. No process does that now
+  (`eyes:check` and `ble:tap-check` are their own processes). Step 7 must not leave a process half moved.
+
+Small differences from before:
+
+- `eyes:check` on a WDA phone reads and sets the stream settings in one WDA session (before: two short
+  sessions, one to read and one to set). `AGENT_FRAME_QUALITY` outside 30..100 is now an error there.
+- `ble:tap-check` builds the hands through `openBlePhone`. The serial port, calibration, pointer look, policy
+  and random seed are the same.
+- `phone.unlock()` gives the skill the profile's keypad only when the entry names a `coordinateProfile`. The
+  keypad is only compared with the keys seen on screen (a warning), so no tap changes.
+- Messages that named `"controlBackend"` now name `"hands"`.
+
+### For step 7: call sites to move to `openPhone`
+
+- `src/agent/session.ts` `connectApp`: `new WdaRemoteControl(...)`, its own URL lines, `verifyWdaTarget`,
+  `phoneControlForDevice` for the other phones, `openAppSession`. Then delete `currentMjpegSettings`,
+  `restoreMjpegSettings`, `MJPEG_SETTING_KEYS`, `FRAME_QUALITY`, `FRAME_RATE`, `AppContext.restoreCapture`
+  and the `restoreCapture` call in `disconnectApp`: `hands.openApp` and the app session do this now.
+- `src/agent/session.ts` `withControlBackend`: it sets only `controlBackend`. On an entry that has `hands`,
+  `hands` wins and the bench's forced backend is ignored. Make it set `hands`.
+- `src/agent/session.ts`: the unlock at connect. `phone.unlock()` throws when `hands.can.unlock` is false
+  (the old BLE control only logged). Ask `hands.can.unlock` first.
+- `src/tiktok/post.ts`: `new WdaRemoteControl(...)` (and its own `WDA_URL` line).
+- `src/tiktok/doomscroll.ts`, `src/instagram/reels-doomscroll.ts`, `src/facebook/reels-doomscroll.ts`,
+  `src/tiktok/detect-controls-check.ts`: `phoneControlForDevice` with their own `WDA_URL` lines.
+- `src/scheduler/executor.ts` `deviceAutomation`: `phoneControlForDevice` and three URL lines (the `WDA_URL`
+  it gives a script can come from `wdaUrlsFor`).
+- `src/agent/mcp.ts` and `src/api/app.ts`: `new RegistryRemoteControl()`. A cache of open `Phone`s per udid
+  replaces it. `RegistryRemoteControl` repeats the identity check at most once a minute for a cached WDA
+  client; `openPhone` checks once, at open. Keep the repeat (close and reopen the phone, or call
+  `verifyWdaTarget` again). Its URLs ignore `WDA_URL` (right for several phones): pass `wda.wdaUrl` or an
+  `env` without `WDA_URL` there.
+- `src/devices/registry-remote.ts`: `new WdaRemoteControl()` for a phone that is not registered, and
+  `passcodeForDevice` (it also reads the old `IOS_PASSCODE_<UDID>` variable; `openPhone` does not).
+- `src/bench/e2e.ts` and `src/bench/e2e-agent.ts`: they pass `controlBackend` to the session.
+- Stay as they are (WDA-only tools): `src/devices/registration.ts`, `src/agent/frame-check.ts`,
+  `wda-service`, `verify-wda.ts`.
+
+### For step 8: what can be deleted
+
+- `src/devices/phone-control-factory.ts` (keep `requireWdaBackend`, `backendOfDevice` and
+  `UnsupportedControlBackendError` somewhere if still used), `src/devices/registry-remote.ts`,
+  `src/devices/phone-control.ts`.
+- `CoreDeviceRemoteControl` and `BleRemoteControl`; `WdaRemoteControl` shrinks to what the WDA-only tools use.
+  The CoreDevice fake MJPEG stream goes with its control.
+- `openAppSession` in `wda-app-session.ts`, once registration calls `hands.openApp`.
+- `captureSource` (field, the copy at load, the control option) once the flows read `phone.eyesKind`.
+- The copy of `hands` into `controlBackend` at load, once nothing reads the old field itself
+  (`wda/target-device.ts`, `connection-manager.ts` status, the dashboard's `device.ts`). The API can then stop
+  accepting `controlBackend`.
+- `test/control-backend-wiring.test.ts` and `test/ble-phone-control.test.ts` test the old factory; their
+  cases move to `test/open-phone.test.ts` or go.

@@ -9,9 +9,10 @@
 // what a run shows: a sleeping screen is a black image and grabs faster. Per method: 2 warm-up grabs (the first one opens helpers and tunnels;
 // reported apart), then `count` grabs back to back.
 //
-// A WDA phone needs wda:service running (this never starts it). Its MJPEG
-// stream is set to full resolution for the measurement, as the agent session
-// does (connectApp), and put back at the end.
+// The phone is opened with openPhone (open-phone.ts), without unlocking it or
+// opening an app. A WDA phone needs wda:service running (this never starts
+// it). Its MJPEG stream is set to full resolution for the measurement, as in
+// an agent session, and put back at the end (openPhone's stream: 'now').
 //
 // The baseline numbers are in docs/hands-eyes-brain-baseline.md.
 
@@ -21,13 +22,9 @@ import { parseArgs } from 'node:util';
 
 import sharp from 'sharp';
 
-import { coordinatesForProfile } from './coordinates.js';
-import { backendOfDevice, phoneControlForDevice } from './phone-control-factory.js';
-import type { Eyes } from './phone.js';
-import type { ControlBackend, PhoneControl } from './phone-control.js';
-import { loadRegisteredDevices, type RegisteredDevice } from './registry.js';
-import { verifyWdaTarget } from './verify-wda.js';
-import { WdaRemoteControl } from './wda-remote.js';
+import { openPhone } from './open-phone.js';
+import type { Eyes, Phone } from './phone.js';
+import { loadRegisteredDevices } from './registry.js';
 
 /** What is measured: the two image calls of `Eyes` (phone.ts). */
 export type EyesUnderTest = Pick<Eyes, 'frame' | 'lossless'>;
@@ -170,56 +167,10 @@ export function formatReports(reports: readonly MethodReport[]): string {
     return lines.join('\n');
 }
 
-/** WDA's MJPEG settings the measurement changes (the ones connectApp changes). */
-const MJPEG_SETTING_KEYS = ['mjpegScalingFactor', 'mjpegServerScreenshotQuality', 'mjpegServerFramerate'] as const;
-
-interface OpenedControl {
-    control: PhoneControl;
-    backend: ControlBackend;
-    /** Undoes what opening changed on the phone side (WDA's MJPEG settings). */
-    restore: () => Promise<void>;
-}
-
-/** The phone's control as the agent session builds it (connectApp in src/agent/session.ts), without unlocking or opening an app. */
-async function openControl(device: RegisteredDevice): Promise<OpenedControl> {
-    const backend = backendOfDevice(device);
-    if (backend !== 'wda') {
-        return { control: phoneControlForDevice(device, device.udid), backend, restore: async () => undefined };
-    }
-    const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
-    // Before anything reaches the phone: the WDA on this port must be this phone's.
-    await verifyWdaTarget(device.udid, wdaUrl);
-    const control = phoneControlForDevice(device, device.udid, {
-        wda: {
-            wdaUrl,
-            mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
-            passcodeKeypadLayout: coordinatesForProfile(device.coordinateProfile).passcodeKeypad,
-        },
-    });
-    let restore = async (): Promise<void> => undefined;
-    if (control instanceof WdaRemoteControl && control.eyesKind !== 'dvt') {
-        try {
-            // Full-resolution stream frames, as in a session; otherwise frame() falls back to lossless.
-            const before = await control.getSettings(device.udid);
-            const kept = Object.fromEntries(MJPEG_SETTING_KEYS.filter((key) => before[key] !== undefined).map((key) => [key, before[key]]));
-            await control.updateSettings(device.udid, {
-                mjpegScalingFactor: 100,
-                mjpegServerScreenshotQuality: Number(process.env.AGENT_FRAME_QUALITY ?? 80),
-                mjpegServerFramerate: 30,
-            });
-            if (Object.keys(kept).length) restore = () => control.updateSettings(device.udid, kept).catch(() => undefined);
-        } catch (error) {
-            control.close();
-            throw error;
-        }
-    }
-    return { control, backend, restore };
-}
-
-/** 'yes', 'no', or 'unknown' when the backend cannot tell (it is only read, never changed). */
-async function lockState(control: PhoneControl, udid: string): Promise<'yes' | 'no' | 'unknown'> {
+/** 'yes', 'no', or 'unknown' when the hands cannot tell (it is only read, never changed). */
+async function lockState(phone: Phone): Promise<'yes' | 'no' | 'unknown'> {
     try {
-        return await control.isLocked(udid) ? 'yes' : 'no';
+        return await phone.hands.isLocked() ? 'yes' : 'no';
     } catch {
         return 'unknown';
     }
@@ -241,18 +192,20 @@ async function main(): Promise<void> {
     const device = (await loadRegisteredDevices()).find((entry) => entry.udid === values.udid);
     if (!device) throw new Error(`Device ${values.udid} is not registered in devices.json`);
 
-    const { control, backend, restore } = await openControl(device);
+    // 'now': full-resolution stream frames without an app session; otherwise frame() falls back to lossless.
+    const phone = await openPhone(device, { wda: { stream: 'now' } });
+    const backend = phone.backend;
     try {
         console.log(`[eyes:check] ${device.name} (${device.udid}), backend ${backend}: ${WARMUP_GRABS} warm-up + ${count} grabs per method`);
         // A sleeping screen is a black image: quick to grab and tiny, so not a fair number.
-        const lockedAtStart = await lockState(control, device.udid);
+        const lockedAtStart = await lockState(phone);
         console.log(`[eyes:check] phone locked at start: ${lockedAtStart}`);
         const reports: MethodReport[] = [];
         for (const method of methods) {
             console.log(`[eyes:check] measuring ${method}...`);
-            reports.push(await measureMethod(control.eyes, method, { count }));
+            reports.push(await measureMethod(phone.eyes, method, { count }));
         }
-        const lockedAtEnd = await lockState(control, device.udid);
+        const lockedAtEnd = await lockState(phone);
         console.log(`[eyes:check] phone locked at end: ${lockedAtEnd}`);
         console.log(`\n${formatReports(reports)}\n`);
         if (values.json) {
@@ -262,8 +215,7 @@ async function main(): Promise<void> {
             console.log(`[eyes:check] wrote ${file}`);
         }
     } finally {
-        await restore();
-        control.close();
+        await phone.close();
     }
 }
 
