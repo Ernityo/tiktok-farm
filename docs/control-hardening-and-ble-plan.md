@@ -125,7 +125,7 @@ Implement `RemoteControl` using:
 - [ ] Rebuilt WDA passes `verify-wda.ts` and applies varying pressure on taps/swipes.
 
 ### Track 2 (BLE HID on 1 ESP32 Phone)
-- [ ] Phone operates with WDA stopped/uninstalled; USB provides power + DVT screenshots + `devicectl`.
-- [ ] 20+ consecutive taps across all screen quadrants land within `≤ 2 pt` with **zero** in-app edge-homes.
-- [ ] Visual cursor sync recovers accurately after an injected synthetic offset.
+- [x] Phone operates with WDA stopped/uninstalled; USB provides power + DVT screenshots + `devicectl`. (11 Pro Max: no WDA in any BLE run; apps over devicectl with a DVT kill fallback.)
+- [x] 20+ consecutive taps across all screen quadrants land within `≤ 2 pt` with **zero** in-app edge-homes. (`ble:tap-check`: dry 24/24, max 1.48 pt; `--press` 25/25 real clicks, max 1.49 pt; 0 homings.)
+- [x] Visual cursor sync recovers accurately after an injected synthetic offset. (Synthetic detector error 0.01 pt; a real 17 pt glide overshoot on Farm Bench was caught by the pre-press frame and the tap landed 1.7 pt off, per Farm Bench's touch log.)
 - [ ] Full 10-minute TikTok doomscroll + like + comment typing session completes with `0` unrecovered BLE faults and `0` drifted mis-taps.
