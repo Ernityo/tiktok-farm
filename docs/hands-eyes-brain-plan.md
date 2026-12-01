@@ -172,7 +172,14 @@ phone and end with a hardware check.
   depends on those numbers. Nothing is changed before they exist.
 - **Order.** Step 1 changes no behaviour, so it may run before step 0 when a phone or
   `wda-service` is not ready yet.
-- **Unlock on the 11 Pro Max.** Stays by hand. Reading lock state and pressing the side button
+- **Unlock on the 11 Pro Max: required, without a hand (user, 2026-12-01).** In production nobody
+  wakes the phone. No WDA; a CoreDevice / DVT connection that is open only for the unlock is
+  accepted. Step 5b: before a session, open the USB helper, read the lock state, wake the phone
+  with the side button, enter the passcode (first try: helper touches on the lock screen, same
+  `unlock` skill as the SE3; second try: the BLE pointer on the keypad), check it is unlocked,
+  close the helper, and only then open an app. To measure: that it works on the lock screen of
+  a Face ID phone, and what the helper leaves visible afterwards. The older note was:
+  Stays by hand. Reading lock state and pressing the side button
   over the USB helper is possible but could add a detectable signal; it is out of scope here.
 - **XR lossless source.** WDA `/screenshot` or DVT. Step 0 measures both; `eyes` picks one.
 
