@@ -104,9 +104,34 @@ export const runDevicectl: DevicectlRunner = (command) => new Promise((resolve, 
     });
 });
 
+/** devicectl's "Failed to allocate RSD device": CoreDeviceService lost its tunnel to the phone (replugging doesn't help). */
+export const RSD_ALLOCATE_ERROR = /Failed to allocate RSD device/i;
+
+/** Restarts CoreDeviceService (launchd starts it again on the next devicectl call). */
+const restartCoreDeviceService = (): Promise<void> => new Promise((resolve) => {
+    execFile('pkill', ['CoreDeviceService'], () => setTimeout(resolve, 3000));
+});
+
+/**
+ * Wraps a runner: on "Failed to allocate RSD device", restart CoreDeviceService and run the command once more.
+ * Seen on the BLE phone after long sessions; without it, closing TikTok at the end of a run failed and left the
+ * app open (2026-12-01).
+ */
+export function withRsdRecovery(run: DevicectlRunner, restart: () => Promise<void> = restartCoreDeviceService): DevicectlRunner {
+    return async (command) => {
+        try {
+            return await run(command);
+        } catch (error) {
+            if (!RSD_ALLOCATE_ERROR.test(error instanceof Error ? error.message : String(error))) throw error;
+            await restart();
+            return run(command);
+        }
+    };
+}
+
 /** App lifecycle on one phone over CoreDevice: what WdaRemoteControl's launchApp/activateApp/terminateApp do over WDA. */
 export class DevicectlApps {
-    constructor(readonly udid: string, private readonly run: DevicectlRunner = runDevicectl) {}
+    constructor(readonly udid: string, private readonly run: DevicectlRunner = withRsdRecovery(runDevicectl)) {}
 
     /** Cold start: terminates a running copy first. */
     async launchApp(bundleId: string): Promise<void> {

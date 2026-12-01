@@ -65,3 +65,20 @@ test('DevicectlApps.terminateApp terminates every pid of the app and reports whe
     await control.activateApp('com.zhiliaoapp.musically');
     assert.deepEqual(ran.slice(1).map((c) => c.args.includes('--terminate-existing')), [true, false]);
 });
+
+test('withRsdRecovery restarts CoreDeviceService once on "Failed to allocate RSD device", other errors pass through', async () => {
+    const { withRsdRecovery } = await import('../src/devices/devicectl.js');
+    let calls = 0;
+    let restarts = 0;
+    const flaky = withRsdRecovery(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('xcrun devicectl ... failed: ERROR: Failed to allocate RSD device. (com.apple.mobiledevice error -402653181)');
+        return { stdout: 'ok' };
+    }, async () => { restarts += 1; });
+    assert.deepEqual(await flaky({ command: 'xcrun', args: [] }), { stdout: 'ok' });
+    assert.equal(calls, 2);
+    assert.equal(restarts, 1);
+    const broken = withRsdRecovery(async () => { throw new Error('app not installed'); }, async () => { restarts += 1; });
+    await assert.rejects(broken({ command: 'xcrun', args: [] }), /app not installed/);
+    assert.equal(restarts, 1, 'no restart for other errors');
+});
