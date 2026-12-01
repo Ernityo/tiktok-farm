@@ -6,6 +6,9 @@
 // they need (bundleIdentifier + url for apps, processIdentifier + executable for processes).
 
 import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface DevicectlCommand {
     command: 'xcrun';
@@ -130,8 +133,43 @@ export function withRsdRecovery(run: DevicectlRunner, restart: () => Promise<voi
 }
 
 /** App lifecycle on one phone over CoreDevice: what WdaRemoteControl's launchApp/activateApp/terminateApp do over WDA. */
+/** Kills a running app by bundle id another way (DVT process control); resolves true when it was running. */
+export type AppKiller = (udid: string, bundleId: string) => Promise<boolean>;
+
+/** The DVT fallback: src/devices/dvt/dvt_kill.py through pymobiledevice3's Python (native tunnel, not CoreDeviceService). */
+export const dvtKillApp: AppKiller = (udid, bundleId) => new Promise((resolve, reject) => {
+    const python = process.env.PYMOBILEDEVICE3_PYTHON ?? path.join(homedir(), '.local/share/uv/tools/pymobiledevice3/bin/python');
+    const script = fileURLToPath(new URL('./dvt/dvt_kill.py', import.meta.url));
+    execFile(python, ['-I', script, '--udid', udid, '--bundle', bundleId], { timeout: 45_000 }, (error, stdout, stderr) => {
+        const line = stdout.trim().split('\n').at(-1) ?? '';
+        try {
+            const result = JSON.parse(line) as { pid?: number; running?: boolean };
+            if (result.running) reject(new Error(`DVT kill: ${bundleId} is still running`));
+            else resolve(Boolean(result.pid));
+        } catch {
+            reject(new Error(`DVT kill failed: ${(stderr || error?.message || line).trim().slice(-300)}`));
+        }
+    });
+});
+
+/** How long terminateApp gives devicectl before it falls back to the DVT kill. */
+export const TERMINATE_DEVICECTL_MS = 25_000;
+
 export class DevicectlApps {
-    constructor(readonly udid: string, private readonly run: DevicectlRunner = withRsdRecovery(runDevicectl)) {}
+    private readonly run: DevicectlRunner;
+    private readonly fallbackKill: AppKiller | undefined;
+
+    /** With the real devicectl (no `run` given) closing falls back to the DVT kill; with a custom runner only when
+     * `fallbackKill` is passed (tests never reach the phone). */
+    constructor(
+        readonly udid: string,
+        run?: DevicectlRunner,
+        fallbackKill?: AppKiller,
+        private readonly terminateTimeoutMs = TERMINATE_DEVICECTL_MS,
+    ) {
+        this.run = run ?? withRsdRecovery(runDevicectl);
+        this.fallbackKill = fallbackKill ?? (run ? undefined : dvtKillApp);
+    }
 
     /** Cold start: terminates a running copy first. */
     async launchApp(bundleId: string): Promise<void> {
@@ -159,8 +197,25 @@ export class DevicectlApps {
 
     /** Closes the app. False when it wasn't running (same contract as WdaRemoteControl.terminateApp). */
     async terminateApp(bundleId: string): Promise<boolean> {
-        const pids = await this.runningPids(bundleId);
-        for (const pid of pids) await this.run(terminateProcessCommand(this.udid, pid));
-        return pids.length > 0;
+        const viaDevicectl = async () => {
+            const pids = await this.runningPids(bundleId);
+            for (const pid of pids) await this.run(terminateProcessCommand(this.udid, pid));
+            return pids.length > 0;
+        };
+        if (!this.fallbackKill) return viaDevicectl();
+        // Closing the app must not hang on CoreDeviceService (seen: 60 s timeouts, then TikTok kept playing):
+        // past terminateTimeoutMs or on any devicectl error, kill it over DVT instead.
+        let timer: NodeJS.Timeout | undefined;
+        try {
+            return await Promise.race([
+                viaDevicectl(),
+                new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('devicectl timed out')), this.terminateTimeoutMs); }),
+            ]);
+        } catch (error) {
+            console.warn(`[devicectl] closing ${bundleId} failed (${error instanceof Error ? error.message.slice(0, 160) : String(error)}); killing it over DVT`);
+            return this.fallbackKill(this.udid, bundleId);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
     }
 }

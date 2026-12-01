@@ -82,3 +82,16 @@ test('withRsdRecovery restarts CoreDeviceService once on "Failed to allocate RSD
     await assert.rejects(broken({ command: 'xcrun', args: [] }), /app not installed/);
     assert.equal(restarts, 1, 'no restart for other errors');
 });
+
+test('terminateApp falls back to the DVT kill when devicectl fails or hangs', async () => {
+    const { DevicectlApps } = await import('../src/devices/devicectl.js');
+    const kills: string[] = [];
+    const killer = async (udid: string, bundleId: string) => { kills.push(`${udid} ${bundleId}`); return true; };
+    const failing = new DevicectlApps('U1', async () => { throw new Error('Command failed: timed out'); }, killer);
+    assert.equal(await failing.terminateApp('com.example.app'), true);
+    const hanging = new DevicectlApps('U2', () => new Promise(() => undefined), killer, 50);
+    assert.equal(await hanging.terminateApp('com.example.app'), true);
+    assert.deepEqual(kills, ['U1 com.example.app', 'U2 com.example.app']);
+    const noFallback = new DevicectlApps('U3', async () => { throw new Error('boom'); });
+    await assert.rejects(noFallback.terminateApp('com.example.app'), /boom/);
+});
