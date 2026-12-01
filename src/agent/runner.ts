@@ -72,7 +72,7 @@ const startOptions = {
 };
 const { session, observation: first } = await AgentSession.start({ ...startOptions, adapter: AGENT_ADAPTERS[app], source: 'runner' });
 const decider = new OpenRouterDecider(apiKey, model, systemPrompt(session.niche, personality, values.language, app, {
-    noOcrText: true, realPerson: values['warmup-style'],
+    noOcrText: true, realPerson: values['warmup-style'], ...(values.comments ? { comments: true } : {}),
 }));
 console.log(`[scroll] ${app} · ${session.account ?? 'current account'} · ${personality} · ${minutes} min · ${model}\n[scroll] niche: ${session.niche.description}${session.niche.avoid.length ? ` · avoid: ${session.niche.avoid.join(', ')}` : ''} · language: ${values.language}`);
 

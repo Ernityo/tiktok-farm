@@ -75,6 +75,8 @@ export interface PromptOptions {
     goal?: ScrollGoal;
     /** The session follows creators (warm-up): the reply gets a "follow" field. */
     follows?: boolean;
+    /** Opt in to comments on apps where they are off by default (TikTok `--comments`). `noComments` still wins. */
+    comments?: boolean;
     /** Never ask for comments, even on apps that can comment (warm-up). */
     noComments?: boolean;
     /** The model gets no OCR caption text, only the screenshot and the caption crop (the code still reads it, in parallel). */
@@ -125,7 +127,7 @@ export function systemPrompt(
     const wording = APP_PROMPTS[app];
     const goal = options.goal ?? 'niche';
     assertGoalFits(niche, goal);
-    const canComment = wording.canComment && !options.noComments;
+    const canComment = (wording.canComment || options.comments === true) && !options.noComments;
     const realPerson = options.realPerson === true && (goal === 'persona' || Boolean(niche.persona));
     const likeWhat = realPerson && goal === 'niche'
         ? 'clearly on-niche video, or a "full" one this person really enjoyed'

@@ -86,6 +86,8 @@ test('facebook and instagram prompts ask for comments, tiktok not; the comments 
     assert.match(systemPrompt(niche, 'casual', 'French', 'facebook'), /"comment": "text"\|null/);
     assert.match(systemPrompt(niche, 'casual', 'French', 'instagram'), /"comment": "text"\|null/);
     assert.doesNotMatch(systemPrompt(niche, 'casual'), /comment/);
+    assert.match(systemPrompt(niche, 'casual', 'French', 'tiktok', { comments: true }), /"comment": "text"\|null/);
+    assert.doesNotMatch(systemPrompt(niche, 'casual', 'French', 'tiktok', { comments: true, noComments: true }), /comment/);
     const base = { video: 1, image: Buffer.alloc(0), caption: 'x', isAd: false };
     const engagement = { likes: 0, likesAllowed: 1, saves: 0, savesAllowed: 0 };
     assert.match(userText({ ...base, engagement: { ...engagement, comments: 0, commentsAllowed: 1 } }), /comments 0\/1 allowed/);
