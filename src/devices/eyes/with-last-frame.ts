@@ -1,7 +1,7 @@
 // The one place that keeps a phone's last frame (last-frame.ts) for the
 // dashboard: wrap any eyes and every image they return is recorded.
 
-import { sharedLastFrameStore, type LastFrameStore } from '../last-frame.js';
+import { sharedLastFrameStore, type LastFrameStore } from './last-frame.js';
 import type { Eyes } from '../phone.js';
 
 /**

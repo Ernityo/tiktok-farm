@@ -1,9 +1,8 @@
-import type { AppSession, AppSessionOptions } from './phone.js';
-import type { WdaHands } from './hands/wda-hands.js';
-import type { WdaClient } from './wda/wda-client.js';
-import type { WdaRemoteControl } from './wda-remote.js';
+import type { AppSession, AppSessionOptions } from '../phone.js';
+import type { WdaHands } from '../hands/wda-hands.js';
+import type { WdaClient } from '../wda/wda-client.js';
 
-export type { AppSessionOptions } from './phone.js';
+export type { AppSessionOptions } from '../phone.js';
 
 /**
  * The capabilities the Appium XCUITest driver (7.26.3, startWdaSession in
@@ -92,15 +91,4 @@ export async function openWdaAppSession(hands: WdaHands, bundleId: string, optio
         throw error;
     }
     return session;
-}
-
-/** openWdaAppSession through a control (checks the udid first). */
-export function openAppSession(
-    remote: WdaRemoteControl,
-    udid: string,
-    bundleId: string,
-    options: AppSessionOptions,
-): Promise<WdaAppSession> {
-    remote.assertTarget(udid);
-    return remote.hands.openApp(bundleId, options);
 }

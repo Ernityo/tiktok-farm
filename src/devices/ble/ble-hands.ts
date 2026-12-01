@@ -2,8 +2,8 @@
 // stopped (docs/control-hardening-and-ble-plan.md step 2.5, docs/ble-backend.md, docs/hands-eyes-brain-plan.md).
 // It implements Hands (phone.ts): perform() plays humanize.ts pointer actions with the pointer, apps go through
 // devicectl (apps/devicectl.ts). A mouse has no buttons to press and cannot read the lock state (`can`).
-// Extras for the BLE tools and the control: tap, doubleTap, longPress, swipe, relocate, aimAt, captureWithPointer.
-// BleRemoteControl (ble-remote.ts) is the PhoneControl built on these hands and the phone's eyes.
+// Extras for the BLE tools: tap, doubleTap, longPress, swipe, relocate, aimAt, captureWithPointer.
+// openBlePhone (open-phone.ts) builds the Phone on these hands and the phone's eyes.
 //
 // How a gesture becomes mouse reports
 // -----------------------------------
@@ -43,7 +43,7 @@
 //
 // Captures: pointer frames come from a DvtEyes on the 'coredevice' service (the only capture that always draws
 // the pointer), private to these hands; the brain never asks for them. The phone's own eyes (DVT) belong to the
-// control. The serial port is opened on the first input and closed after idleCloseMs without input, so a
+// Phone. The serial port is opened on the first input and closed after idleCloseMs without input, so a
 // dashboard process taking frames never holds it.
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -259,7 +259,7 @@ export interface BleHandsOptions {
     policy?: Partial<BleVerifyPolicy>;
     /** Screen in points; default: asked from `readScreen` on first use. */
     screen?: ScreenInfo;
-    /** Reads the screen size when `screen` is not given (the control reads it off a DVT frame). */
+    /** Reads the screen size when `screen` is not given (openBlePhone reads it off a DVT frame and gives `screen`). */
     readScreen?: () => Promise<ScreenInfo>;
     /** Rounded-corner radius for the pointer bounds, points; default the calibration's homeX. */
     cornerRadiusPt?: number;
@@ -633,7 +633,7 @@ export class BleHands implements Hands {
         }
     });
 
-    // ---- gestures for the BLE tools and the control
+    // ---- gestures for the BLE tools
 
     /** One tap at (x, y), points. `humanize` varies the press length (same as WDA). */
     async tap(point: Point, options: { humanize?: boolean; tolerancePt?: number } = {}): Promise<void> {

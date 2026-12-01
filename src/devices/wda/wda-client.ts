@@ -1,6 +1,7 @@
 // The raw WebDriverAgent HTTP client of one phone: requests, sessions,
 // settings, /screenshot and the MJPEG server. No gesture or app logic here.
-// WdaHands (hands/wda-hands.ts), the WDA eyes and WdaRemoteControl share one.
+// WdaHands (hands/wda-hands.ts) and the WDA eyes of a phone share one. The
+// WDA-only tools (the registration wizard, agent:frame-check) use it directly.
 
 import { RemoteDeviceError, type ScreenInfo } from '../phone.js';
 
@@ -187,7 +188,7 @@ export class WdaClient {
      * was opened with shouldTerminateApp). `capabilities` are WDA's own
      * (bundleId, forceAppLaunch, shouldTerminateApp, ...: see
      * WebDriverAgentLib/Utilities/FBCapabilities.m); with a bundleId, WDA
-     * launches or activates that app before answering. See wda-app-session.ts.
+     * launches or activates that app before answering. See apps/wda-app-session.ts.
      */
     async createSession(capabilities: Record<string, unknown> = {}): Promise<string> {
         const response = await this.postJson('/session', { capabilities: { firstMatch: [capabilities], alwaysMatch: {} } });

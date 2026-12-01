@@ -12,7 +12,9 @@ A profile is a full set of tap targets for one screen geometry, in
 `src/devices/coordinates.ts`:
 
 - `screenSize` — `{ width, height }` in points
-- `passcodeKeypad` — column x's and row y's for auto‑unlock
+- `passcodeKeypad` — column x's and row y's where the passcode keys are
+  expected. The unlock reads the keys off the screen and taps those; it only
+  compares them with this (a warning when they differ by more than 12 pt)
 - `tiktok` — every tap/swipe the built‑in TikTok plugin uses (tabs, create,
   media picker grid, caption field, like/save, feed swipe, …)
 

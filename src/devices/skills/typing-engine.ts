@@ -25,7 +25,7 @@
 // changes layers on its own (auto-capitals after ". ", back to letters after
 // a symbol and space…).
 
-import type { Point, PointerAction, Random } from './humanize.js';
+import type { Point, PointerAction, Random } from '../humanize.js';
 
 export interface KeyRect { x: number; y: number; width: number; height: number }
 

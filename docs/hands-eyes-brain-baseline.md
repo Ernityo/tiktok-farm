@@ -1,5 +1,10 @@
 # Hands / eyes / brain: baseline before the refactor
 
+> Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
+> (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
+> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
+> `docs/architecture.md`.
+
 Date: 2026-12-01. Code measured: commit `b6cfa54` (branch `hands-eyes-brain`, step 1 done, no
 behaviour change yet), plus the measuring tool itself, for the SE3. The XR and the 11 Pro Max were
 measured at `97595f5` (the same code plus the tool) and again at `6f4c85a` (step 2).

@@ -11,7 +11,7 @@ import {
     tapPressure,
     type PointerAction,
 } from '../src/devices/humanize.js';
-import { planTouchGesture } from '../src/devices/wda-remote.js';
+import { planTouchGesture } from '../src/devices/gestures.js';
 
 // Small deterministic PRNG so failures are reproducible.
 function seeded(seed: number): () => number {

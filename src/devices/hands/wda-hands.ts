@@ -14,7 +14,7 @@ import {
 } from '../phone.js';
 import type { WdaStreamTuning } from '../wda/stream-settings.js';
 import type { WdaClient } from '../wda/wda-client.js';
-import { openWdaAppSession, type WdaAppSession } from '../wda-app-session.js';
+import { openWdaAppSession, type WdaAppSession } from '../apps/wda-app-session.js';
 
 // IOHID consumer page / Power usage: the side (lock) button.
 const HID_CONSUMER_PAGE = 0x0c;
@@ -63,7 +63,7 @@ export class WdaHands implements Hands {
     /**
      * `stream`: the MJPEG stream settings of a brain run (wda/stream-settings.ts). When given, every app
      * session these hands open sets them, and puts the old values back when it closes. openPhone gives one;
-     * the old controls give none (the agent session still sets them itself).
+     * the WDA-only tools (the registration wizard) give none.
      */
     constructor(readonly client: WdaClient, readonly udid: string, private readonly stream?: WdaStreamTuning) {}
 
@@ -157,7 +157,7 @@ export class WdaHands implements Hands {
 
     // ---- apps (WDA session routes) ----
 
-    /** Opens a WDA session on `bundleId` (see wda-app-session.ts). */
+    /** Opens a WDA session on `bundleId` (see apps/wda-app-session.ts). */
     async openApp(bundleId: string, options: AppSessionOptions): Promise<WdaAppSession> {
         const session = await openWdaAppSession(this, bundleId, options);
         const stream = this.stream;

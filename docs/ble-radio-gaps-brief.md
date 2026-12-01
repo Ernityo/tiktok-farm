@@ -1,5 +1,9 @@
 # Brief: BLE radio gaps between the ESP32 mouse and the iPhone 11 Pro Max
 
+> Note (2026-12-01): history. The worktree and branch named here are gone (the work is on `main`),
+> `src/devices/ble/ble-remote.ts` is now `src/devices/ble/ble-hands.ts`, the devices.json field is `hands`
+> (old name `controlBackend`), and the phone can now be unlocked without a hand (lock screen helper).
+
 For an agent picking up this investigation cold. Written 2026-12-01.
 
 ## Where you are

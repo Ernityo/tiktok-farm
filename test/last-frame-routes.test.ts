@@ -7,8 +7,8 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import { LastFrameStore } from '../src/devices/last-frame.js';
-import type { RemoteControl } from '../src/devices/wda-remote.js';
+import { LastFrameStore } from '../src/devices/eyes/last-frame.js';
+import type { PhoneRemote } from '../src/devices/phone-pool.js';
 import type { SchedulerRepository } from '../src/scheduler/repository.js';
 
 // registry.ts resolves DEVICES_CONFIG_PATH once, at first import.
@@ -27,14 +27,14 @@ const scheduler = {
 const jpeg = () => sharp({ create: { width: 30, height: 60, channels: 3, background: { r: 1, g: 2, b: 3 } } }).jpeg().toBuffer();
 
 /** A phone that must never be reached unless a test says so. */
-function stubRemote(captureScreen: RemoteControl['captureScreen'] = async () => { throw new Error('the phone must not be touched'); }) {
+function stubRemote(captureScreen: PhoneRemote['captureScreen'] = async () => { throw new Error('the phone must not be touched'); }) {
     const calls = { capture: 0 };
     const unexpected = async () => { throw new Error('the phone must not be touched'); };
     const remote = {
-        getScreenInfo: unexpected, getScreenshot: unexpected, getMjpegStream: unexpected,
+        getScreenInfo: unexpected, getScreenshot: unexpected,
         performAction: unexpected, isLocked: unexpected, forget() {},
         captureScreen: (udid: string) => { calls.capture += 1; return captureScreen(udid); },
-    } as unknown as RemoteControl & { forget(udid: string): void };
+    } satisfies PhoneRemote;
     return { remote, calls };
 }
 
@@ -96,12 +96,19 @@ test('POST frame is refused with a clear error when the WDA is not verified', as
     assert.match(refused.json().error, /Could not take a frame: WDA for udid-1 is not ready/);
 });
 
-test('the dashboard registry remote refuses a frame before capturing when verification fails', async () => {
-    const { RegistryWdaRemoteControl } = await import('../src/devices/registry-remote.js');
-    const remote = new RegistryWdaRemoteControl({
-        verify: async () => { throw new WdaIdentityError('not verified'); },
-    });
-    await assert.rejects(remote.captureScreen('udid-1'), (error: unknown) => error instanceof WdaIdentityError);
+test('the dashboard\'s phone remote refuses a frame before anything reaches the phone when verification fails', async () => {
+    const { PhonePool, phoneRemote } = await import('../src/devices/phone-pool.js');
+    const requests: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => { requests.push(String(url)); throw new Error('the phone must not be touched'); }) as typeof fetch;
+    try {
+        // The real openPhone on the devices.json entry: only the identity check is replaced.
+        const remote = phoneRemote(new PhonePool({ verify: async () => { throw new WdaIdentityError('not verified'); } }));
+        await assert.rejects(remote.captureScreen('udid-1'), (error: unknown) => error instanceof WdaIdentityError);
+        assert.deepEqual(requests, []);
+    } finally {
+        globalThis.fetch = original;
+    }
 });
 
 test('the live stream, screenshot polling, remote action and touch feed routes are gone', async (context) => {

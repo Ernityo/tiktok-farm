@@ -1,5 +1,5 @@
-// The Hands of the WDA and BLE phones (CoreDevice hands: coredevice-remote.test.ts).
-// What must hold: `can` and `limits` are truthful, and each control only delegates to its hands.
+// The Hands of the WDA and BLE phones (CoreDevice hands: coredevice-hands.test.ts; the BLE pointer:
+// ble-hands.test.ts). What must hold: `can` and `limits` are truthful.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -7,13 +7,11 @@ import test from 'node:test';
 import { DevicectlAppSession } from '../src/devices/apps/devicectl-app-session.js';
 import type { DevicectlCommand } from '../src/devices/apps/devicectl.js';
 import { BLE_MAX_SWIPE_START_Y_PT, BLE_MIN_SWIPE_TRAVEL_PT, BleHands, BleRemoteError, type BleHandsOptions } from '../src/devices/ble/ble-hands.js';
-import { BleRemoteControl } from '../src/devices/ble/ble-remote.js';
 import { WdaHands } from '../src/devices/hands/wda-hands.js';
 import type { PointerAction } from '../src/devices/humanize.js';
 import { AppState, type Eyes, type Hands } from '../src/devices/phone.js';
-import { WdaAppSession } from '../src/devices/wda-app-session.js';
+import { WdaAppSession } from '../src/devices/apps/wda-app-session.js';
 import { WdaClient } from '../src/devices/wda/wda-client.js';
-import { WdaRemoteControl } from '../src/devices/wda-remote.js';
 
 interface Sent { method: string; path: string; body: unknown }
 
@@ -98,31 +96,16 @@ test('WdaHands: gestures, buttons, lock state and apps on the WDA routes', async
     assert.deepEqual(calls(sent), ['POST /session', 'POST /session/NEW/appium/settings', 'DELETE /session/NEW']);
 });
 
-test('WdaRemoteControl is a thin wrapper: its hands and its WDA-only extras share one client', async () => {
-    const { sent, fetchImpl } = fakeWda('S1');
-    const remote = new WdaRemoteControl({ deviceUdid: 'udid-1', wdaUrl: 'http://127.0.0.1:8310', fetchImpl });
-    assert.ok(remote.hands instanceof WdaHands);
-    assert.equal(remote.hands.client, remote.client);
-    assert.equal(remote.wdaUrl, 'http://127.0.0.1:8310');
-    await remote.touch('udid-1').perform(TAP);
-    await remote.performAction('udid-1', { type: 'home' });
-    await remote.performAction('udid-1', { type: 'wake' });
-    await remote.request('/status');
-    assert.deepEqual(calls(sent), ['POST /wda/absolute-actions', 'POST /wda/homescreen', 'POST /wda/pressButton', 'GET /status']);
-    assert.throws(() => remote.touch('someone-else'), /not configured for this device/);
-});
-
 function fakeBle(commands: DevicectlCommand[] = [], lockScreenHelper: BleHandsOptions['lockScreenHelper'] = null) {
     const eyes: Eyes = { frame: async () => Buffer.from(''), lossless: async () => Buffer.from(''), close: async () => undefined };
     let closed = 0;
-    const remote = new BleRemoteControl({
+    const hands = new BleHands({
         udid: 'ble-phone',
         screen: { screenSize: { width: 414, height: 896 }, scale: 3 },
         idleCloseMs: 0,
         lockScreenHelper,
         openLink: async () => { throw new Error('no link in this test'); },
         pointerEyes: { frame: eyes.frame, close: async () => { closed += 1; } },
-        eyes,
         devicectl: async (command) => {
             commands.push(command);
             if (command.args.includes('apps')) return { stdout: JSON.stringify({ result: { apps: [{ bundleIdentifier: 'com.example.app', url: 'file:///var/containers/Bundle/Application/X/E.app/' }] } }) };
@@ -131,23 +114,22 @@ function fakeBle(commands: DevicectlCommand[] = [], lockScreenHelper: BleHandsOp
         },
         log: () => undefined,
     });
-    return { remote, pointerEyesClosed: () => closed };
+    return { hands, pointerEyesClosed: () => closed };
 }
 
 test('BleHands without a lock screen helper: no buttons, no lock state, the swipe limits, apps over devicectl', async () => {
     const commands: DevicectlCommand[] = [];
-    const { remote, pointerEyesClosed } = fakeBle(commands);
-    const hands: Hands = remote.hands;
-    assert.ok(hands instanceof BleHands);
+    const { hands: bleHands, pointerEyesClosed } = fakeBle(commands);
+    const hands: Hands = bleHands;
     assert.deepEqual(hands.can, { buttons: false, lockState: false, unlock: false });
     assert.deepEqual(hands.limits, { minSwipeTravelPt: BLE_MIN_SWIPE_TRAVEL_PT, maxSwipeStartYPt: BLE_MAX_SWIPE_START_Y_PT });
-    assert.equal((remote.hands as Hands).performTapSequence, undefined, 'one tap per perform');
+    assert.equal(hands.performTapSequence, undefined, 'one tap per perform');
     assert.equal(hands.withLockScreenHands, undefined);
     await assert.rejects(hands.button('home'), (error: unknown) => error instanceof BleRemoteError && error.kind === 'unsupported');
     await assert.rejects(hands.goHome(), (error: unknown) => error instanceof BleRemoteError && error.kind === 'unsupported');
     await assert.rejects(hands.isLocked(), (error: unknown) => error instanceof BleRemoteError && error.kind === 'unsupported');
     await assert.rejects(hands.perform(TAP), (error: unknown) => error instanceof BleRemoteError && error.kind === 'link-down', 'perform goes to the mouse link');
-    assert.deepEqual(remote.pointerOcclusion(), hands.occlusion());
+    assert.deepEqual(hands.occlusion(), [], 'no pointer drawn before the first move');
 
     const session = await hands.openApp('com.example.app', { launch: false });
     assert.ok(session instanceof DevicectlAppSession);
@@ -160,29 +142,28 @@ test('BleHands without a lock screen helper: no buttons, no lock state, the swip
     assert.deepEqual(commands.at(-1)!.args.slice(-3), ['--payload-url', 'https://example.com/a', 'com.apple.mobilesafari']);
     await assert.rejects(hands.openUrl('snssdk1233://x'), (error: unknown) => error instanceof BleRemoteError && error.kind === 'unsupported');
 
-    await remote.close();
-    assert.equal(pointerEyesClosed(), 1, 'closing the control closes the hands and their pointer eyes');
+    await bleHands.close();
+    assert.equal(pointerEyesClosed(), 1, 'closing the hands closes their pointer eyes');
 });
 
 test('BleHands with a lock screen helper: lock state and unlock go through it, and it is closed each time', async () => {
     const events: string[] = [];
     const lent = { isLocked: async () => { events.push('isLocked'); return true; } } as unknown as Hands;
-    const { remote } = fakeBle([], async () => {
+    const { hands: bleHands } = fakeBle([], async () => {
         events.push('open');
         return { hands: lent, close: async () => { events.push('close'); } };
     });
-    const hands: Hands = remote.hands;
+    const hands: Hands = bleHands;
     assert.deepEqual(hands.can, { buttons: false, lockState: true, unlock: true });
     assert.equal(await hands.isLocked(), true);
     assert.deepEqual(events, ['open', 'isLocked', 'close']);
-    assert.equal(await remote.isLocked('ble-phone'), true);
 
     events.length = 0;
     await assert.rejects(hands.withLockScreenHands!(async () => { throw new Error('boom'); }), /boom/);
     assert.deepEqual(events, ['open', 'close'], 'closed when the work fails too');
 
     const broken = fakeBle([], async () => { throw new Error('no tunnel'); });
-    await assert.rejects(broken.remote.hands.isLocked(), /Could not open the lock screen helper: no tunnel/);
+    await assert.rejects(broken.hands.isLocked(), /Could not open the lock screen helper: no tunnel/);
 });
 
 test('WdaHands.goHome uses the homescreen route, not the Home button press', async () => {

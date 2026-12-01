@@ -4,8 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { appSessionCapabilities, openAppSession } from '../src/devices/wda-app-session.js';
-import { AppState, RemoteDeviceError, WdaRemoteControl } from '../src/devices/wda-remote.js';
+import { appSessionCapabilities } from '../src/devices/apps/wda-app-session.js';
+import { WdaHands } from '../src/devices/hands/wda-hands.js';
+import { AppState, RemoteDeviceError } from '../src/devices/phone.js';
+import { WdaClient } from '../src/devices/wda/wda-client.js';
 import { openPhone } from '../src/devices/open-phone.js';
 import { deviceAutomation } from '../src/scheduler/executor.js';
 
@@ -38,22 +40,22 @@ function fakeWda(options: { running?: string; answer?: (request: Sent) => Respon
         }
         return Response.json({ value: null });
     }) as typeof fetch;
-    const remote = new WdaRemoteControl({ deviceUdid: 'udid-1', wdaUrl: 'http://127.0.0.1:8310', fetchImpl });
-    return { remote, sent };
+    const client = new WdaClient({ wdaUrl: 'http://127.0.0.1:8310', mjpegUrl: 'http://127.0.0.1:9310', fetchImpl });
+    return { client, hands: new WdaHands(client, 'udid-1'), sent };
 }
 
 const calls = (sent: Sent[]) => sent.map(({ method, path }) => `${method} ${path}`);
 
 test('app commands reuse the running WDA session and never replace it', async () => {
-    const { remote, sent } = fakeWda({
+    const { client, hands, sent } = fakeWda({
         running: 'S1',
         answer: ({ path }) => path.endsWith('/wda/apps/terminate') ? Response.json({ value: true })
             : path.endsWith('/wda/apps/state') ? Response.json({ value: 4 }) : undefined,
     });
-    await remote.launchApp('udid-1', 'com.example.app');
-    await remote.activateApp('udid-1', 'com.example.app');
-    assert.equal(await remote.terminateApp('udid-1', 'com.example.app'), true);
-    assert.equal(await remote.appState('udid-1', 'com.example.app'), AppState.runningForeground);
+    await hands.launchApp('com.example.app');
+    await hands.activateApp('com.example.app');
+    assert.equal(await hands.terminateApp('com.example.app'), true);
+    assert.equal(await hands.appState('com.example.app'), AppState.runningForeground);
     assert.deepEqual(calls(sent), [
         'GET /status', 'POST /session/S1/wda/apps/launch',
         'GET /status', 'POST /session/S1/wda/apps/activate',
@@ -66,84 +68,78 @@ test('app commands reuse the running WDA session and never replace it', async ()
 });
 
 test('without a running session an app command opens a bare one and deletes it after', async () => {
-    const { remote, sent } = fakeWda();
-    await remote.activateApp('udid-1', 'com.example.app');
+    const { client, hands, sent } = fakeWda();
+    await hands.activateApp('com.example.app');
     assert.deepEqual(calls(sent), ['GET /status', 'POST /session', 'POST /session/NEW/wda/apps/activate', 'DELETE /session/NEW']);
     // No bundleId: deleting this session closes no app.
     assert.deepEqual(sent[1]!.body, { capabilities: { firstMatch: [{}], alwaysMatch: {} } });
 });
 
 test('a short-lived session is deleted even when the command fails', async () => {
-    const { remote, sent } = fakeWda({
+    const { client, hands, sent } = fakeWda({
         answer: ({ path }) => path.endsWith('/wda/apps/launch') ? new Response('{"value":{"error":"unknown error"}}', { status: 500 }) : undefined,
     });
-    await assert.rejects(remote.launchApp('udid-1', 'com.example.app'), RemoteDeviceError);
+    await assert.rejects(hands.launchApp('com.example.app'), RemoteDeviceError);
     assert.equal(calls(sent).at(-1), 'DELETE /session/NEW');
 });
 
 test('a given session id is used as is', async () => {
-    const { remote, sent } = fakeWda();
-    await remote.terminateApp('udid-1', 'com.example.app', 'MINE');
+    const { client, hands, sent } = fakeWda();
+    await hands.terminateApp('com.example.app', 'MINE');
     assert.deepEqual(calls(sent), ['POST /session/MINE/wda/apps/terminate']);
 });
 
 test('appState refuses an answer that is not a number', async () => {
-    const { remote } = fakeWda({ running: 'S1', answer: ({ path }) => path.endsWith('/state') ? Response.json({ value: 'running' }) : undefined });
-    await assert.rejects(remote.appState('udid-1', 'com.example.app'), /invalid app state/);
-});
-
-test('app commands only target the configured phone', async () => {
-    const { remote, sent } = fakeWda({ running: 'S1' });
-    await assert.rejects(remote.launchApp('someone-else', 'com.example.app'), RemoteDeviceError);
-    await assert.rejects(remote.openUrl('someone-else', 'https://example.com'), RemoteDeviceError);
-    assert.deepEqual(sent, []);
+    const { client, hands } = fakeWda({ running: 'S1', answer: ({ path }) => path.endsWith('/state') ? Response.json({ value: 'running' }) : undefined });
+    await assert.rejects(hands.appState('com.example.app'), /invalid app state/);
 });
 
 test('openUrl sends the deep link, with the app when given', async () => {
-    const { remote, sent } = fakeWda({ running: 'S1' });
-    await remote.openUrl('udid-1', 'snssdk1233://music/123', { bundleId: 'com.zhiliaoapp.musically' });
-    await remote.openUrl('udid-1', 'https://example.com/a', { sessionId: 'MINE' });
+    const { client, hands, sent } = fakeWda({ running: 'S1' });
+    await hands.openUrl('snssdk1233://music/123', { bundleId: 'com.zhiliaoapp.musically' });
+    await hands.openUrl('https://example.com/a', { sessionId: 'MINE' });
     assert.deepEqual(calls(sent), ['GET /status', 'POST /session/S1/url', 'POST /session/MINE/url']);
     assert.deepEqual(sent[1]!.body, { url: 'snssdk1233://music/123', bundleId: 'com.zhiliaoapp.musically' });
     assert.deepEqual(sent[2]!.body, { url: 'https://example.com/a' });
 });
 
 test('createSession wraps WDA capabilities and deleteSession deletes by id', async () => {
-    const { remote, sent } = fakeWda();
-    assert.equal(await remote.createSession({ bundleId: 'com.example.app' }), 'NEW');
-    await remote.deleteSession('NEW');
+    const { client, hands, sent } = fakeWda();
+    assert.equal(await client.createSession({ bundleId: 'com.example.app' }), 'NEW');
+    await client.deleteSession('NEW');
     assert.deepEqual(calls(sent), ['POST /session', 'DELETE /session/NEW']);
     assert.deepEqual(sent[0]!.body, { capabilities: { firstMatch: [{ bundleId: 'com.example.app' }], alwaysMatch: {} } });
 });
 
 test('createSession fails clearly when WDA returns no session id', async () => {
-    const { remote } = fakeWda({ answer: ({ path }) => path === '/session' ? Response.json({ value: {} }) : undefined });
-    await assert.rejects(remote.createSession(), /did not return a session id/);
+    const { client, hands } = fakeWda({ answer: ({ path }) => path === '/session' ? Response.json({ value: {} }) : undefined });
+    await assert.rejects(client.createSession(), /did not return a session id/);
 });
 
 test('isSessionAlive: true when WDA has it, false when WDA answers an error, throws when WDA is gone', async () => {
     const alive = fakeWda();
-    assert.equal(await alive.remote.isSessionAlive('S1'), true);
+    assert.equal(await alive.client.isSessionAlive('S1'), true);
     assert.deepEqual(calls(alive.sent), ['GET /session/S1']);
 
     const replaced = fakeWda({ answer: () => new Response('{"value":{"error":"invalid session id"}}', { status: 404 }) });
-    assert.equal(await replaced.remote.isSessionAlive('S1'), false);
+    assert.equal(await replaced.client.isSessionAlive('S1'), false);
 
-    const gone = new WdaRemoteControl({
-        deviceUdid: 'udid-1',
+    const gone = new WdaClient({
+        wdaUrl: 'http://127.0.0.1:8310', mjpegUrl: 'http://127.0.0.1:9310',
         fetchImpl: (async () => { throw new TypeError('fetch failed'); }) as typeof fetch,
     });
     await assert.rejects(gone.isSessionAlive('S1'), /WebDriverAgent is unavailable/);
 });
 
 test('settings go to the given session, or the running one', async () => {
-    const { remote, sent } = fakeWda({
+    const { client, hands, sent } = fakeWda({
         running: 'S1',
         answer: ({ method, path }) => method === 'GET' && path.endsWith('/appium/settings') ? Response.json({ value: { mjpegScalingFactor: 50 } }) : undefined,
     });
-    await remote.setSessionSettings('MINE', { mjpegServerFramerate: 30 });
-    assert.deepEqual(await remote.sessionSettings('MINE'), { mjpegScalingFactor: 50 });
-    await remote.updateSettings('udid-1', { mjpegScalingFactor: 100 });
+    await client.setSessionSettings('MINE', { mjpegServerFramerate: 30 });
+    assert.deepEqual(await client.sessionSettings('MINE'), { mjpegScalingFactor: 50 });
+    // Without a session id: the running session (what agent:frame-check does).
+    await client.withSession((sessionId) => client.setSessionSettings(sessionId, { mjpegScalingFactor: 100 }));
     assert.deepEqual(calls(sent), [
         'POST /session/MINE/appium/settings', 'GET /session/MINE/appium/settings',
         'GET /status', 'POST /session/S1/appium/settings',
@@ -168,9 +164,9 @@ test('appSessionCapabilities matches what the Appium sessions sent WDA', () => {
     assert.equal(registration.shouldTerminateApp, false);
 });
 
-test('openAppSession opens the app session, makes the app the default, and closes once', async () => {
-    const { remote, sent } = fakeWda();
-    const app = await openAppSession(remote, 'udid-1', 'com.zhiliaoapp.musically', { launch: true });
+test('hands.openApp opens the app session, makes the app the default, and closes once', async () => {
+    const { client, hands, sent } = fakeWda();
+    const app = await hands.openApp('com.zhiliaoapp.musically', { launch: true });
     assert.equal(app.sessionId, 'NEW');
     assert.equal(app.bundleId, 'com.zhiliaoapp.musically');
     await app.activate();
@@ -187,21 +183,21 @@ test('openAppSession opens the app session, makes the app the default, and close
     assert.deepEqual(sent[1]!.body, { settings: { defaultActiveApplication: 'com.zhiliaoapp.musically' } });
 });
 
-test('openAppSession closes the session again when the settings call fails', async () => {
-    const { remote, sent } = fakeWda({
+test('hands.openApp closes the session again when the settings call fails', async () => {
+    const { client, hands, sent } = fakeWda({
         answer: ({ path }) => path.endsWith('/appium/settings') ? new Response('nope', { status: 500 }) : undefined,
     });
-    await assert.rejects(openAppSession(remote, 'udid-1', 'com.example.app', { launch: false }), RemoteDeviceError);
+    await assert.rejects(hands.openApp('com.example.app', { launch: false }), RemoteDeviceError);
     assert.deepEqual(calls(sent), ['POST /session', 'POST /session/NEW/appium/settings', 'DELETE /session/NEW']);
 });
 
-test('openAppSession surfaces WDA failing to launch the app', async () => {
-    const { remote } = fakeWda({
+test('hands.openApp surfaces WDA failing to launch the app', async () => {
+    const { client, hands } = fakeWda({
         answer: ({ path }) => path === '/session'
             ? new Response('{"value":{"error":"session not created","message":"Cannot launch com.example.app application"}}', { status: 500 })
             : undefined,
     });
-    await assert.rejects(openAppSession(remote, 'udid-1', 'com.example.app', { launch: true }), /Cannot launch com\.example\.app/);
+    await assert.rejects(hands.openApp('com.example.app', { launch: true }), /Cannot launch com\.example\.app/);
 });
 
 test('the plugin automation activates and terminates apps through a WDA session', async (t) => {
@@ -258,18 +254,6 @@ test('nothing in src/ uses Appium or webdriverio', async () => {
     assert.equal(manifest.dependencies.webdriverio, undefined, 'webdriverio is not a dependency');
     assert.equal(manifest.scripts.appium, undefined, 'no npm run appium');
     assert.doesNotMatch(manifest.scripts['start:all'] ?? '', /appium/);
-});
-
-test('getScreenInfo caches screen dimensions after the first /wda/screen call', async () => {
-    const info = { screenSize: { width: 414, height: 896 }, scale: 2 };
-    const { remote, sent } = fakeWda({
-        answer: ({ path }) => path === '/wda/screen' ? Response.json({ value: info }) : undefined,
-    });
-    assert.deepEqual(await remote.getScreenInfo('udid-1'), info);
-    assert.deepEqual(await remote.getScreenInfo('udid-1'), info);
-    assert.deepEqual(calls(sent), ['GET /wda/screen']);
-    assert.deepEqual(await remote.getScreenInfo('udid-1', { force: true }), info);
-    assert.deepEqual(calls(sent), ['GET /wda/screen', 'GET /wda/screen']);
 });
 
 test('nothing in src/ calls /wda/keys, typeKeys, or WDA AX tree endpoints', async () => {

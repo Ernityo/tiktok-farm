@@ -1,5 +1,5 @@
 // The on-screen keyboard read off screenshots, for the typing engine in
-// typing.ts. It used to be read from WDA's accessibility tree (seconds per
+// typing-engine.ts. It used to be read from WDA's accessibility tree (seconds per
 // read on a busy app, and the tree can hang WDA).
 //
 // Keyboards differ by text field: a comment box can add "@" and "#" keys,
@@ -21,10 +21,10 @@ import { fileURLToPath } from 'node:url';
 
 import sharp from 'sharp';
 
-import { humanTap, type Point, type PointerAction } from './humanize.js';
-import type { KeyboardDevice, KeyboardKey, KeyRect } from './typing.js';
+import { humanTap, type Point, type PointerAction } from '../humanize.js';
+import type { KeyboardDevice, KeyboardKey, KeyRect } from './typing-engine.js';
 
-export const KEYBOARD_DIR = new URL('./keyboards/', import.meta.url);
+export const KEYBOARD_DIR = new URL('../keyboards/', import.meta.url);
 export const MISMATCH_DIR = path.resolve('logs/keyboard-mismatch');
 
 /** One key of a reference layer. */

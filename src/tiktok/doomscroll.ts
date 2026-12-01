@@ -4,9 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { resolveDeviceCoordinates } from '../devices/coordinates.js';
 import { openPhone } from '../devices/open-phone.js';
-import type { AppSession, Phone } from '../devices/phone.js';
+import { imageExtension, type AppSession, type Phone } from '../devices/phone.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
-import { imageExtension } from '../devices/screen-capture.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate, touchOf, unlockPhone } from './actions.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';

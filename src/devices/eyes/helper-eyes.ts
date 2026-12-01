@@ -1,6 +1,6 @@
 // Eyes of a CoreDevice HID phone: a lossless PNG from the HID helper's DVT
-// channel. The helper link belongs to the control (it also carries the
-// touches), so closing these eyes does not stop it.
+// channel. The helper link belongs to the phone (openPhone; it also carries
+// the touches), so closing these eyes does not stop it.
 //
 // Step 3 of docs/hands-eyes-brain-plan.md merges the helpers; until then this
 // is where that phone's screenshot channel lives.

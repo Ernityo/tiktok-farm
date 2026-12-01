@@ -15,7 +15,7 @@ import sharp from 'sharp';
 import { resolveDeviceCoordinates } from '../devices/coordinates.js';
 import { openPhone } from '../devices/open-phone.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
-import { imageExtension } from '../devices/screen-capture.js';
+import { imageExtension } from '../devices/phone.js';
 import { detectAd } from './ad-detection.js';
 import { detectEngagementControls, MIN_RAIL_CONFIDENCE } from './engagement-controls.js';
 import { coordinateProfile } from './runtime-settings.js';

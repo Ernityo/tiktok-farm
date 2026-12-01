@@ -17,14 +17,20 @@ import sharp from 'sharp';
 
 import { defaultPymobiledevice3Python } from '../dvt-capture.js';
 import type { Eyes } from '../phone.js';
+import type { WdaClient } from '../wda/wda-client.js';
 import { DvtEyes, type DvtEyesOptions } from './dvt-eyes.js';
 
-/** What WdaEyes reads from (WdaRemoteControl has both). */
+/** What WdaEyes reads from (wdaFrameSources builds it on a WdaClient). */
 export interface WdaFrameSources {
     /** One JPEG off the MJPEG server. */
     getStreamFrame(udid: string, timeoutMs?: number): Promise<Buffer>;
     /** WDA /screenshot (PNG). */
     getScreenshot(udid: string): Promise<Buffer>;
+}
+
+/** The two WDA sources of a WdaClient (wda/wda-client.ts): its MJPEG frame and its /screenshot. */
+export function wdaFrameSources(client: Pick<WdaClient, 'streamFrame' | 'screenshot'>): WdaFrameSources {
+    return { getStreamFrame: (_udid, timeoutMs) => client.streamFrame(timeoutMs), getScreenshot: () => client.screenshot() };
 }
 
 /** Longest wait for one MJPEG frame before falling back to a lossless screenshot. */

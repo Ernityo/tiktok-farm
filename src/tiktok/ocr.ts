@@ -1,9 +1,10 @@
 import { recordOcr, recording, type PixelRect } from '../agent/evidence.js';
 import { MIN_CONFIDENCE, parseTsv, recognizeTsv, type OcrWord } from '../devices/skills/ocr.js';
 
-// The OCR itself moved to src/devices/skills/ocr.ts (it is not about TikTok).
-// Kept here: the dataset evidence around a pass, and the handle matching.
-export { parseTsv, type OcrWord } from '../devices/skills/ocr.js';
+// The OCR itself is src/devices/skills/ocr.ts (it is not about TikTok). Here:
+// the dataset evidence around a pass, and the handle matching. OcrWord is
+// what recognizeWords returns, so it is exported from here too.
+export type { OcrWord } from '../devices/skills/ocr.js';
 
 /** What a check's OCR pass read, for the frame's dataset row (src/agent/evidence.ts). */
 export interface OcrPassInfo {

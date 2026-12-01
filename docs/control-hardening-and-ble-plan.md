@@ -1,5 +1,10 @@
 # Control Hardening (WDA) & BLE HID Backend Plan
 
+> Note (2026-12-01): history. File and class names here are from that time. Since then the control classes
+> (`WdaRemoteControl`, `CoreDeviceRemoteControl`, `BleRemoteControl`, `PhoneControl`, the `phoneControlFor`
+> factory) were replaced by `Phone`, hands and eyes, and files moved. See "Hands, eyes, brain" in
+> `docs/architecture.md`.
+
 This plan covers two parallel tracks inside `tiktok-farm` so you can run **hardened WDA** on existing phones and **BLE HID (ESP32)** side-by-side on a test phone using the same flows, dashboard, and device registry.
 
 Both tracks are grounded in the empirical findings from `/Users/JR/VSCode/iphone-research/control` (round-01 blue/red analysis) and the CoreDevice/DVT capture work already prototyped in `/Users/JR/VSCode/tiktok-farm-coredevice`.

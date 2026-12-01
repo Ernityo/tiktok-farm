@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import sharp from 'sharp';
 
-import { findKeyRows } from '../devices/screen-keyboard.js';
+import { findKeyRows } from '../devices/skills/screen-keyboard.js';
 
 import { fingerprint, matchFingerprint, type ScreenPrint } from './fingerprint.js';
 import type { ReplayResults } from './replay-results.js';

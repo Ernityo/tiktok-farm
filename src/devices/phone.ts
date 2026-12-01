@@ -35,7 +35,7 @@ export type RemoteAction =
     | { type: 'volumeUp' }
     | { type: 'volumeDown' }
     // Type text by tapping each key on the on-screen keyboard, with human
-    // timing (see typing.ts). Opens the keyboard first if needed: by tapping
+    // timing (see skills/typing.ts). Opens the keyboard first if needed: by tapping
     // (x, y) when given, else the first text field on screen.
     | { type: 'type'; text: string; x?: number; y?: number; wpm?: number; typoRate?: number }
     | {
@@ -88,14 +88,15 @@ export type AppState = typeof AppState[keyof typeof AppState];
 /**
  * A phone's touch screen as automation sees it: `perform` plays one
  * finger's pointer actions on the device (WDA: straight through its
- * coordinate route). Get one from PhoneControl.touch(udid).
+ * coordinate route). Flows build one from a Phone's hands (touchOf in
+ * src/tiktok/actions.ts).
  */
 export interface PhoneTouch {
     readonly udid: string;
     perform(actions: readonly PointerAction[]): Promise<void>;
 }
 
-/** How to open an app for automation (PhoneControl.openApp). */
+/** How to open an app for automation (Hands.openApp). */
 export interface AppSessionOptions {
     /**
      * true: relaunch the app from cold (terminating it first if it runs).
@@ -129,6 +130,15 @@ export type PhoneButton = 'home' | 'lock' | 'volumeUp' | 'volumeDown';
 export interface PerformHint {
     /** 'key': a key of the on-screen keyboard. BLE: the key tolerance and correction, and no rest glide after the press. */
     press?: 'key';
+}
+
+/** 'jpg' or 'png', from the bytes: an image from the eyes can be either (frame() may be a JPEG). */
+export function imageExtension(image: Buffer): 'jpg' | 'png' {
+    return image[0] === 0xff && image[1] === 0xd8 ? 'jpg' : 'png';
+}
+
+export function imageMimeType(image: Buffer): 'image/jpeg' | 'image/png' {
+    return imageExtension(image) === 'jpg' ? 'image/jpeg' : 'image/png';
 }
 
 /** Returns images of the screen. Reading them (OCR, pixel checks) is the brain's job. */

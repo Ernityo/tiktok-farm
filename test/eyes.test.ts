@@ -6,19 +6,22 @@ import sharp from 'sharp';
 import type { DvtCaptureHandle } from '../src/devices/dvt-capture.js';
 import { DvtEyes } from '../src/devices/eyes/dvt-eyes.js';
 import { HelperEyes } from '../src/devices/eyes/helper-eyes.js';
-import { WdaEyes, type WdaFrameSources } from '../src/devices/eyes/wda-eyes.js';
-import { imageExtension, imageMimeType } from '../src/devices/screen-capture.js';
-import { WdaRemoteControl } from '../src/devices/wda-remote.js';
+import { wdaFrameSources, WdaEyes, type WdaFrameSources } from '../src/devices/eyes/wda-eyes.js';
+import { openWdaPhone } from '../src/devices/open-phone.js';
+import { imageExtension, imageMimeType } from '../src/devices/phone.js';
+import type { RegisteredDevice } from '../src/devices/registry.js';
+import { WdaClient } from '../src/devices/wda/wda-client.js';
 
 const blank = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: { r: 20, g: 30, b: 40 } } });
 const png = (width = 60, height = 120) => blank(width, height).png().toBuffer();
 const jpeg = (width = 60, height = 120) => blank(width, height).jpeg({ quality: 80 }).toBuffer();
 
-/** A WdaRemoteControl whose fetch serves /screenshot (PNG) and the MJPEG stream (`stream`, or a failure). */
-async function fakeRemote(stream: { frame?: Buffer; fail?: boolean }) {
+/** WDA eyes on a WDA client whose fetch serves /wda/screen, /screenshot (PNG) and the MJPEG stream (`stream`, or a failure). */
+async function fakeWda(stream: { frame?: Buffer; fail?: boolean }) {
     const screenshot = await png();
     const calls = { screenshot: 0, stream: 0 };
     const fetchImpl = (async (url: string) => {
+        if (url === 'http://wda.test/wda/screen') return Response.json({ value: { screenSize: { width: 30, height: 60 }, scale: 2 } });
         if (url === 'http://wda.test/screenshot') {
             calls.screenshot += 1;
             return Response.json({ value: screenshot.toString('base64') });
@@ -35,8 +38,10 @@ async function fakeRemote(stream: { frame?: Buffer; fail?: boolean }) {
         }
         throw new Error(`unexpected ${url}`);
     }) as typeof fetch;
-    const remote = new WdaRemoteControl({ deviceUdid: 'udid-1', wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', fetchImpl });
-    return { remote, calls, screenshot };
+    const client = new WdaClient({ wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', fetchImpl });
+    // What openPhone builds for a WDA phone (live: false, so no DVT helper is started under a mock fetch).
+    const eyes = new WdaEyes({ udid: 'udid-1', sources: wdaFrameSources(client), live: false });
+    return { eyes, sources: wdaFrameSources(client), calls, screenshot, fetchImpl };
 }
 
 function quietly<T>(run: (warnings: string[]) => Promise<T>): Promise<T> {
@@ -46,19 +51,19 @@ function quietly<T>(run: (warnings: string[]) => Promise<T>): Promise<T> {
     return run(warnings).finally(() => { console.warn = original; });
 }
 
-test('captureScreen: the first grab is a /screenshot, then full-res stream frames', async () => {
+test('WdaEyes on a WDA client, frame(): the first grab is a /screenshot, then full-res stream frames', async () => {
     const frame = await jpeg();
-    const { remote, calls, screenshot } = await fakeRemote({ frame });
-    assert.deepEqual(await remote.captureScreen('udid-1'), screenshot);
-    assert.deepEqual(await remote.captureScreen('udid-1'), frame);
-    assert.deepEqual(await remote.captureScreen('udid-1'), frame);
+    const { eyes, calls, screenshot } = await fakeWda({ frame });
+    assert.deepEqual(await eyes.frame(), screenshot);
+    assert.deepEqual(await eyes.frame(), frame);
+    assert.deepEqual(await eyes.frame(), frame);
     assert.deepEqual(calls, { screenshot: 1, stream: 2 });
 });
 
-test('captureScreen falls back to /screenshot when the stream fails, warning once', async () => {
+test('frame() falls back to /screenshot when the stream fails, warning once', async () => {
     await quietly(async (warnings) => {
-        const { remote, calls, screenshot } = await fakeRemote({ fail: true });
-        const capture = new WdaEyes({ udid: 'udid-1', sources: remote, dvt: false, retryAfterMs: 0 });
+        const { sources, calls, screenshot } = await fakeWda({ fail: true });
+        const capture = new WdaEyes({ udid: 'udid-1', sources, dvt: false, retryAfterMs: 0 });
         for (let grab = 0; grab < 3; grab++) assert.deepEqual(await capture.frame(), screenshot);
         assert.equal(calls.stream, 2, 'the stream is tried on every grab after the first');
         assert.equal(calls.screenshot, 3);
@@ -67,10 +72,10 @@ test('captureScreen falls back to /screenshot when the stream fails, warning onc
     });
 });
 
-test('captureScreen falls back when the frame is smaller than /screenshot (scaled stream)', async () => {
+test('frame() falls back when the frame is smaller than /screenshot (scaled stream)', async () => {
     await quietly(async (warnings) => {
-        const { remote, calls, screenshot } = await fakeRemote({ frame: await jpeg(30, 60) });
-        const capture = new WdaEyes({ udid: 'udid-1', sources: remote, dvt: false, retryAfterMs: 0 });
+        const { sources, calls, screenshot } = await fakeWda({ frame: await jpeg(30, 60) });
+        const capture = new WdaEyes({ udid: 'udid-1', sources, dvt: false, retryAfterMs: 0 });
         await capture.frame();
         assert.deepEqual(await capture.frame(), screenshot);
         assert.equal(calls.stream, 1);
@@ -248,45 +253,51 @@ test('HelperEyes: both calls are the helper link\'s screenshot, and closing leav
     assert.equal(closed, 0);
 });
 
-test('WdaRemoteControl with eyes "dvt" (or the old captureSource) takes every image over DVT, never from WDA', async () => {
+const WDA_PHONE: RegisteredDevice = { name: 'XR', udid: 'udid-1', pluginData: {} };
+const noCheck = async () => undefined;
+
+test('a WDA phone with eyes "dvt" (or the old captureSource) takes every image over DVT; WDA only says the screen size', async () => {
     const dvtPng = await png();
     for (const choice of [{ eyes: 'dvt' }, { captureSource: 'dvt' }] as const) {
         const counts = { grab: 0, close: 0 };
-        const remote = new WdaRemoteControl({
-            deviceUdid: 'udid-1',
-            wdaUrl: 'http://wda.test',
-            mjpegUrl: 'http://mjpeg.test',
-            ...choice,
-            dvt: { start: async () => fakeHandle(dvtPng, counts) },
-            fetchImpl: (async (url: string) => {
-                throw new Error(`WDA must not be called for DVT capture (${url})`);
-            }) as typeof fetch,
+        const asked: string[] = [];
+        const phone = await openWdaPhone({ ...WDA_PHONE, ...choice }, {
+            lastFrames: null,
+            wda: {
+                wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', verify: noCheck,
+                dvt: { start: async () => fakeHandle(dvtPng, counts) },
+                fetchImpl: (async (url: string) => {
+                    asked.push(url);
+                    if (url === 'http://wda.test/wda/screen') return Response.json({ value: { screenSize: { width: 30, height: 60 }, scale: 2 } });
+                    throw new Error(`WDA must not be called for DVT capture (${url})`);
+                }) as typeof fetch,
+            },
         });
-        assert.equal(remote.eyesKind, 'dvt');
-        assert.deepEqual(await remote.captureScreen('udid-1'), dvtPng);
-        assert.deepEqual(await remote.getLosslessScreenshot('udid-1'), dvtPng);
-        assert.deepEqual(await remote.eyes.frame(), dvtPng);
-        remote.close();
+        assert.equal(phone.eyesKind, 'dvt');
+        assert.deepEqual(await phone.eyes.frame(), dvtPng);
+        assert.deepEqual(await phone.eyes.lossless(), dvtPng);
+        assert.deepEqual(await phone.eyes.frame(), dvtPng);
+        await phone.close();
         assert.deepEqual(counts, { grab: 3, close: 1 });
+        assert.deepEqual(asked, ['http://wda.test/wda/screen'], 'no image and no stream setting from WDA');
     }
 });
 
-test('WdaRemoteControl with eyes "wda": lossless is WDA /screenshot under a mock fetch, DVT when asked', async () => {
-    const { remote, calls, screenshot } = await fakeRemote({ frame: await jpeg() });
-    assert.equal(remote.eyesKind, 'wda');
-    assert.equal(remote.captureSource, 'auto');
-    assert.deepEqual(await remote.getLosslessScreenshot('udid-1'), screenshot);
-    assert.deepEqual(await remote.eyes.lossless(), screenshot);
+test('a WDA phone with eyes "wda": lossless is WDA /screenshot under a mock fetch, DVT when asked', async () => {
+    const { calls, screenshot, fetchImpl } = await fakeWda({ frame: await jpeg() });
+    const wda = { wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test', verify: noCheck, stream: 'off' as const, fetchImpl };
+    const phone = await openWdaPhone(WDA_PHONE, { lastFrames: null, wda });
+    assert.equal(phone.eyesKind, 'wda');
+    assert.deepEqual(await phone.eyes.lossless(), screenshot);
+    assert.deepEqual(await phone.eyes.lossless(), screenshot);
     assert.deepEqual(calls, { screenshot: 2, stream: 0 });
+    await phone.close();
 
     const dvtPng = await png();
     const counts = { grab: 0, close: 0 };
-    const withDvt = new WdaRemoteControl({
-        deviceUdid: 'udid-1', wdaUrl: 'http://wda.test', mjpegUrl: 'http://mjpeg.test',
-        dvt: { start: async () => fakeHandle(dvtPng, counts) },
-        fetchImpl: (async (url: string) => { throw new Error(`unexpected ${url}`); }) as typeof fetch,
-    });
-    assert.deepEqual(await withDvt.getLosslessScreenshot('udid-1'), dvtPng);
-    withDvt.close();
+    const withDvt = await openWdaPhone(WDA_PHONE, { lastFrames: null, wda: { ...wda, dvt: { start: async () => fakeHandle(dvtPng, counts) } } });
+    assert.deepEqual(await withDvt.eyes.lossless(), dvtPng);
+    await withDvt.close();
     assert.deepEqual(counts, { grab: 1, close: 1 });
+    assert.deepEqual(calls, { screenshot: 2, stream: 0 }, 'WDA gave no image');
 });

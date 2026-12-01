@@ -3,10 +3,11 @@ import path from 'node:path';
 
 import { coordinatesForProfile, validateCoordinateOverrides, type DeviceCoordinateOverrides, type DeviceProfileName } from './coordinates.js';
 import { resolveCalibration, type BleCalibration } from './ble/pointer-planner.js';
-import type { ControlBackend } from './phone-control.js';
+import type { PhoneBackend } from './phone.js';
 import type { JsonObject } from '../types.js';
 
-export type { ControlBackend } from './phone-control.js';
+/** What drives a phone (the `hands` field). The same values as PhoneBackend (phone.ts). */
+export type ControlBackend = PhoneBackend;
 
 /**
  * How the AssistiveTouch pointer looks on a BLE phone (Accessibility > Pointer Control), so the cursor
@@ -253,10 +254,6 @@ export async function loadRegisteredDevices(registryPath = defaultRegistryPath):
         validateBleSettings(device);
         validateHandsSetting(device);
         validateEyesSetting(device);
-        // Code that still reads the old controlBackend field itself (wda/target-device.ts, the dashboard) sees what `hands` says.
-        if (device.hands !== undefined) device.controlBackend = device.hands;
-        // Code that still reads the old captureSource (the flows, until step 7) sees what `eyes` says.
-        if (device.eyes !== undefined && controlBackendOf(device) === 'wda') device.captureSource = device.eyes === 'dvt' ? 'dvt' : 'auto';
         device.pluginData ??= {};
     }
     return devices;
@@ -284,7 +281,7 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     validatePhonePorts(devices);
     await mkdir(path.dirname(registryPath), { recursive: true });
     const temporaryPath = `${registryPath}.${process.pid}.tmp`;
-    // `controlBackend` is only written for an entry that has no `hands` (loading copies `hands` into it in memory).
+    // `controlBackend` is only written for an entry that has no `hands`: an entry with both keeps `hands`.
     const written = devices.map((device) => {
         if (device.hands === undefined || device.controlBackend === undefined) return device;
         const { controlBackend: _oldName, ...rest } = device;

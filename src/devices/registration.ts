@@ -11,8 +11,12 @@ import { coordinateProfiles, coordinatesForProfile, profileForProductType, type 
 import { discoverConnectedDevices, type Device } from './discovery.js';
 import { allocatePhonePorts, loadRegisteredDevices, mutateRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { passcodeForDevice, setDevicePasscode } from './secrets.js';
-import { openAppSession, type WdaAppSession } from './wda-app-session.js';
-import { WdaRemoteControl } from './wda-remote.js';
+import type { WdaAppSession } from './apps/wda-app-session.js';
+import { wdaFrameSources, WdaEyes } from './eyes/wda-eyes.js';
+import { withLastFrame } from './eyes/with-last-frame.js';
+import { WdaHands } from './hands/wda-hands.js';
+import type { PhoneTouch } from './phone.js';
+import { WdaClient } from './wda/wda-client.js';
 import { parseSupervisorMessage } from './connection-manager.js';
 import { checkWdaTarget } from './verify-wda.js';
 import { classifyWdaStatus, fetchWdaStatus, identityCheckEnabled } from './wda/identity.js';
@@ -406,21 +410,25 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
         session.checks.accounts = check('checking', 'Verifying TikTok accounts with OCR');
         await this.inspectTikTok(session);
         if (session.checks.tiktok.state !== 'passed') return;
-        const control = new WdaRemoteControl({
-            deviceUdid: session.device.udid,
+        // A WDA-only tool: the phone is not in devices.json yet, so there is no openPhone here. It works on
+        // the WDA client of the ports being registered, with WDA hands and WDA eyes built on it.
+        const udid = session.device.udid;
+        const client = new WdaClient({
             wdaUrl: `http://127.0.0.1:${session.wdaLocalPort}`,
             mjpegUrl: `http://127.0.0.1:${session.mjpegLocalPort}`,
-            passcode: session.passcode ?? await passcodeForDevice(session.device.udid, { allowLegacyFallback: false }),
-            passcodeKeypadLayout: coordinatesForProfile(session.coordinateProfile).passcodeKeypad,
         });
+        const hands = new WdaHands(client, udid);
+        const eyes = withLastFrame(new WdaEyes({ udid, sources: wdaFrameSources(client), live: true }), udid);
+        const touch: PhoneTouch = { udid, perform: (actions) => hands.perform(actions) };
         const tiktokBundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
         // Relaunch TikTok from cold and leave it open afterwards (no reset, as the Appium check did).
-        const openTikTok = () => openAppSession(control, session.device.udid, tiktokBundleId, { launch: true, terminateOnClose: false });
+        const openTikTok = () => hands.openApp(tiktokBundleId, { launch: true, terminateOnClose: false });
         let app: WdaAppSession | undefined;
         try {
             app = await openTikTok();
             session.checks.launch = check('passed', 'WDA launched TikTok without resetting it');
-            const stream = await control.getMjpegStream(session.device.udid);
+            // The one reader of WDA's raw MJPEG stream: the check that the video server answers.
+            const stream = await client.mjpegStream();
             const reader = stream.body!.getReader();
             const first = await reader.read();
             await reader.cancel();
@@ -428,15 +436,14 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             session.checks.video = check('passed', 'WDA returned a live MJPEG frame');
             const coordinates = coordinatesForProfile(session.coordinateProfile).tiktok;
             const checkTouch = async () => {
-                const touch = control.touch(session.device.udid);
-                const beforeTouch = await control.captureScreen(session.device.udid);
+                const beforeTouch = await eyes.frame();
                 await tapCoordinate(touch, coordinates.profileTab.x, coordinates.profileTab.y, 'Profile tab readiness check');
                 await delay(1_000);
-                const profileScreen = await control.captureScreen(session.device.udid);
+                const profileScreen = await eyes.frame();
                 if (profileScreen.equals(beforeTouch)) throw new Error('The Profile tap produced no visible screen change');
                 await tapCoordinate(touch, coordinates.homeTab.x, coordinates.homeTab.y, 'Home tab readiness check');
                 await delay(1_000);
-                const homeScreen = await control.captureScreen(session.device.udid);
+                const homeScreen = await eyes.frame();
                 if (homeScreen.equals(profileScreen)) throw new Error('The Home tap produced no visible screen change');
             };
             try {
@@ -465,12 +472,9 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
                 switcherTriggerY: coordinates.accountSwitcher.y,
             };
             if (session.tiktokAccounts.length) {
+                const { scale } = await client.screenInfo();
                 for (const account of session.tiktokAccounts) {
-                    const udid = session.device.udid;
-                    await switchTikTokAccount({
-                        udid, touch: control.touch(udid), scale: (await control.getScreenInfo(udid)).scale,
-                        screenshot: () => control.captureScreen(udid),
-                    }, account, accountCoordinates);
+                    await switchTikTokAccount({ udid, touch, scale, screenshot: () => eyes.frame() }, account, accountCoordinates);
                 }
                 session.checks.accounts = check('passed', `Verified ${session.tiktokAccounts.length} TikTok account${session.tiktokAccounts.length === 1 ? '' : 's'}`);
             } else {
@@ -485,6 +489,8 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
             else session.checks.accounts = check('blocked', message);
         } finally {
             if (app) await app.close().catch(() => undefined);
+            // Stops the DVT screenshot helper a lossless image may have started.
+            await eyes.close().catch(() => undefined);
         }
     }
 
@@ -533,11 +539,11 @@ export class DeviceRegistrationService implements DeviceRegistrationManager {
 
     private async refreshScreenProfiles(session: RegistrationSession): Promise<void> {
         try {
-            const remoteControl = new WdaRemoteControl({
-                deviceUdid: session.device.udid,
+            const client = new WdaClient({
                 wdaUrl: `http://127.0.0.1:${session.wdaLocalPort}`,
+                mjpegUrl: `http://127.0.0.1:${session.mjpegLocalPort}`,
             });
-            const { screenSize } = await remoteControl.getScreenInfo(session.device.udid);
+            const { screenSize } = await client.screenInfo();
             const matching = session.availableProfiles.filter((profile) => profile.screenSize.width === screenSize.width && profile.screenSize.height === screenSize.height);
             if (!session.coordinateProfile && matching.length === 1) session.coordinateProfile = matching[0]!.name;
             const selected = session.availableProfiles.find(({ name }) => name === session.coordinateProfile);

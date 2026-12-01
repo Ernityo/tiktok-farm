@@ -1,16 +1,12 @@
 import { loadRegisteredDevices, saveRegisteredDevices, PASSCODE_PATTERN } from './registry.js';
 
-/** Legacy env var name for a device's passcode — read as a fallback only. */
-export function passcodeEnvironmentKey(udid: string): string {
-    return `IOS_PASSCODE_${udid.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
-}
-
 let warnedLegacyEnv = false;
 
 /**
- * A device's unlock passcode, from `devices.json`. `IOS_PASSCODE_<UDID>` and
- * `IOS_PASSCODE` in the environment are still honored as a deprecated fallback
- * (with a one-time warning) so existing `.env` setups keep working.
+ * A device's unlock passcode, from `devices.json`. `IOS_PASSCODE` in the
+ * environment is still read as a fallback (with a one-time warning), the same
+ * order as passcodeFor in open-phone.ts. The old per-phone variable
+ * `IOS_PASSCODE_<UDID>` is no longer read anywhere.
  */
 export async function passcodeForDevice(
     udid: string,
@@ -20,7 +16,7 @@ export async function passcodeForDevice(
     if (device?.passcode) return device.passcode;
     if (!allowLegacyFallback) return undefined;
 
-    const legacy = process.env[passcodeEnvironmentKey(udid)] ?? process.env.IOS_PASSCODE;
+    const legacy = process.env.IOS_PASSCODE;
     if (legacy && !warnedLegacyEnv) {
         warnedLegacyEnv = true;
         console.warn('[secrets] reading a device passcode from the environment is deprecated — '

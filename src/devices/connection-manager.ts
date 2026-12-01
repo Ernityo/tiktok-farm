@@ -2,8 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { discoverConnectedDeviceUdids } from './discovery.js';
-import type { ControlBackend } from './phone-control.js';
-import { activeDevices, controlBackendOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
+import { activeDevices, controlBackendOf, loadRegisteredDevices, type ControlBackend, type RegisteredDevice } from './registry.js';
 
 export type DeviceConnectionPhase = 'disconnected' | 'connecting' | 'unlock-required' | 'ready' | 'error';
 

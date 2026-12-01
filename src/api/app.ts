@@ -9,11 +9,10 @@ import path from 'node:path';
 
 import { discoverConnectedDevices } from '../devices/discovery.js';
 import { controlBackendOf, loadRegisteredDevices, mutateRegisteredDevices, saveRegisteredDevices, redactDevice, validatePhonePorts, PASSCODE_PATTERN, type RegisteredDevice } from '../devices/registry.js';
-import type { PhoneBackend } from '../devices/phone.js';
+import { imageMimeType, type PhoneBackend } from '../devices/phone.js';
 import { PhonePool, phoneRemote, type PhoneRemote } from '../devices/phone-pool.js';
 import { MIN_COREDEVICE_IOS_MAJOR, iosMajor } from '../devices/coredevice/hid-link.js';
-import { LastFrameStore, sharedLastFrameStore } from '../devices/last-frame.js';
-import { imageMimeType } from '../devices/screen-capture.js';
+import { LastFrameStore, sharedLastFrameStore } from '../devices/eyes/last-frame.js';
 import { registerBenchScreenRoutes } from './bench-screens-routes.js';
 import type {
     DeviceRegistrationManager, RegistrationAction, RegistrationUpdate,
@@ -418,7 +417,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         if (!device) return reply.code(404).send({ error: 'Device is not connected' });
         return { device, screen: await remote.getScreenInfo(device.udid) };
     });
-    // The last image any process captured from the phone (last-frame.ts): a
+    // The last image any process captured from the phone (devices/eyes/last-frame.ts): a
     // local file, so the dashboard can re-read it as often as it likes
     // without asking the phone for anything.
     app.get<{ Params: { udid: string } }>('/api/devices/:udid/last-frame', async (request, reply) => {

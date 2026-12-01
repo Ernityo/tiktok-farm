@@ -204,7 +204,7 @@ async function main(): Promise<void> {
             for (let round = 1; round <= 3; round += 1) {
                 for (const [label, from, to] of legs) {
                     if (Math.hypot(at.x - from.x, at.y - from.y) > 3) await goTo(from);
-                    // The pointer has been still for the frame (~1.4 s): plan from rest, as BleRemoteControl does.
+                    // The pointer has been still for the frame (~1.4 s): plan from rest, as BleHands does.
                     const plan = planPointerMove(at, to, cal, { random, reportIntervalMs: link.reportIntervalMs, fromRest: true });
                     const start = { ...at };
                     let ok = true;

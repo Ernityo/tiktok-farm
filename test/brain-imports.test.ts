@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// The border between brain and backends (docs/hands-eyes-brain-plan.md, step 7).
+// The border between brain and backends (docs/architecture.md, "Hands, eyes, brain").
 // Brain code (the agent, the flows, the bench, the scheduler, the dashboard, the
 // plugins) drives a phone through a Phone from openPhone: its eyes, its hands,
 // the skills. It never names a backend (WDA, CoreDevice, BLE). So it may import
@@ -17,20 +17,18 @@ const BRAIN_FILES = /^(plugin|[\w-]+-plugin)\.ts$/;
 
 /** What brain code may import from src/devices/, with the reason. A name ending in / allows the folder. */
 const ALLOWED: Record<string, string> = {
-    'phone.ts': 'the Phone, Eyes and Hands interfaces and the shared types',
+    'phone.ts': 'the Phone, Eyes and Hands interfaces, the shared types, and the format of an image (JPEG or PNG)',
     'open-phone.ts': 'the one factory (openPhone, wdaUrlsFor for the WDA_URL a task script gets, phoneNotReady)',
     'phone-pool.ts': 'one open Phone per udid for the dashboard and the MCP tools, and the plugin-facing remote',
     'gestures.ts': 'gesture plans that end in hands.perform',
-    'skills/': 'typing, unlock, lock, one RemoteAction, OCR: brain skills built on eyes and hands',
+    'skills/': 'typing, the on-screen keyboard reader, unlock, lock, one RemoteAction, OCR: brain skills built on eyes and hands',
     'humanize.ts': 'human taps and swipes as pointer actions',
     'swipe-profiles.ts': 'recorded swipe styles',
     'swipe-profile-data.ts': 'the data of the swipe styles',
     'coordinates.ts': 'coordinate profiles of the phones and apps',
     'registry.ts': 'devices.json',
     'secrets.ts': 'the passcode of a devices.json entry, for the environment of a task script',
-    'last-frame.ts': 'the last frame store the dashboard reads',
-    'screen-capture.ts': 'image helpers: the extension and MIME type of a frame',
-    'screen-keyboard.ts': 'reads the on-screen keyboard off an image (bench prefill, capture-leak check)',
+    'eyes/last-frame.ts': 'the last frame store the dashboard reads',
     'discovery.ts': 'which phones are plugged in',
     'require-wda.ts': 'the refusal of a WDA-only tool on another phone',
 };
@@ -38,7 +36,7 @@ const ALLOWED: Record<string, string> = {
 /** WDA-only tools that stay on WDA (plan decision 4), and status code. Each entry: file → the imports it may keep. */
 const EXCEPTIONS: Record<string, { imports: string[]; why: string }> = {
     'agent/frame-check.ts': {
-        imports: ['verify-wda.ts', 'wda-remote.ts'],
+        imports: ['verify-wda.ts', 'wda/wda-client.ts'],
         why: 'agent:frame-check compares WDA /screenshot with WDA\'s MJPEG stream: a WDA-only tool',
     },
     'api/app.ts': {
@@ -121,7 +119,6 @@ test('brain code never tests which backend class it holds', async () => {
     const offenders: string[] = [];
     for (const file of await brainFiles()) {
         const relative = path.relative(SRC, file).split(path.sep).join('/');
-        if (relative in EXCEPTIONS && relative.startsWith('agent/frame-check')) continue;
         const lines = (await readFile(file, 'utf8')).split('\n');
         lines.forEach((line, index) => {
             if (/^\s*(\/\/|\*|\/\*)/.test(line)) return; // comments may mention them
@@ -154,4 +151,29 @@ test('src/devices imports nothing from the apps or the agent', async () => {
         }
     }
     assert.deepEqual(offenders, []);
+});
+
+test('the old control classes, their factory and the fake MJPEG stream are gone from src', async () => {
+    // Step 8 of docs/hands-eyes-brain-plan.md deleted them. The only reader of WDA's raw MJPEG stream is the
+    // registration wizard (WdaClient.mjpegStream); `captureSource` is only the old devices.json name of `eyes`.
+    const GONE = /\b\w*RemoteControl\b|\bPhoneControl\w*\b|\bphoneControlFor\w*\b|\bgetMjpegStream\b|\bCAPTURE_SOURCE\b|\bDVT_SCREENSHOTS\b/;
+    const CAPTURE_SOURCE_READERS = ['devices/registry.ts', 'types.ts'];
+    const MJPEG_STREAM_READERS = ['devices/wda/wda-client.ts', 'devices/registration.ts'];
+    const offenders: string[] = [];
+    for (const file of await sourceFiles(SRC)) {
+        const relative = path.relative(SRC, file).split(path.sep).join('/');
+        const lines = (await readFile(file, 'utf8')).split('\n');
+        lines.forEach((line, index) => {
+            const code = /^\s*(\/\/|\*|\/\*)/.test(line) ? '' : line;
+            if (GONE.test(line)
+                || (/\bcaptureSource\b/.test(line) && !CAPTURE_SOURCE_READERS.includes(relative))
+                || (/\bmjpegStream\(/.test(code) && !MJPEG_STREAM_READERS.includes(relative))) {
+                offenders.push(`${relative}:${index + 1}: ${line.trim()}`);
+            }
+        });
+    }
+    assert.deepEqual(offenders, []);
+    for (const gone of ['phone-control.ts', 'phone-control-factory.ts', 'registry-remote.ts', 'wda-remote.ts', 'screen-capture.ts', 'ble/ble-remote.ts', 'coredevice/coredevice-remote.ts']) {
+        await assert.rejects(readFile(path.join(SRC, 'devices', gone)), `src/devices/${gone} is back`);
+    }
 });

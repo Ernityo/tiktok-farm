@@ -38,8 +38,8 @@ test('hands is the new name of controlBackend: either one is read, hands is kept
     const [fresh, old, both, none] = await loadRegisteredDevices(configPath);
     assert.equal(controlBackendOf(fresh!), 'coredevice');
     assert.equal(handsOf(fresh!), 'coredevice');
-    // Code that still reads the old field itself sees the same value.
-    assert.equal(fresh!.controlBackend, 'coredevice');
+    // `hands` is not copied into the old field: readers use controlBackendOf.
+    assert.equal(fresh!.controlBackend, undefined);
     assert.equal(eyesOf(fresh!), 'dvt');
     assert.equal(controlBackendOf(old!), 'ble');
     assert.equal(old!.hands, undefined);
@@ -49,7 +49,7 @@ test('hands is the new name of controlBackend: either one is read, hands is kept
     await saveRegisteredDevices([fresh!, old!, both!, none!], configPath);
     const saved = JSON.parse(await readFile(configPath, 'utf8')) as Array<{ hands?: string; controlBackend?: string }>;
     assert.equal(saved[0]!.hands, 'coredevice');
-    assert.equal(saved[0]!.controlBackend, undefined, 'the in-memory copy is not written');
+    assert.equal(saved[0]!.controlBackend, undefined);
     assert.deepEqual([saved[2]!.hands, saved[2]!.controlBackend], ['ble', undefined]);
     assert.equal(saved[1]!.controlBackend, 'ble');
     assert.equal(saved[1]!.hands, undefined);

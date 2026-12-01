@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import { LastFrameStore, lastFrameDirectory } from '../src/devices/last-frame.js';
+import { LastFrameStore, lastFrameDirectory } from '../src/devices/eyes/last-frame.js';
 import { withLastFrame } from '../src/devices/eyes/with-last-frame.js';
 import type { Eyes } from '../src/devices/phone.js';
 

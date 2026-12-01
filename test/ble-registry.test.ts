@@ -82,11 +82,12 @@ test('eyes default to wda on a WDA phone and dvt on the others; the old captureS
     assert.throws(() => validateEyesSetting({ ...wda('a'), controlBackend: 'coredevice', eyes: 'wda' }), /eyes must be "dvt" on a coredevice phone/);
 });
 
-test('devices.json: eyes is checked on load and save, and old readers of captureSource see what eyes says', async () => {
+test('devices.json: eyes is checked on load and save; the old captureSource is read, never written for an entry that has eyes', async () => {
     await saveRegisteredDevices([{ ...wda('w1'), eyes: 'dvt' }, { ...wda('w2'), wdaRemotePort: 8200, mjpegRemotePort: 9200, captureSource: 'dvt' }, ble]);
     const loaded = await loadRegisteredDevices();
     assert.deepEqual(loaded.map(eyesOf), ['dvt', 'dvt', 'dvt']);
-    assert.equal(loaded[0]!.captureSource, 'dvt', 'mirrored from eyes for code that still reads the old field');
+    assert.equal(loaded[0]!.captureSource, undefined, 'eyes is not copied into the old field');
+    assert.equal(loaded[1]!.captureSource, 'dvt', 'an old entry keeps its field');
     assert.equal(loaded[1]!.eyes, undefined, 'an old entry is left as written');
     assert.equal(loaded[2]!.captureSource, undefined);
 

@@ -3,8 +3,7 @@ import test from 'node:test';
 
 import sharp from 'sharp';
 
-import { CoreDeviceRemoteControl } from '../src/devices/coredevice/coredevice-remote.js';
-import type { HidLinkHandle } from '../src/devices/coredevice/hid-link.js';
+import { HelperEyes } from '../src/devices/eyes/helper-eyes.js';
 import {
     describeImage, formatReports, measureEyes, measureMethod, medianOf, percentile,
     type EyesUnderTest, type ImageInfo,
@@ -94,13 +93,13 @@ test('formatReports writes one table row per method', async () => {
     assert.equal(rows[3], '| lossless | 3 | 500 | 600 | 600 | png | 750x1334 | 4 | 4-4 | 800, 700 |');
 });
 
-test('a control\'s eyes are what is measured, and describeImage reads a real image', async () => {
+test('a phone\'s eyes are what is measured, and describeImage reads a real image', async () => {
     const png = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#000' } }).png().toBuffer();
     const jpg = await sharp({ create: { width: 4, height: 6, channels: 3, background: '#000' } }).jpeg().toBuffer();
     const asked: string[] = [];
-    const link = { screenshot: async () => { asked.push('helper'); return png; }, close: () => undefined } as unknown as HidLinkHandle;
-    const control = new CoreDeviceRemoteControl({ deviceUdid: 'PHONE', link, devicectl: async () => ({ stdout: '{}' }), lastFrames: null });
-    const [report] = await measureEyes(control.eyes, { count: 2, warmup: 1, methods: ['lossless'] });
+    // The eyes of a CoreDevice phone: the helper link's screenshot.
+    const eyes = new HelperEyes({ screenshot: async () => { asked.push('helper'); return png; } });
+    const [report] = await measureEyes(eyes, { count: 2, warmup: 1, methods: ['lossless'] });
     assert.deepEqual(report!.image, { format: 'png', width: 4, height: 6 });
     assert.deepEqual(asked, ['helper', 'helper', 'helper']);
     assert.deepEqual(await describeImage(jpg), { format: 'jpg', width: 4, height: 6 });

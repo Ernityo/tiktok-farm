@@ -12,8 +12,7 @@ import type { ModelRequestRecord } from './model.js';
 import type { ModelImageParams } from './model-images.js';
 import type { FrameEvidence, OcrPassRecord, PixelCheckRecord, TemplateMatchRecord } from './evidence.js';
 import type { AgentPlan } from './plan.js';
-import type { PhoneEyesKind } from '../devices/phone.js';
-import { imageExtension } from '../devices/screen-capture.js';
+import { imageExtension, type PhoneEyesKind } from '../devices/phone.js';
 
 export const DATASET_SCHEMA_VERSION = 2;
 

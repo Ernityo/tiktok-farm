@@ -21,10 +21,16 @@ phone, and can ask for one new frame.
         └───────▲────────────────────┘   └───────────┬──────────────┘
                 │ SQL / pg-boss                      │ USB
         ┌───────┴────────────┐                        ▼
-        │ worker             │── HTTP to WDA ────▶ iPhone (WebDriverAgent)
-        │  runs due tasks    │   (task procs too: WdaRemoteControl,
-        └────────────────────┘    openAppSession)
+        │ worker             │── openPhone ──────▶ iPhone
+        │  runs due tasks    │   (task processes too: a Phone,
+        └────────────────────┘    its eyes and its hands)
 ```
+
+The drawing shows a WDA phone. The worker and every task process reach a
+phone through `openPhone` (see *Hands, eyes, brain* below). On a WDA phone
+that is HTTP to the WebDriverAgent that `wda-service` keeps running. A
+CoreDevice phone and a BLE phone have no WebDriverAgent: `wda-service` skips
+them, and the worker talks to them over the USB cable (and the BLE mouse).
 
 ## The three processes
 
@@ -40,10 +46,10 @@ Fastify app on `WEB_PORT` (default 3000).
   capture time in `x-captured-at`, epoch ms; 404 when there is none). The
   page re-reads it every 3 s and the grid with its 5 s fragment poll; that
   reads a local file and never touches the phone. **Take new frame** calls
-  `POST /api/devices/:udid/frame`, which captures one frame through
-  `captureScreen` (so it also becomes the last frame) and returns it; it is
-  refused (503, with the reason) when the phone's WDA is not verified (see the
-  identity check below). There is no remote control from the browser (no
+  `POST /api/devices/:udid/frame`, which takes one frame from the phone's
+  eyes (`eyes.frame()`, so it also becomes the last frame) and returns it. On
+  a WDA phone it is refused (503, with the reason) when the phone's WDA is not
+  verified (see the identity check below). There is no remote control from the browser (no
   taps, swipes, Home/Unlock or typing); the agent's MCP tools (`phone_tap`,
   `phone_swipe`, `unlock_phone`, `type_text`) still drive the phone.
 - Loads plugins (`PHONE_FARM_PLUGINS`) and the auth provider
@@ -64,7 +70,8 @@ Headless. Owns task execution.
 - Every 5 s, `materializeDue()` turns due schedules into `executions` rows and
   enqueues jobs; every 30 s it picks up newly registered devices.
 - For each job: `executeAutomation()` (`src/scheduler/executor.ts`) waits for
-  the device and its verified WDA to be ready, builds a `TaskExecutionContext`, and
+  the device to be ready (a WDA phone: its verified WDA; `phoneNotReady` in
+  `src/devices/open-phone.ts`), builds a `TaskExecutionContext`, and
   calls the task's `execute()`. Handles attempts, retry policy, stop requests,
   and the run‑window deadline.
 - Must load the **same plugin versions** as `web`.
@@ -73,7 +80,9 @@ Headless. Owns task execution.
 Persistent WebDriverAgent supervisor, controlled over a Unix socket
 (`.wda/wda-service.sock`).
 
-- Keeps one WDA session alive per registered device, (re)launching
+- Only for phones with `"hands": "wda"` (the default). A CoreDevice or BLE
+  phone is never built for, launched or probed.
+- Keeps one WDA session alive per registered WDA device, (re)launching
   `xcodebuild test-without-building` as needed and USB‑forwarding WDA
   (`8100`, `8101`, …) and MJPEG (`9100`, `9101`, …).
 - `GET /health` on the socket reports per‑device `{ physical, wda,
@@ -90,28 +99,31 @@ Persistent WebDriverAgent supervisor, controlled over a Unix socket
   ready, then every 30 s). Otherwise the device is `error` with e.g. "Port 8310
   is used by another process (pid 123, node); quit it or change wdaLocalPort in
   devices.json". A ready device's status carries `wdaLaunchMarker`.
-- Clients (`connectApp`, the executor, the dashboard's "Take new frame", MCP
-  tools, registration) call `src/devices/verify-wda.ts` before their first touch: the
-  service must report the phone ready with a marker, and the WDA at the URL
-  they use must carry the same one. One check per session (the cached remote
-  control re-checks at most once a minute). `WDA_IDENTITY_CHECK=off` turns the
+- `openPhone` calls `src/devices/verify-wda.ts` before anything reaches a WDA
+  phone, so every client gets the check (`connectApp`, the scripts, the
+  executor, the dashboard's "Take new frame", the MCP tools). Registration
+  and `agent:frame-check` call it themselves. The service must report the
+  phone ready with a marker, and the WDA at the URL they use must carry the
+  same one. One check per open phone (a phone cached in a `PhonePool` is
+  checked again at most once a minute). `WDA_IDENTITY_CHECK=off` turns the
   check off on both sides, as a last resort.
 
 ### No Appium
-There is no Appium server. Everything talks to each phone's WDA over HTTP
-(`WdaRemoteControl`, `src/devices/wda-remote.ts`): taps and swipes on the
-patched `/wda/absolute-actions`, captures from MJPEG / `/screenshot`, and app
-control on WDA's own session routes (`/session/:id/wda/apps/launch|activate|
-terminate|state`, `/session/:id/url`, `/session/:id/wda/keys`,
-`/session/:id/appium/settings` — WDA's settings route despite its name).
-Task code that needs an app open (the doomscroll and post scripts, agent
-sessions, registration) opens a **WDA app session** with `openAppSession`
-(`src/devices/wda-app-session.ts`): the same capabilities the Appium XCUITest
-driver used to send WDA (bundleId, no reset, relaunch or attach, close the app
-on exit or not). WDA keeps one session per phone, so opening one ends the
-previous one, and it never times a session out: it ends on `close()` or when
-the next session replaces it. Only WDA's *source* still comes from Appium's
-XCUITest driver package (see `.appium2/` below).
+There is no Appium server. A WDA phone is driven over HTTP by one client
+(`WdaClient`, `src/devices/wda/wda-client.ts`), used by its hands and its
+eyes: taps and swipes on the patched `/wda/absolute-actions`, images from
+MJPEG / `/screenshot`, and app control on WDA's own session routes
+(`/session/:id/wda/apps/launch|activate|terminate|state`, `/session/:id/url`,
+`/session/:id/appium/settings`, which is WDA's settings route despite its
+name). Text is typed by tapping keys, never through WDA's keyboard route.
+Code that needs an app open calls `phone.hands.openApp(bundleId, options)`.
+On a WDA phone that opens a **WDA app session**
+(`src/devices/apps/wda-app-session.ts`): the same capabilities the Appium
+XCUITest driver used to send WDA (bundleId, no reset, relaunch or attach,
+close the app on exit or not). WDA keeps one session per phone, so opening
+one ends the previous one, and it never times a session out: it ends on
+`close()` or when the next session replaces it. Only WDA's *source* still
+comes from Appium's XCUITest driver package (see `.appium2/` below).
 
 ## Xcode, signing, and device pairing
 
@@ -146,21 +158,145 @@ present, the DDI mounted, WDA reachable) and surface a specific fix before the
 device is written to `devices.json`. `wda:prepare` is the same signing step
 without the UI, for scripted or bulk (`--all`) setup.
 
-## How a phone is opened
+## Hands, eyes, brain
+
+The code that touches a phone is split in three parts.
+
+- **Hands** act on the phone: play a gesture, press a button, open or close
+  an app.
+- **Eyes** return images of the screen. They do not read them.
+- **Brain** is every piece of code that drives a phone: the agent session,
+  the doomscroll and post scripts, comments, the task executor, the MCP
+  tools, the dashboard's "Take new frame". It reads the images, decides, and
+  tells the hands what to do. It never knows which tool is underneath.
+
+The interfaces are in `src/devices/phone.ts`.
+
+```ts
+interface Phone {
+    udid: string;
+    device: RegisteredDevice;        // the devices.json entry
+    backend: 'wda' | 'coredevice' | 'ble';   // for logs and traces only
+    eyesKind: 'wda' | 'dvt' | 'helper';      // for logs and traces only
+    screen: ScreenInfo;              // points and scale, read once
+    eyes: Eyes;
+    hands: Hands;
+    typeText(text, options?): Promise<TypingReport>;
+    unlock(): Promise<UnlockReport>;
+    lock(): Promise<void>;
+    close(): Promise<void>;
+}
+
+interface Eyes {
+    frame(): Promise<Buffer>;        // the screen now, as fast as the tool allows; may be a JPEG
+    lossless(): Promise<Buffer>;     // the screen now as a PNG
+    close(): Promise<void>;
+}
+
+interface Hands {
+    can: { buttons: boolean; lockState: boolean; unlock: boolean };
+    limits: { minSwipeTravelPt?: number; maxSwipeStartYPt?: number };
+    perform(actions, hint?): Promise<void>;      // one planned gesture, exactly as given
+    occlusion(): ScreenOcclusion[];              // where the hands cover the screen (BLE: the pointer)
+    button(name): Promise<void>;                 // 'home' | 'lock' | 'volumeUp' | 'volumeDown'
+    goHome(): Promise<void>;                     // to the Home Screen from an app
+    isLocked(): Promise<boolean>;
+    openApp(bundleId, options): Promise<AppSession>;
+    activateApp(bundleId): Promise<void>;
+    terminateApp(bundleId): Promise<boolean>;
+    appState(bundleId): Promise<AppState>;
+    openUrl(url, options?): Promise<void>;
+    // Optional, only on the hands that have them:
+    performTapSequence?(actions): Promise<boolean>;   // WDA, CoreDevice: several taps in one go
+    exclusive?(fn): Promise<T>;                       // BLE: hold the pointer for a whole text
+    withLockScreenHands?(fn): Promise<T>;             // BLE: see "The lock screen helper"
+}
+```
+
+Brain code asks `hands.can` and `hands.limits`. It never tests the class of
+the hands and never reads `phone.backend` to decide something.
+
+A tap, a swipe, a double tap and a long press are not methods of the hands.
+They are plans (`planTouchGesture` in `src/devices/gestures.ts`, `humanTap`
+and `humanSwipe` in `src/devices/humanize.ts`, the swipe profiles) that end
+in `hands.perform`. The plan is the same on every phone; only the tool that
+plays it differs.
+
+### The three phones
+
+| Phone | `hands` | Hands | Eyes | Apps (open, close) |
+| --- | --- | --- | --- | --- |
+| iPhone XR (iOS 18) | `wda` | `WdaHands`: WebDriverAgent over HTTP | `WdaEyes`: MJPEG frame, lossless PNG | WDA app session |
+| iPhone SE3 (iOS 27) | `coredevice` | `CoreDeviceHands`: HID touches through a helper process on the USB cable | `HelperEyes`: PNG from the same helper | `devicectl` |
+| iPhone 11 Pro Max (iOS 27) | `ble` | `BleHands`: the ESP32 BLE mouse and the AssistiveTouch pointer | `DvtEyes`: DVT PNG | `devicectl` |
+
+On the 11 Pro Max the USB cable carries images and app commands. Touches go
+through the mouse. `BleHands` also has private eyes of its own (a `DvtEyes`
+on the `coredevice` service, the capture that always draws the pointer) to
+see where the pointer is; the brain never asks for those frames.
+
+What `can` and `limits` say:
+
+| Hands | `can.buttons` | `can.lockState` | `can.unlock` | `limits` |
+| --- | --- | --- | --- | --- |
+| `WdaHands` | yes | yes | yes | none |
+| `CoreDeviceHands` | yes | yes | yes | none |
+| `BleHands` | no | yes, through the lock screen helper | yes, through the lock screen helper | `minSwipeTravelPt` 200, `maxSwipeStartYPt` 600 |
+
+### Folders
+
+```
+src/devices/
+  phone.ts            Phone, Eyes, Hands, AppSession, the shared types
+  open-phone.ts       openPhone: a devices.json entry in, a Phone out
+  phone-pool.ts       PhonePool: one open Phone per udid (dashboard, MCP tools)
+  gestures.ts         planTouchGesture, validateAction
+  humanize.ts         human taps and swipes as pointer actions
+  swipe-profiles.ts   recorded swipe styles
+  eyes/               wda-eyes.ts, dvt-eyes.ts, helper-eyes.ts,
+                      with-last-frame.ts, last-frame.ts
+  hands/              wda-hands.ts, coredevice-hands.ts
+  ble/                ble-hands.ts, pointer-planner.ts, cursor-tracker.ts,
+                      serial-link.ts, and the ble:* check tools
+  apps/               devicectl.ts, devicectl-app-session.ts, wda-app-session.ts
+  coredevice/         hid-link.ts and hid_helper.py (the HID helper),
+                      lock-screen-helper.ts
+  dvt/                dvt_screenshot.py, dvt_kill.py (dvt-capture.ts starts them)
+  skills/             typing.ts, typing-engine.ts, screen-keyboard.ts,
+                      unlock.ts, lock-screen.ts, actions.ts, ocr.ts
+  keyboards/          reference keyboards for the typing skill
+  wda/                wda-client.ts, stream-settings.ts, identity.ts,
+                      prepare.ts, start.ts, target-device.ts
+  registry.ts         devices.json
+  coordinates.ts      coordinate profiles
+```
+
+`BleHands` is in `ble/`, next to the planner and the tracker it is built on,
+not in `hands/`. The two Python helpers are still separate processes (step 3
+of `docs/hands-eyes-brain-plan.md` merges them).
+
+Brain code (`src/agent`, `src/tiktok`, `src/instagram`, `src/facebook`,
+`src/bench`, `src/scheduler`, `src/api`, `src/plugin.ts`, `src/*-plugin.ts`)
+imports from `src/devices/` only the files that name no backend: `phone.ts`,
+`open-phone.ts`, `phone-pool.ts`, `gestures.ts`, `skills/`, `humanize.ts`,
+the swipe profiles, `coordinates.ts`, `registry.ts`, `secrets.ts`,
+`eyes/last-frame.ts`, `discovery.ts` and `require-wda.ts`.
+`test/brain-imports.test.ts` checks this and lists the few exceptions.
+
+### How a phone is opened
 
 `openPhone(device)` (`src/devices/open-phone.ts`) is the one factory. It takes
-a phone's `devices.json` entry and returns a `Phone` (`src/devices/phone.ts`):
-`{ udid, device, backend, screen, eyes, hands, typeText, unlock, lock, close }`.
+a phone's `devices.json` entry and returns a `Phone`.
 
 The entry's `hands` field says what drives the phone: `"wda"` (the default),
 `"coredevice"` or `"ble"`. `controlBackend` is the old name of this field and
 is still read; when an entry has both they must be the same.
 
-| `hands` | Hands | What `openPhone` does first |
-| --- | --- | --- |
-| `wda` | `WdaHands` | Finds the WDA URL, then checks that the WDA there is this phone's (`verifyWdaTarget`). Nothing reaches the phone before that. |
-| `coredevice` | `CoreDeviceHands` | Starts the phone's HID helper, or takes a lease on the one this process already runs. |
-| `ble` | `BleHands` | Reads the BLE fields of the entry. A DVT frame gives the screen size. |
+| `hands` | What `openPhone` does first |
+| --- | --- |
+| `wda` | Finds the WDA URL, then checks that the WDA there is this phone's (`verifyWdaTarget`). Nothing reaches the phone before that. |
+| `coredevice` | Starts the phone's HID helper, or takes a lease on the one this process already runs. The helper stops when the last `Phone` that uses it is closed. |
+| `ble` | Reads the BLE fields of the entry (`bleSerialPort`, `bleCalibration`, `blePointer`). A DVT frame gives the screen size. The serial port opens on the first gesture. |
 
 The WDA URL comes from one function, `wdaUrlsFor`: env `WDA_URL`, else the
 entry's `wdaLocalPort`, else env `WDA_LOCAL_PORT`, else 8100. The MJPEG URL
@@ -173,23 +309,75 @@ eyes) and can be called twice.
 
 On a WDA phone, an app session opened with `phone.hands.openApp` sets the
 MJPEG stream to full resolution and puts WDA's old settings back when it
-closes (`src/devices/wda/stream-settings.ts`).
+closes (`src/devices/wda/stream-settings.ts`). The agent session uses this.
+The doomscroll and post scripts, the task executor and the `PhonePool` open
+the phone with `wda: { stream: 'off' }` and leave the stream settings alone.
 
 Every flow gets its phone from `openPhone`: the agent session, the doomscroll
 scripts, posting, the task executor. The dashboard and the MCP tools keep one
-open `Phone` per udid in a `PhonePool` (`src/devices/phone-pool.ts`). Brain
-code never names a backend; `test/brain-imports.test.ts` checks its imports.
-The old factory (`src/devices/phone-control-factory.ts`,
-`src/devices/registry-remote.ts`) has no callers left there and goes in step 8
-of `docs/hands-eyes-brain-plan.md`.
+open `Phone` per udid in a `PhonePool` (`src/devices/phone-pool.ts`). A
+`PhonePool` never uses `WDA_URL` (that variable names one phone): each phone
+gets the ports of its own entry. There is no other factory.
+
+### Skills
+
+A skill is brain code built on eyes and hands, the same on every phone. They
+are in `src/devices/skills/`.
+
+- **Typing** (`typing.ts`, `typing-engine.ts`, `screen-keyboard.ts`):
+  `phone.typeText(text, { field, wpm, typoRate })`. The keyboard is read off a
+  lossless image and compared key by key with the references in
+  `src/devices/keyboards/`. Every character is a tap on its key. WDA and
+  CoreDevice hands play a word's taps in one go (`performTapSequence`). BLE
+  hands hold the pointer for the whole text (`exclusive`), press each key
+  with the hint `{ press: 'key' }`, and say where the pointer is drawn
+  (`occlusion()`) so those keys are not compared.
+- **Unlock and lock** (`unlock.ts`, `lock-screen.ts`): `phone.unlock()` and
+  `phone.lock()`. The unlock reads the lock screen before every action and
+  taps only a passcode key or a "Use Passcode" line that it read. The
+  passcode is the entry's `passcode`, else env `IOS_PASSCODE`. It throws when
+  `hands.can.unlock` is false.
+- **One action** (`actions.ts`): `performAction(phone, action)` plays one
+  `RemoteAction` (tap, swipe, home, lock, unlock, wake, volume, type). The
+  plugin remote and the task automation use it.
+- **OCR** (`ocr.ts`): `recognizeWords`, used by the lock screen reader and by
+  the app code.
+
+### The lock screen helper (BLE)
+
+A mouse cannot press the side button and cannot read the lock state. So
+`BleHands` has a lock screen helper
+(`src/devices/coredevice/lock-screen-helper.ts`): the CoreDevice HID helper
+of the SE3, started on the USB cable only for an unlock, a lock or a
+lock-state question. `hands.withLockScreenHands(fn)` opens it, runs `fn` with
+hands that can work the lock screen, closes it and waits until the helper
+process is gone. The helper is closed before any app is opened. Each
+`isLocked()` on a BLE phone opens and closes it (about 0.7 s). After it
+closes, the hands look for the pointer in a frame before the next press.
+
+### What stays WDA-only
+
+These tools talk to WebDriverAgent themselves (`WdaClient`, with `WdaHands`
+and `WdaEyes` where they need them). They are not brain code and do not work
+on a CoreDevice or BLE phone.
+
+- The registration wizard (`src/devices/registration.ts`). It is also the
+  only reader of WDA's raw MJPEG stream (`WdaClient.mjpegStream`), for its
+  video check.
+- `wda-service`, `wda:prepare` and the identity check (`verify-wda.ts`).
+- `npm run agent:frame-check`: compares WDA `/screenshot` with an MJPEG frame.
+- The media import of a TikTok post (`src/tiktok/post.ts`): a request to
+  WDA's `/wda/import-media`. Taps, frames and typing of a post go through the
+  `Phone`.
+
+`requireWdaBackend` (`src/devices/require-wda.ts`) refuses the last two on a
+phone with other hands.
 
 ## Screen capture
 
 Every phone has **eyes** (`Eyes` in `src/devices/phone.ts`, code in
 `src/devices/eyes/`): `frame()` is the screen now, as fast as the tool allows
-(may be a JPEG), and `lossless()` is the screen now as a PNG. The three
-controls hold their eyes as `control.eyes`; `captureScreen` and
-`getLosslessScreenshot` only call them.
+(may be a JPEG), and `lossless()` is the screen now as a PNG.
 
 | Phone | Eyes | `frame()` | `lossless()` |
 | --- | --- | --- | --- |
@@ -200,26 +388,26 @@ controls hold their eyes as `control.eyes`; `captureScreen` and
 
 `eyes` is a field of the phone's `devices.json` entry: `"wda"` or `"dvt"`.
 It defaults to `"wda"` on a WDA phone and `"dvt"` on CoreDevice and BLE
-phones, where `"dvt"` is the only valid value. The old
-`"captureSource": "dvt"` is still read as `"eyes": "dvt"` (and `"auto"` as
-`"wda"`). There are no environment variables for this any more.
+phones, where `"dvt"` is the only valid value. `captureSource` is the old
+name of this field and is still read (`"dvt"` as `"eyes": "dvt"`, `"auto"` as
+`"wda"`); `eyes` wins when an entry has both. There are no environment
+variables for this.
 
 **`WdaEyes`** (`eyes/wda-eyes.ts`). A frame is one JPEG off WDA's MJPEG
 server, opened and closed per capture (~40-70 ms). The first capture is a
 lossless screenshot, and a stream frame is only used when it has the same
 pixel size, because OCR crops, templates and pixel checks work in screenshot
 pixels. A failed or wrong-size frame falls back to the lossless source
-(warned once) and leaves the stream alone for 10 s. Agent sessions also set
-the stream to full resolution (`mjpegScalingFactor` 100) and put WDA's
-settings back after. The lossless source is DVT in a live run when
-pymobiledevice3's interpreter is installed on the Mac, else WDA `/screenshot`
-(a PNG, ~400 ms); unit tests with a mock fetch never start a DVT helper. If a
-DVT grab fails, that one call falls back to WDA `/screenshot`.
+(warned once) and leaves the stream alone for 10 s. The lossless source is
+DVT in a live run when pymobiledevice3's interpreter is installed on the Mac,
+else WDA `/screenshot` (a PNG, ~400 ms); unit tests with a mock fetch never
+start a DVT helper. If a DVT grab fails, that one call falls back to WDA
+`/screenshot`.
 
 **`DvtEyes`** (`eyes/dvt-eyes.ts`). Every image is a lossless PNG from one
 helper process (`dvt-capture.ts`, `dvt/dvt_screenshot.py`). The helper starts
 on the first grab and is restarted once when a grab fails. Its `service`
-option is `dvt` (the default) or `coredevice`; the BLE control uses a second,
+option is `dvt` (the default) or `coredevice`; `BleHands` uses a second,
 private `DvtEyes` on `coredevice` for its pointer frames.
 
 **`HelperEyes`** (`eyes/helper-eyes.ts`). The CoreDevice HID helper already
@@ -229,12 +417,16 @@ Two things always use `lossless()`: the on-screen keyboard, compared key by
 key with PNG references, and `phone_screenshot` saving a `.png` (fixtures,
 keyboard references).
 
+No eyes return a video stream. A CoreDevice or BLE phone has none, and the
+dashboard shows the last frame.
+
 ### Last frame
 
 One wrapper, `withLastFrame` (`src/devices/eyes/with-last-frame.ts`), goes
-around the eyes of every control. Every image the eyes return is also
-written, in the background, to `.wda/last-frame/<udid>.jpg` (or `.png`) by
-whichever process captured it (`src/devices/last-frame.ts`). The write goes
+around the eyes of every phone `openPhone` builds. Every image the eyes
+return is also written, in the background, to `.wda/last-frame/<udid>.jpg`
+(or `.png`) by whichever process captured it
+(`src/devices/eyes/last-frame.ts`). The write goes
 to a temp file whose modification time is set to the capture time, then
 renamed into place, so a reader never sees half an image and the time travels
 with it. It is throttled to one write per device per 500 ms, and a failed
@@ -249,7 +441,7 @@ does).
 | PostgreSQL `scheduler.*` | `schedules`, `executions`, `execution_attempts`, `execution_logs`, `assets`. Drizzle ORM; migrations in `drizzle/`. |
 | PostgreSQL `pgboss.*` | Job queue (one partitioned queue per device). |
 | PostgreSQL `drizzle.*` | Applied‑migration ledger. |
-| `devices.json` | Registered devices: `udid`, `name`, ports, `coordinateProfile`, per‑device `coordinates` overrides (hand‑edited, see `docs/coordinates.md`), `passcode`, `disabled`, `pluginData`. Git‑ignored, `0600`. |
+| `devices.json` | Registered devices: `udid`, `name`, ports, `hands` (`wda`, `coredevice` or `ble`; old name `controlBackend`), `eyes` (`wda` or `dvt`; old name `captureSource`), the BLE fields, `coordinateProfile`, per‑device `coordinates` overrides (hand‑edited, see `docs/coordinates.md`), `passcode`, `disabled`, `pluginData`. Git‑ignored, `0600`. |
 | `.env` | Configuration and secrets (DB URL, signing IDs, auth keys). Git‑ignored. Device passcodes live in `devices.json`, not here. |
 | `.scheduler-data/assets/` | Uploaded media for `post`‑style tasks, content‑addressed. |
 | `.wda/` | wda-service socket and locks; `last-frame/<udid>.jpg\|png`, the last frame captured from each phone. |
@@ -294,8 +486,9 @@ in `src/scheduler/recurrence.ts`; the next occurrence is written to
 | `src/api/` | Fastify app factory, controllers, middleware, HTTP routes |
 | `src/scheduler/` | runtime, repository, pg-boss queue, recurrence, worker, executor |
 | `src/database/` | Drizzle client, schema, migrate/setup entrypoints |
-| `src/devices/` | discovery, registry (`devices.json`), registration flow, WDA remote, wda-service, coordinate profiles, passcode lookup |
-| `src/devices/wda/` | `prepare.ts` (patch + build + sign WDA), `start.ts` (single-device WDA supervisor), `target-device.ts` (resolve which device a CLI command targets), diagnostics |
+| `src/devices/` | `phone.ts` and `open-phone.ts` (a `Phone`: eyes, hands, skills), discovery, registry (`devices.json`), registration flow, wda-service, coordinate profiles, passcode lookup. See *Hands, eyes, brain* for the folders. |
+| `src/devices/eyes/`, `hands/`, `ble/`, `apps/`, `skills/` | The eyes, the hands, app sessions and the skills of the three kinds of phone |
+| `src/devices/wda/` | `wda-client.ts` (the WDA HTTP client), `prepare.ts` (patch + build + sign WDA), `start.ts` (single-device WDA supervisor), `target-device.ts` (resolve which device a CLI command targets), `identity.ts`, diagnostics |
 | `src/tiktok/` | TikTok automation entrypoints (`doomscroll.ts`, `post.ts`), OCR, coordinates |
 | `src/tiktok-plugin.ts` | The built‑in plugin: task definitions, device panel, routes |
 | `src/plugin.ts` | **Stable plugin & auth interfaces** |

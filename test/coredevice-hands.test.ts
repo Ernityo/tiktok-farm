@@ -1,3 +1,6 @@
+// The hands of a CoreDevice phone (src/devices/hands/coredevice-hands.ts) on a fake helper link and a fake
+// devicectl, reached the way brain code reaches them: a Phone from openCoreDevicePhone, performAction, the skills.
+
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -6,14 +9,18 @@ import sharp from 'sharp';
 
 import { pidsForApp, type DevicectlRunner } from '../src/devices/apps/devicectl.js';
 import { DevicectlAppSession } from '../src/devices/apps/devicectl-app-session.js';
-import { CoreDeviceRemoteControl } from '../src/devices/coredevice/coredevice-remote.js';
 import { CoreDeviceHands, pointerActionsToFrames, TOUCH_SAMPLE_PERIOD_MS } from '../src/devices/hands/coredevice-hands.js';
 import type { HidButtonAction, HidButtonName, HidDeviceInfo, HidFrame, HidLinkHandle, HidTouchResult } from '../src/devices/coredevice/hid-link.js';
 import type { PointerAction } from '../src/devices/humanize.js';
-import type { LastFrameStore } from '../src/devices/last-frame.js';
-import { AppState, RemoteDeviceError } from '../src/devices/wda-remote.js';
+import type { LastFrameStore } from '../src/devices/eyes/last-frame.js';
+import { openCoreDevicePhone } from '../src/devices/open-phone.js';
+import { AppState, RemoteDeviceError } from '../src/devices/phone.js';
+import type { RegisteredDevice } from '../src/devices/registry.js';
+import { performAction } from '../src/devices/skills/actions.js';
+import { lock, unlock } from '../src/devices/skills/unlock.js';
 
-const UDID = '00008110-0004189901FB801E';
+/** The udid the fake devicectl is asked about; every rig gets its own (see rig). */
+let UDID = '';
 const SCREEN = { width: 375, height: 667 };
 const SETTINGS_URL = 'file:///Applications/Preferences.app/';
 
@@ -105,16 +112,27 @@ function fakeDevicectlResults(state: { pids: number[]; installed?: boolean; call
     };
 }
 
-async function control(options: { pids?: number[]; passcode?: string; installed?: boolean } = {}) {
+/** A keypad that is not the one on the screenshots: the unlock must tap the keys it sees. */
+const MADE_UP_KEYPAD = { columnX: [90, 187, 285] as [number, number, number], rowY: [300, 380, 460, 540] as [number, number, number, number] };
+let rigs = 0;
+
+/**
+ * A CoreDevice Phone from openCoreDevicePhone on a fake helper link and a fake devicectl. openPhone shares one
+ * helper per udid in a process, so every rig is its own phone (UDID is set to it).
+ */
+async function rig(options: { pids?: number[]; passcode?: string; installed?: boolean; lastFrames?: LastFrameStore | null } = {}) {
+    rigs += 1;
+    UDID = `00008110-0004189901FB8${String(rigs).padStart(3, '0')}`;
     const link = new FakeLink(await png());
     const ctl = { pids: options.pids ?? [], installed: options.installed, calls: [] as string[][] };
     const sleeps: number[] = [];
-    const remote = new CoreDeviceRemoteControl({
-        deviceUdid: UDID, link, devicectl: fakeDevicectl(ctl), passcode: options.passcode, lastFrames: null,
-        sleep: async (ms) => { sleeps.push(ms); },
-        passcodeKeypadLayout: { columnX: [90, 187, 285], rowY: [300, 380, 460, 540] },
+    const sleep = async (ms: number) => { sleeps.push(ms); };
+    const device: RegisteredDevice = { name: 'SE3', udid: UDID, hands: 'coredevice', ...(options.passcode ? { passcode: options.passcode } : {}), pluginData: {} };
+    const phone = await openCoreDevicePhone(device, {
+        env: {}, lastFrames: options.lastFrames ?? null,
+        coreDevice: { link: () => link, devicectl: fakeDevicectl(ctl), sleep },
     });
-    return { remote, link, ctl, sleeps };
+    return { phone, hands: phone.hands, link, ctl, sleeps, sleep };
 }
 
 /** A seeded generator so jitter is reproducible. */
@@ -243,8 +261,8 @@ test('refuses gestures that leave the finger down or are malformed', () => {
 // ---- touch and actions through the link ----
 
 test('touch().perform sends one helper timeline; a humanized tap and swipe give sane timelines', async () => {
-    const { remote, link } = await control();
-    await remote.touch(UDID).perform([
+    const { phone, hands, link } = await rig();
+    await hands.perform([
         { type: 'pointerMove', duration: 0, x: 20, y: 20 },
         { type: 'pointerDown', button: 0 },
         { type: 'pause', duration: 90 },
@@ -252,13 +270,13 @@ test('touch().perform sends one helper timeline; a humanized tap and swipe give 
     ]);
     assert.equal(link.touches.length, 1);
 
-    await remote.performAction(UDID, { type: 'tap', x: 187, y: 470, humanize: true });
+    await performAction(phone, { type: 'tap', x: 187, y: 470, humanize: true });
     const tap = link.touches[1]!;
     assert.ok(tap.at(-1)!.t >= 45 && tap.at(-1)!.t <= 180, `tap hold ${tap.at(-1)!.t} ms`);
     assert.equal(new Set(tap.map((frame) => `${downContact(frame).x},${downContact(frame).y}`)).size, 1, 'a tap does not move');
     assert.deepEqual({ x: downContact(tap[0]!).x, y: downContact(tap[0]!).y }, { x: Math.round((187 / 375) * 65535), y: Math.round((470 / 667) * 65535) });
 
-    await remote.performAction(UDID, { type: 'swipe', startX: 200, startY: 520, endX: 200, endY: 220, durationMs: 300, humanize: 'path' });
+    await performAction(phone, { type: 'swipe', startX: 200, startY: 520, endX: 200, endY: 220, durationMs: 300, humanize: 'path' });
     const swipe = link.touches[2]!;
     const lastT = swipe.at(-1)!.t;
     assert.ok(lastT > 300 - 10 && lastT < 300 + 10, `swipe lasts its planned 300 ms (got ${lastT})`);
@@ -267,53 +285,53 @@ test('touch().perform sends one helper timeline; a humanized tap and swipe give 
     assert.ok(swipe.length > 30, 'sampled at ~120 Hz');
     assert.ok(new Set(swipe.map((frame) => downContact(frame).x)).size > 1, 'the path bows sideways');
 
-    await assert.rejects(remote.performAction(UDID, { type: 'tap', x: 400, y: 10 }), /outside the device screen/);
+    await assert.rejects(performAction(phone, { type: 'tap', x: 400, y: 10 }), /outside the device screen/);
     assert.equal(link.touches.length, 3);
 });
 
 test('actions that never touch the screen just wait', async () => {
-    const { remote, link, sleeps } = await control();
-    await remote.touch(UDID).perform([{ type: 'pause', duration: 120 }]);
+    const { phone, hands, link, sleeps } = await rig();
+    await hands.perform([{ type: 'pause', duration: 120 }]);
     assert.equal(link.touches.length, 0);
     assert.deepEqual(sleeps, [120]);
 });
 
 test('buttons: home, volume, lock (short press, checked), wake only when locked', async () => {
-    const { remote, link } = await control();
-    await remote.performAction(UDID, { type: 'home' });
-    await remote.performAction(UDID, { type: 'volumeUp' });
-    await remote.performAction(UDID, { type: 'volumeDown' });
+    const { phone, hands, link } = await rig();
+    await performAction(phone, { type: 'home' });
+    await performAction(phone, { type: 'volumeUp' });
+    await performAction(phone, { type: 'volumeDown' });
     assert.deepEqual(link.buttons.map((b) => b.name), ['home', 'volumeUp', 'volumeDown']);
 
-    await remote.performAction(UDID, { type: 'wake' });
+    await performAction(phone, { type: 'wake' });
     assert.equal(link.buttons.length, 3, 'wake presses nothing on an unlocked phone');
 
-    await remote.performAction(UDID, { type: 'lock' });
+    await performAction(phone, { type: 'lock' });
     const lock = link.buttons.at(-1)!;
     assert.equal(lock.name, 'lock');
     assert.ok(lock.holdMs! < 300, 'a short press (a long hold opens Siri)');
-    assert.equal(await remote.isLocked(UDID), true);
+    assert.equal(await hands.isLocked(), true);
 
-    await remote.performAction(UDID, { type: 'lock' });
+    await performAction(phone, { type: 'lock' });
     assert.equal(link.buttons.filter((b) => b.name === 'lock').length, 1, 'locking a locked phone presses nothing');
 
-    await remote.performAction(UDID, { type: 'wake' });
+    await performAction(phone, { type: 'wake' });
     assert.equal(link.buttons.at(-1)!.name, 'home', 'wake on a locked phone is one Home press');
 });
 
 test('lock presses a second time when the first press did not take, then gives up', async () => {
-    const { remote, link } = await control();
+    const { hands, link, sleep } = await rig();
     link.lockAfterPresses = 2;
-    await remote.lock(UDID);
+    await lock(hands, { sleep });
     assert.equal(link.buttons.filter((b) => b.name === 'lock').length, 2);
 
-    const second = await control();
+    const second = await rig();
     second.link.lockAfterPresses = 99;
-    await assert.rejects(second.remote.lock(UDID), /did not lock/);
+    await assert.rejects(lock(second.hands, { sleep: second.sleep }), /did not lock/);
 });
 
 test('unlock on a Home-button phone: Home, Home, "Use Passcode", then the keys where they are seen', async () => {
-    const { remote, link } = await control({ passcode: '1590' });
+    const { phone, hands, link, sleep } = await rig({ passcode: '1590' });
     const screens = {
         dark: await readFile(new URL('./fixtures/lock-screen/se3-dark.png', import.meta.url)),
         lock: await readFile(new URL('./fixtures/lock-screen/se3-lock.jpg', import.meta.url)),
@@ -340,177 +358,121 @@ test('unlock on a Home-button phone: Home, Home, "Use Passcode", then the keys w
         link.png = screens[screen];
         return result;
     };
-    await remote.unlock(UDID);
+    await unlock(phone.eyes, hands, { passcode: '1590', keypad: MADE_UP_KEYPAD, screen: phone.screen, sleep });
     assert.deepEqual(link.buttons.map((b) => b.name), ['home', 'home']);
     assert.equal(link.touches.length, 5, 'the "Use Passcode" tap + four digits, no swipe');
     const at = (frames: HidFrame[]) => ({ x: Math.round((downContact(frames[0]!).x / 65535) * 375), y: Math.round((downContact(frames[0]!).y / 65535) * 667) });
     const near = (point: { x: number; y: number }, x: number, y: number) => Math.hypot(point.x - x, point.y - y) <= 2;
     assert.ok(near(at(link.touches[0]!), 188, 391), 'the tap is on the "Use Passcode" line');
-    // The keys of 1, 5, 9, 0 as seen on the screenshot (not the control's made-up layout).
+    // The keys of 1, 5, 9, 0 as seen on the screenshot (not the made-up layout given to the skill).
     const expected = [[84, 244], [188, 332], [291, 420], [188, 508]];
     link.touches.slice(1).forEach((frames, index) => {
         assert.ok(near(at(frames), expected[index]![0]!, expected[index]![1]!), `digit ${index}: ${JSON.stringify(at(frames))}`);
         assert.equal(frames.filter((frame) => downContact(frame).down).every((frame) => Math.abs(downContact(frame).y - downContact(frames[0]!).y) < 700), true, 'a tap, not a swipe');
     });
-    assert.equal(await remote.isLocked(UDID), false);
+    assert.equal(await hands.isLocked(), false);
 });
 
 test('Home on a locked phone does not mark the front app as left; Home on an unlocked one does', async () => {
-    const { remote, link } = await control({ pids: [10] });
-    await remote.activateApp(UDID, 'com.apple.Preferences');
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningForeground);
+    const { phone, hands, link } = await rig({ pids: [10] });
+    await hands.activateApp('com.apple.Preferences');
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningForeground);
     link.locked = true;
-    await remote.hands.button('home');
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningForeground);
+    await hands.button('home');
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningForeground);
     link.locked = false;
-    await remote.hands.goHome();
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningBackground);
+    await hands.goHome();
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningBackground);
 });
 
 test('unlock does nothing on an unlocked phone and refuses a non-numeric passcode', async () => {
-    const { remote, link } = await control({ passcode: '12ab' });
-    await remote.unlock(UDID);
+    const { phone, hands, link } = await rig({ passcode: '12ab' });
+    // phone.unlock(): the skill with the entry's passcode.
+    await phone.unlock();
     assert.equal(link.buttons.length + link.touches.length + link.screenshots, 0);
     link.locked = true;
-    await assert.rejects(remote.unlock(UDID), /only digits/);
+    await assert.rejects(phone.unlock(), /only digits/);
     assert.equal(link.buttons.length + link.touches.length, 0);
 });
 
 // ---- screen ----
 
-test('screen info comes from the display info; screenshots are the helper PNG', async () => {
-    const { remote, link } = await control();
-    assert.deepEqual(await remote.getScreenInfo(UDID), { screenSize: { width: 375, height: 667 }, scale: 2 });
+test('the screen size comes from the display info, read once at open; the eyes return the helper PNG', async () => {
+    const { phone, link } = await rig();
+    assert.deepEqual(phone.screen, { screenSize: { width: 375, height: 667 }, scale: 2 });
+    assert.equal(phone.eyesKind, 'helper');
     const image = await png();
-    assert.deepEqual(await remote.captureScreen(UDID), image);
-    assert.deepEqual(await remote.getScreenshot(UDID), image);
-    assert.deepEqual(await remote.getLosslessScreenshot(UDID), image);
-    assert.equal(link.screenshots, 3);
+    assert.deepEqual(await phone.eyes.frame(), image);
+    assert.deepEqual(await phone.eyes.lossless(), image);
+    assert.equal(link.screenshots, 2);
     link.failScreenshots = true;
-    await assert.rejects(remote.captureScreen(UDID), (error: unknown) => error instanceof RemoteDeviceError && /DVT gone/.test(error.message));
+    await assert.rejects(phone.eyes.frame(), (error: unknown) => error instanceof RemoteDeviceError && /DVT gone/.test(error.message));
 });
 
-test('captureScreen and getLosslessScreenshot go through the eyes, which keep the last frame; getScreenshot does not', async () => {
-    const link = new FakeLink(await png());
+test('the eyes of an opened phone keep every image as the last frame', async () => {
     const recorded: string[] = [];
     const lastFrames = { record(udid: string) { recorded.push(udid); return Promise.resolve(); } } as unknown as LastFrameStore;
-    const remote = new CoreDeviceRemoteControl({ deviceUdid: UDID, link, devicectl: fakeDevicectl({ pids: [], calls: [] }), lastFrames });
-    await remote.captureScreen(UDID);
-    await remote.getLosslessScreenshot(UDID);
-    await remote.eyes.frame();
-    await remote.getScreenshot(UDID);
-    assert.equal(link.screenshots, 4);
-    assert.deepEqual(recorded, [UDID, UDID, UDID]);
-
-    const asked: string[] = [];
-    const eyes = { frame: async () => { asked.push('frame'); return Buffer.from('f'); }, lossless: async () => { asked.push('lossless'); return Buffer.from('l'); }, close: async () => undefined };
-    const injected = new CoreDeviceRemoteControl({ deviceUdid: UDID, link, devicectl: fakeDevicectl({ pids: [], calls: [] }), eyes });
-    await injected.captureScreen(UDID);
-    await injected.getLosslessScreenshot(UDID);
-    assert.deepEqual(asked, ['frame', 'lossless']);
-});
-
-test('the MJPEG stream sends JPEG parts in WDA format until aborted', async () => {
-    const link = new FakeLink(await png());
-    const remote = new CoreDeviceRemoteControl({ deviceUdid: UDID, link, devicectl: fakeDevicectl({ pids: [], calls: [] }), lastFrames: null, mjpegFps: 50 });
-    const abort = new AbortController();
-    const response = await remote.getMjpegStream(UDID, abort.signal);
-    assert.equal(response.headers.get('content-type'), 'multipart/x-mixed-replace; boundary=BoundaryString');
-    const reader = response.body!.getReader();
-    const parts: Buffer[] = [];
-    for (let i = 0; i < 3; i += 1) {
-        const { value, done } = await reader.read();
-        assert.equal(done, false);
-        parts.push(Buffer.from(value!));
-    }
-    for (const part of parts) {
-        const headerEnd = part.indexOf('\r\n\r\n');
-        const header = part.subarray(0, headerEnd).toString('latin1');
-        assert.match(header, /^--BoundaryString\r\nContent-type: image\/jpeg\r\nContent-Length: \d+$/);
-        const length = Number(/Content-Length: (\d+)/.exec(header)![1]);
-        const jpeg = part.subarray(headerEnd + 4, headerEnd + 4 + length);
-        assert.equal(jpeg[0], 0xff);
-        assert.equal(jpeg[1], 0xd8, 'a JPEG');
-        assert.equal((await sharp(jpeg).metadata()).width, 30);
-    }
-    abort.abort();
-    let done = false;
-    for (let i = 0; i < 3 && !done; i += 1) done = (await reader.read()).done;
-    assert.equal(done, true, 'the stream ends after abort');
-    const taken = link.screenshots;
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.equal(link.screenshots, taken, 'no more screenshots after abort');
-});
-
-test('the MJPEG stream throws at once when the first screenshot fails, and stops when the reader cancels', async () => {
-    const link = new FakeLink(await png());
-    link.failScreenshots = true;
-    const remote = new CoreDeviceRemoteControl({ deviceUdid: UDID, link, devicectl: fakeDevicectl({ pids: [], calls: [] }), lastFrames: null, mjpegFps: 50 });
-    await assert.rejects(remote.getMjpegStream(UDID), /DVT gone/);
-    link.failScreenshots = false;
-    const response = await remote.getMjpegStream(UDID);
-    const reader = response.body!.getReader();
-    await reader.read();
-    await reader.cancel();
-    const taken = link.screenshots;
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.ok(link.screenshots <= taken + 1);
+    const { phone, link } = await rig({ lastFrames });
+    await phone.eyes.frame();
+    await phone.eyes.lossless();
+    assert.equal(link.screenshots, 2);
+    assert.deepEqual(recorded, [UDID, UDID]);
 });
 
 // ---- apps (devicectl) ----
 
 test('launch relaunches from cold, activate brings to front, with the right devicectl arguments', async () => {
-    const { remote, ctl } = await control({ pids: [100] });
-    await remote.launchApp(UDID, 'com.apple.Preferences');
+    const { phone, hands, ctl } = await rig({ pids: [100] });
+    await hands.launchApp('com.apple.Preferences');
     assert.deepEqual(ctl.calls.at(-1), ['device', 'process', 'launch', '--device', UDID, '--terminate-existing', 'com.apple.Preferences']);
     assert.deepEqual(ctl.pids, [101], 'a fresh process');
-    await remote.activateApp(UDID, 'com.apple.Preferences');
+    await hands.activateApp('com.apple.Preferences');
     assert.deepEqual(ctl.calls.at(-1), ['device', 'process', 'launch', '--device', UDID, 'com.apple.Preferences']);
     assert.deepEqual(ctl.pids, [101], 'the same process');
 });
 
-test('appState: unknown when not installed, notRunning, foreground after this control opened it, background after Home', async () => {
-    const { remote, ctl } = await control({ pids: [] });
-    assert.equal(await remote.appState(UDID, 'com.example.missing'), AppState.unknown);
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.notRunning);
+test('appState: unknown when not installed, notRunning, foreground after these hands opened it, background after Home', async () => {
+    const { phone, hands, ctl } = await rig({ pids: [] });
+    assert.equal(await hands.appState('com.example.missing'), AppState.unknown);
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.notRunning);
     ctl.pids = [42];
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningBackground, 'running, not known to be in front');
-    await remote.activateApp(UDID, 'com.apple.Preferences');
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningForeground);
-    await remote.performAction(UDID, { type: 'home' });
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningBackground);
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningBackground, 'running, not known to be in front');
+    await hands.activateApp('com.apple.Preferences');
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningForeground);
+    await performAction(phone, { type: 'home' });
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningBackground);
     assert.deepEqual(ctl.calls.find((args) => args[2] === 'apps'), ['device', 'info', 'apps', '--device', UDID, '--include-default-apps', '--bundle-id', 'com.example.missing']);
     assert.deepEqual(ctl.calls.find((args) => args[2] === 'processes'), ['device', 'info', 'processes', '--device', UDID]);
 });
 
 test('terminateApp signals the app process (not its extensions) and reports whether it ran', async () => {
-    const { remote, ctl } = await control({ pids: [42] });
-    assert.equal(await remote.terminateApp(UDID, 'com.apple.Preferences'), true);
+    const { phone, hands, ctl } = await rig({ pids: [42] });
+    assert.equal(await hands.terminateApp('com.apple.Preferences'), true);
     const terminates = ctl.calls.filter((args) => args[2] === 'terminate');
     assert.deepEqual(terminates, [['device', 'process', 'terminate', '--device', UDID, '--pid', '42']]);
-    assert.equal(await remote.terminateApp(UDID, 'com.apple.Preferences'), false);
+    assert.equal(await hands.terminateApp('com.apple.Preferences'), false);
 });
 
 test('openUrl passes the URL to the app; http(s) without an app opens Safari, other schemes need one', async () => {
-    const { remote, ctl } = await control({ pids: [42] });
-    await remote.openUrl(UDID, 'App-prefs:General', { bundleId: 'com.apple.Preferences' });
+    const { phone, hands, ctl } = await rig({ pids: [42] });
+    await hands.openUrl('App-prefs:General', { bundleId: 'com.apple.Preferences' });
     assert.deepEqual(ctl.calls.at(-1), ['device', 'process', 'launch', '--device', UDID, '--payload-url', 'App-prefs:General', 'com.apple.Preferences']);
-    assert.equal(await remote.appState(UDID, 'com.apple.Preferences'), AppState.runningForeground);
-    await remote.openUrl(UDID, 'https://example.com/a');
+    assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningForeground);
+    await hands.openUrl('https://example.com/a');
     assert.deepEqual(ctl.calls.at(-1)!.slice(-3), ['--payload-url', 'https://example.com/a', 'com.apple.mobilesafari']);
-    await assert.rejects(remote.openUrl(UDID, 'snssdk1233://x'), /bundle id/);
+    await assert.rejects(hands.openUrl('snssdk1233://x'), /bundle id/);
 });
 
 test('openApp sessions: launch or activate, alive while the process runs, close terminates only when asked', async () => {
-    const { remote, ctl } = await control({ pids: [] });
-    const session = await remote.openApp(UDID, 'com.apple.Preferences', { launch: true });
+    const { phone, hands, ctl } = await rig({ pids: [] });
+    const session = await hands.openApp('com.apple.Preferences', { launch: true });
     assert.ok(ctl.calls.at(-1)!.includes('--terminate-existing'));
     assert.equal(await session.isAlive(), true);
     await session.close();
     assert.equal(ctl.pids.length, 0, 'launch: true terminates on close by default');
     assert.equal(await session.isAlive(), false);
 
-    const attached = await remote.openApp(UDID, 'com.apple.Preferences', { launch: false });
+    const attached = await hands.openApp('com.apple.Preferences', { launch: false });
     assert.ok(!ctl.calls.at(-1)!.includes('--terminate-existing'));
     await attached.close();
     assert.equal(ctl.pids.length, 1, 'launch: false leaves the app running');
@@ -529,9 +491,8 @@ test('pidsForApp matches the bundle executable across /var and /private/var, not
     assert.deepEqual(pidsForApp(processes, 'file:///private/var/containers/Bundle/Application/AB/TikTok.app'), [5]);
 });
 
-test('the control delegates to its hands: can, limits, perform, button, apps', async () => {
-    const { remote, link, ctl } = await control({ pids: [42] });
-    const hands = remote.hands;
+test('CoreDeviceHands: can, limits, perform, tap sequences, buttons, apps', async () => {
+    const { hands, link, ctl } = await rig({ pids: [42] });
     assert.ok(hands instanceof CoreDeviceHands);
     assert.deepEqual(hands.can, { buttons: true, lockState: true, unlock: true });
     assert.deepEqual(hands.limits, {});
@@ -565,20 +526,4 @@ test('the control delegates to its hands: can, limits, perform, button, apps', a
     assert.ok(link.buttons.at(-1)!.holdMs! < 300, 'the lock press is short');
     assert.equal(await hands.appState('com.apple.Preferences'), AppState.runningBackground);
     await assert.rejects(hands.launchApp('bad id; rm'), (error: unknown) => error instanceof RemoteDeviceError && /Not a bundle id/.test(error.message));
-});
-
-test('every method refuses another phone', async () => {
-    const { remote, link, ctl } = await control();
-    const other = '00008030-00096C380238802E';
-    assert.throws(() => remote.touch(other), /not configured for this device/);
-    await assert.rejects(remote.performAction(other, { type: 'home' }), /not configured/);
-    await assert.rejects(remote.captureScreen(other), /not configured/);
-    await assert.rejects(remote.getMjpegStream(other), /not configured/);
-    await assert.rejects(remote.isLocked(other), /not configured/);
-    await assert.rejects(remote.launchApp(other, 'com.apple.Preferences'), /not configured/);
-    await assert.rejects(remote.openApp(other, 'com.apple.Preferences', { launch: false }), /not configured/);
-    await assert.rejects(remote.typeText(other, 'hi'), /not configured/);
-    assert.equal(link.buttons.length + link.touches.length + link.screenshots + ctl.calls.length, 0);
-    remote.close();
-    assert.equal(link.closed, true);
 });

@@ -3,8 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { humanSwipe, humanTap, type HumanSwipe, type Point, type PointerAction, type SwipeOptions, type TapOptions } from '../devices/humanize.js';
-import type { Phone, PhoneTouch } from '../devices/phone.js';
-import { imageExtension } from '../devices/screen-capture.js';
+import { imageExtension, type Phone, type PhoneTouch } from '../devices/phone.js';
 import { findHandleMatch, pointFromWord, recognizeWords, type OcrWord } from './ocr.js';
 
 // TikTok can open on a full-screen launch ad ("Passer la pub") that turns

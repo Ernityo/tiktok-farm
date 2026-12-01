@@ -13,7 +13,7 @@ It runs locally as-is; authentication is optional on a loopback bind. Harden it 
 ## Documentation
 
 - [docs/getting-started.md](docs/getting-started.md) — install, configure, run, register a device
-- [docs/architecture.md](docs/architecture.md) — the three processes, data stores, task model, source map
+- [docs/architecture.md](docs/architecture.md) — the three processes, hands / eyes / brain (how a phone is driven), data stores, task model, source map
 - [docs/plugins.md](docs/plugins.md) — write a plugin: tasks, execution context, versioning, panels, routes
 - [docs/coordinates.md](docs/coordinates.md) — tap-layout profiles and how to add one
 - [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) — plugin trust and compatibility rules
@@ -21,7 +21,7 @@ It runs locally as-is; authentication is optional on a loopback bind. Harden it 
 
 ## Run the standalone application
 
-Requirements are Node 22+, PostgreSQL, Xcode, and a signed real-device WebDriverAgent. Everything talks to WebDriverAgent directly; Appium is not run (its installer only fetches WDA's source, see below).
+Requirements are Node 22+, PostgreSQL, Xcode, and a signed real-device WebDriverAgent. A phone is driven through WebDriverAgent directly (the default; Appium is not run, its installer only fetches WDA's source, see below). An iOS 27+ phone can instead be driven over the USB cable without WebDriverAgent (`"hands": "coredevice"` in `devices.json`) or with an ESP32 BLE mouse (`"hands": "ble"`, see [docs/ble-backend.md](docs/ble-backend.md)). The code above the phone is the same in the three cases: see "Hands, eyes, brain" in [docs/architecture.md](docs/architecture.md).
 
 ```sh
 npm install

@@ -18,8 +18,7 @@
 // phone.close() releases all of it and may be called twice.
 //
 // Every flow gets its phone here (or from phone-pool.ts, which calls this).
-// The old factory (phone-control-factory.ts, registry-remote.ts) has no
-// callers left in brain code; step 8 of docs/hands-eyes-brain-plan.md deletes it.
+// There is no other factory.
 
 import sharp from 'sharp';
 
@@ -29,11 +28,11 @@ import { coordinatesForProfile } from './coordinates.js';
 import { RestartingHidLink, type HidLinkHandle } from './coredevice/hid-link.js';
 import { DvtEyes } from './eyes/dvt-eyes.js';
 import { HelperEyes } from './eyes/helper-eyes.js';
-import { WdaEyes, type WdaEyesOptions } from './eyes/wda-eyes.js';
+import { wdaFrameSources, WdaEyes, type WdaEyesOptions } from './eyes/wda-eyes.js';
 import { withLastFrame } from './eyes/with-last-frame.js';
 import { CoreDeviceHands, type TouchSampling } from './hands/coredevice-hands.js';
 import { WdaHands } from './hands/wda-hands.js';
-import type { LastFrameStore } from './last-frame.js';
+import type { LastFrameStore } from './eyes/last-frame.js';
 import { RemoteDeviceError, type Eyes, type Hands, type Phone, type PhoneBackend, type PhoneEyesKind, type ScreenInfo } from './phone.js';
 import { controlBackendOf, eyesOf, loadRegisteredDevices, type RegisteredDevice } from './registry.js';
 import { typeText } from './skills/typing.js';
@@ -47,7 +46,7 @@ export interface OpenPhoneOptions {
     env?: NodeJS.ProcessEnv;
     /** The passcode for `phone.unlock()`. Default: the entry's `passcode`, then env IOS_PASSCODE. */
     passcode?: string;
-    /** Where the eyes keep the last frame (last-frame.ts). null: nowhere. Default: the shared store. */
+    /** Where the eyes keep the last frame (eyes/last-frame.ts). null: nowhere. Default: the shared store. */
     lastFrames?: LastFrameStore | null;
     /** WDA phones only. */
     wda?: {
@@ -161,7 +160,7 @@ export async function openWdaPhone(device: RegisteredDevice, options: OpenPhoneO
         ? new DvtEyes({ udid, ...dvtSettings })
         : new WdaEyes({
             udid,
-            sources: { getStreamFrame: (_udid, timeoutMs) => client.streamFrame(timeoutMs), getScreenshot: () => client.screenshot() },
+            sources: wdaFrameSources(client),
             dvt: wda.dvt,
             live: fetchImpl === fetch,
         }), udid, options.lastFrames);

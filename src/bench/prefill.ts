@@ -16,7 +16,7 @@ import { captionText, frameAutoSkip, SHOP_POST } from '../agent/plan.js';
 import type { AppContext } from '../agent/session.js';
 import { readWholeScreen } from '../agent/verification.js';
 import { coordinatesForProfile } from '../devices/coordinates.js';
-import { keyboardReferences, readKeyboardScreenshot } from '../devices/screen-keyboard.js';
+import { keyboardReferences, readKeyboardScreenshot } from '../devices/skills/screen-keyboard.js';
 import { FACEBOOK_COMMENT_SHEET } from '../facebook/comment.js';
 import { detectReelsControls, detectTranslatedCaption } from '../facebook/reels-controls.js';
 import { readReelProgress } from '../facebook/reels-progress.js';

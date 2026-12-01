@@ -1,6 +1,8 @@
 # Hands / eyes / brain plan
 
-Written 2026-12-01. Status: steps 0, 1, 2, 4, 5, 5b and 7 done and checked on the three phones; step 6 done in code (a refactor, no hardware check). Step 3 is skipped for now and done later. Next: step 8.
+Written 2026-12-01. Status: steps 0, 1, 2, 4, 5, 5b and 7 done and checked on the three phones; steps 6 and 8 done in code (refactors, no hardware check). Step 3 is skipped for now and done later. Next: step 3 or step 9.
+
+The structure as it is now is described in `docs/architecture.md`, "Hands, eyes, brain".
 
 ## Goal
 
@@ -161,6 +163,7 @@ closed after a run.
 8. **Delete and document.** Remove `PhoneControl`, the old `RemoteControl`, `getMjpegStream`
    outside the WDA wizard, the CoreDevice fake MJPEG stream, the env knobs and the re-exports.
    Rewrite the capture and control sections of `docs/architecture.md`.
+   **Done** (see "Step 8 notes").
 9. **Comparison report.** Same `bench:e2e` scenario and the same latency measurement on the three
    phones, in one table: frame time, gesture timing against plan, typing speed, touch tells
    (contact size, cadence), setup effort, failures. This is the input for choosing a backend.
@@ -676,3 +679,166 @@ Settings). If the bench should start from a locked phone, it has to unlock befor
 - The four scripts could let the app session set the stream (`stream: 'app'`, the default) like the agent
   session does. That changes what their detectors read (JPEG frames instead of PNG), so it needs a run in the
   real apps first.
+
+## Step 8 notes
+
+Built (2026-12-01). The old control classes and their factory are gone. No request to a phone changed.
+No hardware check (a refactor covered by tests).
+
+### Deleted
+
+- `src/devices/phone-control.ts` (`PhoneControl`), `src/devices/phone-control-factory.ts` (`phoneControlFor`,
+  `phoneControlForDevice`, `bleControlForDevice`, `backendOfDevice`, `coreDeviceLeases`),
+  `src/devices/registry-remote.ts` (`RegistryRemoteControl`, `RegistryWdaRemoteControl`).
+- `src/devices/wda-remote.ts`: `WdaRemoteControl`, the old `RemoteControl` interface, `WdaEyesKind`, and its
+  re-exports of `phone.ts` and `gestures.ts`.
+- `src/devices/coredevice/coredevice-remote.ts`: `CoreDeviceRemoteControl` and the fake MJPEG stream it built
+  from helper screenshots. `src/devices/ble/ble-remote.ts`: `BleRemoteControl`.
+- `getMjpegStream` everywhere. The one reader of WDA's raw MJPEG stream is the registration wizard, through
+  `WdaClient.mjpegStream()`.
+- `openAppSession` in the WDA app session file. Callers use `hands.openApp`.
+- `src/devices/screen-capture.ts`. `imageExtension` and `imageMimeType` are in `phone.ts` (9 importers updated).
+- The `captureSource` option and getter (they were on `WdaRemoteControl`), and the two copies made when
+  devices.json is loaded: `eyes` into `captureSource`, and `hands` into `controlBackend`. Code reads `eyesOf`
+  and `controlBackendOf` (`wda/target-device.ts` did not; it does now).
+- The `parseTsv` re-export in `src/tiktok/ocr.ts`.
+- `IOS_PASSCODE_<UDID>`: no longer read anywhere (`passcodeEnvironmentKey` is gone from `secrets.ts`). The
+  passcode is the entry's `passcode`, else `IOS_PASSCODE`, the same in `passcodeForDevice` (task scripts) and
+  `passcodeFor` (`openPhone`). The user's `.env` has no such variable.
+
+### What the WDA-only tools use now
+
+There is no second control class. The tools use `WdaClient` (`src/devices/wda/wda-client.ts`) and, where they
+need them, `WdaHands` and `WdaEyes` built on it.
+
+- `src/devices/registration.ts`: `client.screenInfo()`, `hands.openApp`, `client.mjpegStream()` (its video
+  check), `hands.perform` for the two taps, `eyes.frame()`. It does not use `openPhone`: the phone is not in
+  devices.json yet. The passcode and keypad it gave the old control were never used there and are not passed.
+- `src/agent/frame-check.ts`: `client.screenInfo()`, `client.screenshot()`, `client.streamFrame()`, and the
+  settings through `client.withSession`. Its URLs come from `wdaUrlsFor` (the same order as its own lines had).
+- `wda-service`, `verify-wda.ts`, `wda:prepare`: unchanged; they never used the control class.
+- `wdaFrameSources(client)` in `eyes/wda-eyes.ts` is the one place that ties `WdaEyes` to a `WdaClient`
+  (`openPhone` and the wizard use it).
+
+### Moved
+
+| From | To |
+| --- | --- |
+| `src/devices/wda-app-session.ts` | `src/devices/apps/wda-app-session.ts` |
+| `src/devices/typing.ts` (the typing engine) | `src/devices/skills/typing-engine.ts` |
+| `src/devices/screen-keyboard.ts` | `src/devices/skills/screen-keyboard.ts` |
+| `src/devices/last-frame.ts` | `src/devices/eyes/last-frame.ts` |
+
+The engine is `typing-engine.ts` because `skills/typing.ts` is already the skill (`typeText`).
+
+Not moved, and why:
+
+- `helper/` (one helper process): that is step 3.
+- `ble/` into `hands/ble/`: `ble-hands.ts` sits next to the planner, the tracker, the serial link and six
+  `ble:*` tools with npm scripts and docs that name the paths. A move would only change paths.
+- `coredevice/` (`hid-link.ts`, `hid_helper.py`, `lock-screen-helper.ts`) and `dvt/`, `dvt-capture.ts`: step 3
+  rewrites them.
+- `wda-service*.ts`, `verify-wda.ts`, `registration.ts`, `connection-manager.ts` into `wda/`: `package.json`
+  scripts, the brain-imports exceptions and docs name these paths, and nothing gets simpler.
+- `keyboards/` and `keyboard-calibrate.ts` stay in `src/devices/` (an npm script and the docs name them).
+
+### Kept, and why
+
+- `controlBackend` and `captureSource` in devices.json: still read, as the old names of `hands` and `eyes`
+  (`controlBackendOf`, `eyesOf`). The API still accepts `controlBackend`. The user's file uses it.
+- `ControlBackend` (type) in `registry.ts`: the type of the `hands` field; the same values as `PhoneBackend`.
+  The connection status and the dashboard still have a `controlBackend` field (their own API).
+- `export type { OcrWord }` in `src/tiktok/ocr.ts`: it is the type of what that file's `recognizeWords`
+  returns, and 16 files import it from there.
+- `PhoneTouch` (`{ udid, perform }`): the flows' tap and swipe helpers still take it.
+- `require-wda.ts` (`requireWdaBackend`, `UnsupportedControlBackendError`): `frame-check` and the TikTok post
+  use it.
+- `passcodeKeypad` in the coordinate profiles: the unlock skill compares it with the keys it sees.
+- `HelperEyes`: until step 3.
+- `AGENT_FRAME_QUALITY` is still read twice (`openPhone` to set it, the session for the trace label).
+
+### Breaking changes of the package's exports (`src/index.ts`)
+
+Removed, with what replaces each:
+
+| Removed | Use instead |
+| --- | --- |
+| `WdaRemoteControl` | `openPhone(device)` / `openPhoneByUdid(udid)` → `Phone`. WDA-only code: `WdaClient`, `WdaHands` |
+| `RemoteControl` (interface) | `PhoneRemote` (`phone-pool.ts`), or `Phone` |
+| `PhoneControl` (interface) | `Phone`, `Eyes`, `Hands` |
+| `phoneControlFor`, `phoneControlForDevice`, `PhoneControlOptions`, `WdaControlOptions` | `openPhone`, `openPhoneByUdid`, `OpenPhoneOptions` |
+| `bleControlForDevice` | `openBlePhone` |
+| `backendOfDevice` | `controlBackendOf` / `handsOf` (now exported) |
+| `coreDeviceLeases` | `coreDevicePhoneLeases` |
+| `openAppSession(remote, udid, bundleId, options)` | `phone.hands.openApp(bundleId, options)` |
+| `WdaEyesKind` | `EyesKind` (now exported) |
+| `getMjpegStream` on any object | none for brain code. WDA only: `WdaClient.mjpegStream()` |
+| the `captureSource` constructor option and getter | the `eyes` field of the devices.json entry; `phone.eyesKind` |
+
+Changed without a new name: `ControlBackend` is now exported from `registry.ts` (same values). The exports
+of the old `wda-remote.ts` that were only passed on (`AppState`, `RemoteDeviceError`, `RemoteAction`,
+`ScreenInfo`, `PhoneTouch`, `planTouchGesture`, `validateAction`, ...) are still exported, from `phone.ts`
+and `gestures.ts`.
+
+New in the exports: everything in `phone.ts` (`Phone`, `Eyes`, `Hands`, `PhoneBackend`, `PhoneEyesKind`,
+`imageExtension`, ...), `gestures.ts`, the skills (`typeText`, `unlock`, `lock`, `performAction`), `WdaHands`,
+`CoreDeviceHands`, `BleHands`, `BleRemoteError`, `WdaClient`, `wdaFrameSources`, `controlBackendOf`,
+`handsOf`, `eyesOf`.
+
+Other changes someone outside may see:
+
+- `IOS_PASSCODE_<UDID>` is not read any more (see above).
+- A loaded devices.json entry with `hands` no longer has `controlBackend` set in memory, and one with `eyes`
+  no longer has `captureSource`. `GET /api/devices` returns the entry as the file has it.
+- The plugin interfaces in `src/plugin.ts` did not change in this step.
+
+### Small differences from before
+
+- The registration wizard closes the eyes it built at the end of its check (this stops the DVT screenshot
+  helper a lossless image may have started on the Mac). The old control was never closed there. The requests
+  to WDA are the same, in the same order.
+- `wda:prepare` and `wda:start` now read `hands` themselves, so an entry with `"hands": "ble"` is refused
+  without going through the registry's copy.
+
+### Tests
+
+818 before, 805 after: 14 removed, 1 added. All other tests of the old classes were rewritten onto `Phone`,
+hands, eyes or `test/fake-phone.ts` and still test the same behaviour.
+
+| File | Before | After | What happened |
+| --- | --- | --- | --- |
+| `coredevice-remote.test.ts` → `coredevice-hands.test.ts` | 25 | 22 | On a `Phone` from `openCoreDevicePhone`. Removed 3: two tests of the fake MJPEG stream (behaviour deleted), "every method refuses another phone" (the udid argument is gone; a `Phone` is one phone). |
+| `ble-remote.test.ts` → `ble-hands.test.ts` | 16 | 16 | On a `Phone` from `openBlePhone`. Removed 1: "RegistryRemoteControl: WDA phones go to..." (class deleted; the same routing is tested on `PhonePool` in `brain-phone.test.ts`). Added here: the app sessions test from `ble-phone-control.test.ts`. |
+| `ble-phone-control.test.ts` | 4 | 0 | 1 moved (above). Removed 3: "unregistered phone keeps the WDA path" (behaviour deleted in step 7; the refusal is tested in `open-phone.test.ts` and `brain-phone.test.ts`), "no unlock attempt" (the control's log-only unlock is deleted; `open-phone.test.ts` tests that `phone.unlock()` and `lock()` say so, `brain-phone.test.ts` that the session asks `can.unlock`), "the default factory reads the BLE fields" (factory deleted; same test on `openPhone` in `open-phone.test.ts`). |
+| `control-backend-wiring.test.ts` | 7 | 4 | Removed 3 tests of the old factory and registry: which control per backend, the shared CoreDevice lease, WDA-only verification. `open-phone.test.ts` and `brain-phone.test.ts` test the same on `openPhone` and `PhonePool`. One part is deleted behaviour: "a new passcode builds a new control" (the passcode is in the `Phone` now, the helper is shared). The 4 kept tests now also cover `hands` in `requireWdaBackend` and the WDA build commands. |
+| `remote-cache.test.ts` → `phone-pool.test.ts` | 2 | 2 | The same two cases on `PhonePool` with a real devices.json. |
+| `phone-touch.test.ts` | 5 | 4 | On `WdaHands`. Removed 1: "touch() only hands out the device the remote control is for" (udid argument gone). |
+| `hands.test.ts` | 6 | 5 | BLE tests on `BleHands`. Removed 1: "WdaRemoteControl is a thin wrapper" (class deleted). |
+| `wda-app-session.test.ts` | 19 | 17 | On `WdaClient` and `WdaHands`. Removed 2: "app commands only target the configured phone" (udid argument gone), "getScreenInfo caches" (the control's cache is deleted; `open-phone.test.ts` tests that the screen is read once). |
+| `mjpeg-stream.test.ts` | 4 | 4 | On `WdaClient` (`mjpegStream`, `streamFrame`). |
+| `eyes.test.ts` | 13 | 13 | `WdaEyes` on a `WdaClient`; the two `WdaRemoteControl` tests are on `openWdaPhone` (also the old `captureSource` name). |
+| `eyes-check.test.ts`, `last-frame-routes.test.ts` | 7, 5 | 7, 5 | One test each moved to `HelperEyes` and to `phoneRemote(new PhonePool(...))`. |
+| `brain-imports.test.ts` | 3 | 4 | Added: the old classes, files, `getMjpegStream` and the env knobs are gone from `src`; `captureSource` only in `registry.ts` and `types.ts`; `mjpegStream(` only in the WDA client and the wizard. |
+
+`test/brain-imports.test.ts` is tighter: `screen-capture.ts` and `screen-keyboard.ts` left the allowed list
+(the first is gone, the second is in `skills/`), `last-frame.ts` is `eyes/last-frame.ts`, the
+`agent/frame-check.ts` exception names `wda/wda-client.ts` instead of `wda-remote.ts`, and that file is no
+longer skipped by the "never tests which backend class" test.
+
+### Left over on purpose (grep)
+
+- `controlBackend`: the old field name (registry, API, tests of the alias), the connection status field, and
+  the bench's `controlBackend` option.
+- `captureSource`: `registry.ts` and `types.ts` (the alias), tests of the alias.
+- `RemoteControl`, `PhoneControl`, `phoneControlFor`, `getMjpegStream`: only in the guard test, in this
+  plan's notes, in "Breaking change" parts of `docs/plugins.md`, and in history docs (each has a note at the top).
+- `BleRemoteError`, `RemoteAction`, `RemoteDeviceError`, `PhoneRemote`: current names, not the old classes.
+
+### For step 3 and step 9
+
+- Step 3 can delete `HelperEyes` and `dvt-capture.ts` once one helper serves touches and screenshots, and
+  then move `coredevice/` to `helper/`.
+- `PhoneTouch` could become `Pick<Hands, 'perform'>`.
+- The four scripts could let the app session set the stream (see "For step 8" above); that needs a run in the
+  real apps first.
+

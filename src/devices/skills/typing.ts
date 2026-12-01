@@ -1,8 +1,8 @@
 // The typing skill: types a text on the on-screen keyboard like a person, on
 // any phone. Brain code built on eyes and hands: the keyboard is read off
 // lossless screenshots and matched against reference keyboards
-// (../screen-keyboard.ts), then every key is tapped with a human rhythm
-// (../typing.ts). One that matches no reference throws before anything is
+// (screen-keyboard.ts), then every key is tapped with a human rhythm
+// (typing-engine.ts). One that matches no reference throws before anything is
 // typed on it.
 //
 // What differs between phones goes through Hands only:
@@ -14,10 +14,10 @@
 import { validatePoint } from '../gestures.js';
 import type { Point } from '../humanize.js';
 import { RemoteDeviceError, type Eyes, type Hands, type ScreenInfo } from '../phone.js';
-import { ScreenKeyboard } from '../screen-keyboard.js';
-import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
+import { ScreenKeyboard } from './screen-keyboard.js';
+import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing-engine.js';
 
-export { MAX_TYPING_LENGTH, type TypingReport } from '../typing.js';
+export { MAX_TYPING_LENGTH, type TypingReport } from './typing-engine.js';
 
 export interface TypeTextOptions {
     /** The phone's screen: points and the points → pixels scale. */
