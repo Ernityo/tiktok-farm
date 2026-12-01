@@ -23,8 +23,8 @@ export interface RegisteredDevice extends DeviceIdentity {
     passcode?: string;
     coordinates?: Record<string, { x: number; y: number }>;
     disabled?: boolean;
-    /** 'wda' (default) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch, no WDA). */
-    controlBackend?: 'wda' | 'ble';
+    /** 'wda' (default), 'coredevice' (USB HID, iOS 27+) or 'ble' (ESP32 BLE HID mouse + AssistiveTouch); the last two have no WDA. */
+    controlBackend?: 'wda' | 'coredevice' | 'ble';
     /** BLE phones: the ESP32 serial port on the Mac. */
     bleSerialPort?: string;
     /** BLE phones: pointer calibration (npm run ble:calibrate). */

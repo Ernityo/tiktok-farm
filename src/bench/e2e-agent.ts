@@ -1,7 +1,7 @@
 // The farm's normal agent session (src/agent/session.ts + loop.ts, as
 // `npm run agent:scroll` wires them in src/agent/runner.ts), pointed at
 // Farm Bench. Kept apart from e2e.ts so the orchestration can be tested with
-// a fake session and this file (which needs WDA) is only loaded for real runs.
+// a fake session and this file (which needs the phone) is only loaded for real runs.
 
 import { AGENT_ADAPTERS } from '../agent/adapters.js';
 import { runSession } from '../agent/loop.js';
@@ -19,7 +19,7 @@ const MINUTES = 15;
 
 const ENV_BY_APP = { tiktok: 'TIKTOK_BUNDLE_ID', instagram: 'INSTAGRAM_BUNDLE_ID', facebook: 'FACEBOOK_BUNDLE_ID' } as const;
 
-/** What a dry-run test swaps in (BenchSessionOptions.connect: a fake Farm Bench instead of WDA). */
+/** What a dry-run test swaps in (BenchSessionOptions.connect: a fake Farm Bench instead of the phone). */
 export interface FarmSessionOverrides {
     connect?: BenchSessionOptions['connect'];
 }
@@ -51,6 +51,8 @@ async function runFarmSessionWith(params: Parameters<AgentRunner>[0], overrides:
         source: 'bench',
         bench: {
             logDirectory: params.logDirectory, wrapContext: params.wrapContext, exactPlan: params.exactPlan,
+            ...(params.controlBackend ? { controlBackend: params.controlBackend } : {}),
+            ...(params.coordinateProfile ? { coordinateProfile: params.coordinateProfile } : {}),
             ...(overrides.connect ? { connect: overrides.connect } : {}),
         },
     });

@@ -7,8 +7,9 @@ import test from 'node:test';
 import sharp from 'sharp';
 
 import {
-    buildScenario, formatCommand, launchReplayCommand, listDocumentsCommand, planScenario, pullNewestResults,
-    pullResultsCommand, pushScenarioCommand, resultFilesFromListing, inheritFeedSwipes, type DevicectlCommand, type Scenario, type ScenarioScreen,
+    buildScenario, formatCommand, launchReplayCommand, listDocumentsCommand, planScenario, productTypeFromListing, pullNewestResults,
+    pullResultsCommand, pushScenarioCommand, resolveScenarioDevice, resultFilesFromListing, inheritFeedSwipes,
+    type DevicectlCommand, type Scenario, type ScenarioScreen,
 } from '../src/bench/scenario.js';
 import { feedOrder, feedRole, separateSameReel, type FeedScreen } from '../src/bench/feed-order.js';
 import { saveManifest, type BenchManifest, type BenchScreen } from '../src/bench/screens.js';
@@ -221,6 +222,35 @@ test('feed order: liked versions stay off the order, few breaks are spread out, 
     assert.deepEqual(feedOrder([{ id: 'ad', screen: 'ad' }, { id: 'shop', screen: 'shop-promo' }]).order.length, 2);
     assert.equal(feedRole({ id: 'x', screen: 'feed', decision: 'skip-shop' }), 'break');
     assert.throws(() => planScenario(manifest(entry('tiktok-p', { screen: 'own-profile' })), { order: 'feed', now }), /No screen to swipe to/);
+});
+
+test('a scenario holds one phone\'s screens: the SE3 gets its own size, the XR stays the default', async () => {
+    const se = (id: string, overrides: Partial<BenchScreen> = {}) => entry(id, {
+        device: 'iphone-se3', size: { width: 750, height: 1334 }, controls: { like: { box: [324, 295, 40, 40], on: false } }, ...overrides,
+    });
+    const screens = manifest(entry('tiktok-xr'), se('tiktok-se-1', { verified: undefined }), se('tiktok-se-2', { verified: undefined, screen: 'ad', expect: { isAd: true, decision: 'skip-ad' } }), se('tiktok-se-3'));
+    const xr = planScenario(screens, { now });
+    assert.deepEqual(xr.scenario.order, ['tiktok-xr']);
+    assert.ok(xr.skipped.includes('tiktok-se-3: made on iphone-se3, not iphone-xr'));
+
+    const confirmed = planScenario(screens, { device: 'iphone-se3', now });
+    assert.deepEqual(confirmed.scenario.order, ['tiktok-se-3']);
+    assert.deepEqual(confirmed.scenario.device, { model: 'iphone-se3', width: 375, height: 667, scale: 2 });
+
+    const dry = planScenario(screens, { device: 'iphone-se3', allowUnverified: true, order: 'feed', seed: 1, now });
+    assert.equal(dry.scenario.verifiedOnly, false);
+    assert.deepEqual([...dry.scenario.order].sort(), ['tiktok-se-1', 'tiktok-se-2', 'tiktok-se-3']);
+    assert.ok(!dry.scenario.order.includes('tiktok-xr'));
+
+    // --device, else the phone's product type, else the XR.
+    const details = (productType: string) => async () => ({ stdout: JSON.stringify({ result: { hardwareProperties: { productType } } }) });
+    assert.equal(productTypeFromListing({ result: { hardwareProperties: { productType: 'iPhone14,6' } } }), 'iPhone14,6');
+    assert.equal(await resolveScenarioDevice(undefined, 'u', details('iPhone14,6')), 'iphone-se3');
+    assert.equal(await resolveScenarioDevice(undefined, 'u', details('iPhone11,8')), 'iphone-xr');
+    assert.equal(await resolveScenarioDevice(undefined, 'u', async () => { throw new Error('no phone'); }), 'iphone-xr');
+    assert.equal(await resolveScenarioDevice(undefined, undefined), 'iphone-xr');
+    assert.equal(await resolveScenarioDevice('iphone-se3', undefined), 'iphone-se3');
+    await assert.rejects(resolveScenarioDevice('pixel', undefined), /--device must be one of/);
 });
 
 test('feed order: a profile or comment sheet linking back to its video keeps that video in the order', () => {

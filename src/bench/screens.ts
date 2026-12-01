@@ -2,9 +2,10 @@
 // with labels a person confirmed in the dashboard. One manifest file lists
 // them all; the images sit next to it, one folder per app.
 //
-// Boxes are in points (the iPhone XR is 414 × 896 points, 2 pixels a point),
-// like every tap in the farm. Images that aren't the XR's own 828 × 1792
-// pixels are kept for the offline tests but marked `offlineOnly`, because the
+// Boxes are in points (the iPhone XR is 414 × 896 points, the SE 2nd/3rd gen
+// 375 × 667, both 2 pixels a point), like every tap in the farm. Each entry
+// names the phone it was taken on (`device`). Images that aren't that phone's
+// own size in pixels are kept for the offline tests but marked `offlineOnly`, because the
 // Farm Bench app can't show them 1:1 on the phone. A phone-size image may be
 // marked `offlineOnly` by hand too ("Computer test only" on the dashboard),
 // e.g. an old fixture that was blacked out except a small area.
@@ -22,11 +23,26 @@ export const MANIFEST_VERSION = 1;
 export const BENCH_APPS = ['tiktok', 'instagram', 'facebook'] as const;
 export type BenchApp = (typeof BENCH_APPS)[number];
 
-/** Phones the screens come from: screen size in points and pixels per point. */
+/**
+ * Phones the screens come from: screen size in points, pixels per point, and the
+ * farm's coordinate profile (src/devices/coordinates.ts) for that layout. A scenario
+ * holds the screens of one phone only, and bench:e2e drives the farm with its profile.
+ */
 export const BENCH_DEVICES = {
-    'iphone-xr': { label: 'iPhone XR', width: 414, height: 896, scale: 2 },
+    'iphone-xr': { label: 'iPhone XR', width: 414, height: 896, scale: 2, coordinateProfile: 'iphonexr' },
+    'iphone-se3': { label: 'iPhone SE (2nd/3rd gen)', width: 375, height: 667, scale: 2, coordinateProfile: 'iphonese3' },
 } as const;
 export type BenchDevice = keyof typeof BENCH_DEVICES;
+export const DEFAULT_BENCH_DEVICE: BenchDevice = 'iphone-xr';
+
+export function isBenchDevice(value: string): value is BenchDevice {
+    return Object.hasOwn(BENCH_DEVICES, value);
+}
+
+/** The bench device whose screens match a coordinate profile (e.g. iphonese3 → iphone-se3); undefined when none does. */
+export function benchDeviceForProfile(profile: string | undefined): BenchDevice | undefined {
+    return (Object.keys(BENCH_DEVICES) as BenchDevice[]).find((device) => BENCH_DEVICES[device].coordinateProfile === profile);
+}
 
 /** What the farm should do on a screen (`expect.decision`). Absent: the model decides. */
 export const BENCH_DECISIONS = ['watch', 'skip-ad', 'skip-shop', 'skip-card', 'skip-foreign', 'tap-past'] as const;

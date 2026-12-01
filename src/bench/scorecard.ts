@@ -13,7 +13,7 @@ import { curvature, peakSpeed, radiusSet, radiusVariation, speed, type FingerRef
 import { matchFarmTouches, type TouchMatch, type TouchRequest } from './touch-match.js';
 import { actionOutcomes, type ActionOutcome, type FarmActions, type ScriptedRunPlan } from './action-plan.js';
 
-export const BACKENDS = ['wda', 'ble'] as const;
+export const BACKENDS = ['wda', 'ble', 'coredevice'] as const;
 export type Backend = (typeof BACKENDS)[number];
 
 export type CheckStatus = 'pass' | 'fail' | 'known' | 'info' | 'n/a';
@@ -105,6 +105,10 @@ export const BENCH_THRESHOLDS: Record<Backend, BenchThresholds> = {
     wda: { ...COMMON, expectedFail: [...LOW_LEVEL_TELLS, 'accessibility-reads'] },
     // A BLE finger has no excuse.
     ble: { ...COMMON, expectedFail: [] },
+    // CoreDevice HID (iOS 27, no WDA): no thresholds or known fails of its own
+    // yet, so it is held to the same strict set as BLE. Its first runs show
+    // what it really fails (docs/ios27-coredevice-control-plan.md, step 5).
+    coredevice: { ...COMMON, expectedFail: [] },
 };
 
 // ---------------------------------------------------------------------------

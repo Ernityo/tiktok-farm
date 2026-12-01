@@ -15,10 +15,16 @@ test('RegistryWdaRemoteControl caches a client per device and forget() rebuilds 
 
     await write('1111');
     const { RegistryWdaRemoteControl } = await import('../src/devices/registry-remote.js');
+    const { WdaRemoteControl } = await import('../src/devices/wda-remote.js');
     // Never reach a real wda-service from tests.
     const remote = new RegistryWdaRemoteControl({ verify: async () => {} });
+    const wda = async (udid: string) => {
+        const control = await remote.control(udid);
+        assert.ok(control instanceof WdaRemoteControl, 'a phone without controlBackend is on WDA');
+        return control;
+    };
 
-    const first = await remote.control('u1');
+    const first = await wda('u1');
     assert.equal(await remote.control('u1'), first, 'same instance while cached');
     assert.equal(first.passcode, '1111');
 
@@ -26,7 +32,7 @@ test('RegistryWdaRemoteControl caches a client per device and forget() rebuilds 
     assert.equal(await remote.control('u1'), first, 'still the stale instance until forgotten');
 
     remote.forget('u1');
-    const rebuilt = await remote.control('u1');
+    const rebuilt = await wda('u1');
     assert.notEqual(rebuilt, first, 'rebuilt after forget()');
     assert.equal(rebuilt.passcode, '2222', 'picks up the new passcode');
 });

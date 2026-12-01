@@ -15,6 +15,7 @@ by the tests (`npm test`) and by the Farm Bench app's replay mode.
 
 Boxes are in **points**, measured from the top-left corner of the screen, like every tap in the
 farm. The iPhone XR is 414 × 896 points. Its screenshots are 828 × 1792 pixels: 2 pixels per point.
+The iPhone SE (2nd/3rd gen, device `iphone-se3`) is 375 × 667 points, 750 × 1334 pixels.
 To turn a pixel position on the image into points, divide it by 2.
 
 ## One screen in the manifest
@@ -52,7 +53,7 @@ To turn a pixel position on the image into points, divide it by 2.
 |---|---|
 | `id` | A unique name for the screen. |
 | `app` | Which app the screenshot is from. |
-| `device` | The phone it was taken on. Only `iphone-xr` for now. |
+| `device` | The phone it was taken on: `iphone-xr` or `iphone-se3` (`BENCH_DEVICES` in `src/bench/screens.ts`). A scenario only uses one phone's screens. |
 | `screen` | What kind of screen it is. Names in use: `feed` (a normal video), `ad`, `live-preview`, `shop-promo`, `follow-card`, `suggestion-card`, `comment-sheet`, `keyboard`, `ads-choice`, `own-profile`, `creator-profile`, `home-feed`, `ad-browser`, `other`. A new kind of screen just gets a new name. |
 | `image` | The image file, relative to `test/bench-screens/`. |
 | `size` | The image's real size in pixels. The checks make sure it matches the file. |
@@ -94,7 +95,7 @@ The manifest is checked every time it is read or saved (and by `npm test`). The 
 - two screens with the same `id`;
 - an image that is missing, unreadable, outside the app's folder, or not the size the manifest says;
 - an image that is not 828 × 1792 without `offlineOnly` (a phone-size image may have it or not);
-- a box that is not fully inside the 414 × 896 point screen;
+- a box that is not fully inside the phone's point screen (414 × 896 on the XR, 375 × 667 on the SE);
 - a `next` link to a screen that isn't in the manifest, or from an action that is neither a control
   of the screen nor a gesture;
 - any field with the wrong type or an unknown name.

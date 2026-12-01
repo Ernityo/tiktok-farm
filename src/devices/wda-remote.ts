@@ -3,9 +3,11 @@ import { existsSync } from 'node:fs';
 import { coordinatesForProfile } from './coordinates.js';
 import { defaultPymobiledevice3Python } from './dvt-capture.js';
 import { humanSwipe, humanTap, pathFromActions, type PointerAction, type Random } from './humanize.js';
+import type { AppSession, AppSessionOptions, PhoneControl } from './phone-control.js';
 import { ScreenCapture, type DvtOption, type ScreenCaptureSource } from './screen-capture.js';
 import { ScreenKeyboard } from './screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from './typing.js';
+import { openAppSession } from './wda-app-session.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 // IOHID consumer page / Power usage: the side (lock) button.
@@ -134,8 +136,8 @@ export type AppState = typeof AppState[keyof typeof AppState];
 
 /**
  * A phone's touch screen as automation sees it: `perform` plays one
- * finger's pointer actions on the device straight through WDA.
- * Get one from WdaRemoteControl.touch(udid).
+ * finger's pointer actions on the device (WDA: straight through its
+ * coordinate route). Get one from PhoneControl.touch(udid).
  */
 export interface PhoneTouch {
     readonly udid: string;
@@ -190,7 +192,7 @@ function resolveDvtOption(
     return usingDefaultFetch && existsSync(defaultPymobiledevice3Python()) ? {} : undefined;
 }
 
-export class WdaRemoteControl {
+export class WdaRemoteControl implements PhoneControl {
     readonly wdaUrl: string;
     readonly mjpegUrl: string;
     readonly deviceUdid: string | undefined;
@@ -383,46 +385,12 @@ export class WdaRemoteControl {
 
     async unlock(udid: string): Promise<void> {
         this.assertTarget(udid);
-        if (!(await this.isLocked(udid))) return;
-        if (this.passcode !== undefined && !/^\d+$/.test(this.passcode)) {
-            throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
-        }
-        // WDA's own /wda/unlock just presses Home twice, which only works on
-        // Home-button phones: on Face ID models (iPhone X and later) the lock
-        // screen stays up until it is swiped away. So press Home once to wake
-        // the screen, then swipe up from the bottom edge. Without a passcode
-        // that lands on the last app / Home Screen; with one, the keypad.
-        await this.pressHome();
-        await sleep(600);
-        const { screenSize } = await this.getScreenInfo(udid);
-        await this.swipeUpFromBottom(screenSize);
-        await sleep(800);
-        if (!this.passcode) {
-            if (await this.isLocked(udid)) {
-                // A notification or the screen dimming can eat the first swipe.
-                await this.pressHome();
-                await sleep(600);
-                await this.swipeUpFromBottom(screenSize);
-                await sleep(800);
-            }
-            if (await this.isLocked(udid)) {
-                throw new RemoteDeviceError('Device is still locked after swiping up; if it has a passcode, save it on the device page');
-            }
-            return;
-        }
-        for (const character of this.passcode) {
-            const digit = Number(character);
-            if (!Number.isInteger(digit) || digit < 0 || digit > 9) {
-                throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
-            }
-            const { x, y } = passcodeDigitPoint(digit, this.passcodeKeypadLayout);
-            const { actions } = planTouchGesture({ type: 'tap', x, y, humanize: true }, { width: Infinity, height: Infinity });
-            await this.performPointerActions(actions);
-            await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-        if (await this.isLocked(udid)) {
-            throw new RemoteDeviceError('Device is still locked after entering the passcode');
-        }
+        await unlockWithKeypad({
+            isLocked: () => this.isLocked(udid),
+            pressHome: () => this.pressHome(),
+            screenSize: async () => (await this.getScreenInfo(udid)).screenSize,
+            perform: (actions) => this.performPointerActions(actions),
+        }, this.passcode, this.passcodeKeypadLayout);
     }
 
     async lock(udid: string): Promise<void> {
@@ -535,6 +503,11 @@ export class WdaRemoteControl {
         }
     }
 
+    /** Opens a WDA session on `bundleId` (see wda-app-session.ts). */
+    openApp(udid: string, bundleId: string, options: AppSessionOptions): Promise<AppSession> {
+        return openAppSession(this, udid, bundleId, options);
+    }
+
     /**
      * Launches an app (POST /session/:id/wda/apps/launch). XCTest relaunches
      * it from cold when it is already running. Pass `sessionId` to use a
@@ -598,15 +571,6 @@ export class WdaRemoteControl {
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ name: 'home' }),
         });
-    }
-
-    private async swipeUpFromBottom({ width, height }: ScreenSize): Promise<void> {
-        const x = Math.round(width / 2);
-        const gesture = planTouchGesture({
-            type: 'swipe', startX: x, startY: height - 8, endX: x, endY: Math.round(height * 0.45),
-            durationMs: 250, humanize: 'path',
-        }, { width, height });
-        await this.performPointerActions(gesture.actions);
     }
 
     /**
@@ -736,6 +700,77 @@ export class WdaRemoteControl {
     }
 }
 
+/** What unlockWithKeypad needs from a phone. */
+export interface UnlockDevice {
+    isLocked(): Promise<boolean>;
+    /** Wakes the screen (WDA: the Home button). */
+    pressHome(): Promise<void>;
+    screenSize(): Promise<ScreenSize>;
+    perform(actions: readonly PointerAction[]): Promise<void>;
+    sleep?(ms: number): Promise<void>;
+}
+
+/**
+ * Wakes and unlocks a phone, the same way for every backend: press Home to
+ * wake the screen, swipe up from the bottom edge, then tap the passcode on the
+ * keypad. Does nothing when the phone is unlocked.
+ *
+ * WDA's own /wda/unlock just presses Home twice, which only works on
+ * Home-button phones: on Face ID models (iPhone X and later) the lock screen
+ * stays up until it is swiped away. Without a passcode the swipe lands on the
+ * last app / Home Screen; with one, on the keypad.
+ */
+export async function unlockWithKeypad(
+    device: UnlockDevice,
+    passcode: string | undefined,
+    layout: PasscodeKeypadLayout,
+): Promise<void> {
+    const wait = device.sleep ?? sleep;
+    if (!(await device.isLocked())) return;
+    if (passcode !== undefined && !/^\d+$/.test(passcode)) {
+        throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
+    }
+    const swipeUpFromBottom = async ({ width, height }: ScreenSize): Promise<void> => {
+        const x = Math.round(width / 2);
+        const gesture = planTouchGesture({
+            type: 'swipe', startX: x, startY: height - 8, endX: x, endY: Math.round(height * 0.45),
+            durationMs: 250, humanize: 'path',
+        }, { width, height });
+        await device.perform(gesture.actions);
+    };
+    await device.pressHome();
+    await wait(600);
+    const screenSize = await device.screenSize();
+    await swipeUpFromBottom(screenSize);
+    await wait(800);
+    if (!passcode) {
+        if (await device.isLocked()) {
+            // A notification or the screen dimming can eat the first swipe.
+            await device.pressHome();
+            await wait(600);
+            await swipeUpFromBottom(screenSize);
+            await wait(800);
+        }
+        if (await device.isLocked()) {
+            throw new RemoteDeviceError('Device is still locked after swiping up; if it has a passcode, save it on the device page');
+        }
+        return;
+    }
+    for (const character of passcode) {
+        const digit = Number(character);
+        if (!Number.isInteger(digit) || digit < 0 || digit > 9) {
+            throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
+        }
+        const { x, y } = passcodeDigitPoint(digit, layout);
+        const { actions } = planTouchGesture({ type: 'tap', x, y, humanize: true }, { width: Infinity, height: Infinity });
+        await device.perform(actions);
+        await wait(250);
+    }
+    if (await device.isLocked()) {
+        throw new RemoteDeviceError('Device is still locked after entering the passcode');
+    }
+}
+
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -744,12 +779,12 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function validatePoint(x: number, y: number, { width, height }: ScreenSize): boolean {
+export function validatePoint(x: number, y: number, { width, height }: ScreenSize): boolean {
     return Number.isFinite(x) && Number.isFinite(y)
         && x >= 0 && x <= width && y >= 0 && y <= height;
 }
 
-function validateAction(action: RemoteAction, screenSize: ScreenSize): void {
+export function validateAction(action: RemoteAction, screenSize: ScreenSize): void {
     if (action.type !== 'tap' && action.type !== 'swipe') return;
     const valid = action.type === 'tap'
         ? validatePoint(action.x, action.y, screenSize)

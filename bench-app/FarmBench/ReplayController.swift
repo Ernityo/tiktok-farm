@@ -217,7 +217,7 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // Exactly 1:1 from the top-left corner, ignoring safe areas: an 828 × 1792
-        // image at scale 2 covers the XR's 414 × 896 points.
+        // image at scale 2 covers the XR's 414 × 896 points, a 750 × 1334 one the SE's 375 × 667.
         let device = loaded.scenario.device
         imageView.frame = CGRect(x: 0, y: 0, width: device.width, height: device.height)
         overlayHost?.frame = root.bounds
@@ -241,7 +241,7 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
 
     private func image(_ path: String) -> UIImage? {
         if let cached = images[path] { return cached }
-        guard let data = try? Data(contentsOf: loaded.imageURL(path)), let image = UIImage(data: data, scale: 2) else { return nil }
+        guard let data = try? Data(contentsOf: loaded.imageURL(path)), let image = UIImage(data: data, scale: CGFloat(loaded.scenario.device.scale)) else { return nil }
         let ready = image.preparingForDisplay() ?? image
         images[path] = ready
         return ready

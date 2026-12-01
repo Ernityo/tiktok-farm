@@ -2,11 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { imageExtension, loadRegisteredDevices, resolveDeviceCoordinates } from '@git-agni/phone-farm-core';
+import {
+    imageExtension, loadRegisteredDevices, resolveDeviceCoordinates, phoneControlForDevice, type AppSession, type PhoneControl,
+} from '@git-agni/phone-farm-core';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { appLaunchSettleMs, performSwipe, swipeCoordinates, switchTikTokAccount, tapCoordinate } from './actions.js';
-import { isBleRemote, openFlowApp, openFlowRemote, unlockPhone, type FlowApp } from '../devices/flow-control.js';
-import type { BleRemoteControl } from '../devices/ble/ble-remote.js';
 import { resolveSwipeStyle, SwipeGenerator } from '../devices/swipe-profiles.js';
 import { detectAd, type AdDetection } from './ad-detection.js';
 import { detectEngagementControls, type EngagementControls } from './engagement-controls.js';
@@ -129,9 +129,9 @@ function interactionPauseMs(): number {
     return Math.round(200 + Math.random() * 400);
 }
 
-let app: FlowApp | undefined;
-// A BLE phone's control holds the serial port and capture helpers: closed at the end (WDA phones: as before).
-let bleRemote: BleRemoteControl | undefined;
+let app: AppSession | undefined;
+// Closed at the end: a CoreDevice phone's HID helper would otherwise keep this process alive.
+let control: PhoneControl | undefined;
 let videosViewed = 0;
 let swipes = 0;
 let likes = 0;
@@ -141,17 +141,15 @@ const runStartedAt = Date.now();
 console.log(`Starting doomscroll: profile=${personality} swipeStyle=${swipeStyle ?? 'fixed'} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} saveEnabled=${saveEnabled}`);
 
 try {
-    const remoteControl = openFlowRemote(registeredDevice, {
-        deviceUdid: udid,
-        wdaUrl,
-        passcodeKeypadLayout: coordinates.passcodeKeypad,
+    // WDA, or CoreDevice when devices.json says so (no WDA URL used then).
+    const remoteControl: PhoneControl = control = phoneControlForDevice(registeredDevice, udid, {
+        wda: { wdaUrl, passcodeKeypadLayout: coordinates.passcodeKeypad },
     });
     console.log('Checking device lock state');
-    if (isBleRemote(remoteControl)) bleRemote = remoteControl;
-    await unlockPhone(remoteControl, udid);
+    await remoteControl.unlock(udid);
 
     console.log(`Opening TikTok on ${udid}`);
-    app = await openFlowApp(remoteControl, udid, tiktokBundleId, { launch: true });
+    app = await remoteControl.openApp(udid, tiktokBundleId, { launch: true });
     const touch = remoteControl.touch(udid);
     await delay(appLaunchSettleMs()); // let a launch ad settle
 
@@ -292,5 +290,5 @@ try {
     console.log(`Finished doomscroll: videosViewed=${videosViewed} swipes=${swipes} likes=${likes} saves=${saves} elapsedMs=${elapsedMs} reason=${reason}`);
 } finally {
     if (app) await app.close();
-    await bleRemote?.close();
+    await control?.close();
 }

@@ -427,7 +427,8 @@ export async function typeOnKeyboard(device: KeyboardDevice, text: string, optio
             // Looking for the next key on the new layer.
             pendingGap = isLetter(char) ? Math.round(uniform(40, 140, random)) : Math.round(uniform(180, 450, random));
             layer = describeKeyboard(await device.readKeyboard());
-            // The frame can predate the switch (a BLE press releases, then a DVT frame is grabbed at once):
+            // The frame can predate the switch (a BLE press releases, then a DVT frame is grabbed at once;
+            // CoreDevice screenshots come back within ~100 ms, before iOS redraws the keyboard):
             // an unchanged layer right after a toggle is looked at again before giving up.
             for (let look = 0; look < TOGGLE_RELOOKS && layer.keys.length && seen.has(layer.signature); look += 1) {
                 await sleep(TOGGLE_RELOOK_MS);

@@ -30,6 +30,19 @@ export const DEVICE_COORDINATES = {
             like: { x: 345, y: 313 }, save: { x: 345, y: 444 }, swipe: { x: 187, startY: 550, adStartY: 420, endY: 150, durationMs: 400 },
         },
     },
+    // Measured on the SE3 (see src/devices/coordinates.ts for which values are measured); about 1 pt/ms.
+    iphonese3: {
+        passcodeKeypad: { columnX: [103, 191, 275], rowY: [220, 347, 425, 506] },
+        tiktok: {
+            profileTab: { x: 337, y: 643 }, homeTab: { x: 37, y: 643 }, accountSwitcher: { x: 143, y: 89 },
+            create: { x: 187, y: 642 }, upload: { x: 30, y: 635 }, selectMultiple: { x: 24, y: 618 },
+            useLayout: { x: 24, y: 489 },
+            picker: { circleX: 106, columnStep: 126, firstY: 482, trayY: 360, rowStep: 125, cellX: 62, cellStep: 125, cellY: 526 },
+            pickerNext: { x: 277, y: 617 }, editorNext: { x: 277, y: 637 }, caption: { x: 120, y: 236 },
+            keyboardBack: { x: 22, y: 42 }, draft: { x: 98, y: 630 }, finish: { x: 277, y: 630 },
+            like: { x: 344, y: 315 }, save: { x: 344, y: 444 }, swipe: { x: 187, startY: 470, adStartY: 390, endY: 120, durationMs: 350 },
+        },
+    },
     iphonexr: {
         passcodeKeypad: { columnX: [114, 211, 304], rowY: [295, 466, 571, 680] },
         tiktok: {

@@ -36,7 +36,7 @@ test('controlBackend defaults to wda; wdaDevices leaves BLE and disabled phones 
 test('validateBleSettings accepts the measured 11 Pro Max entry and refuses malformed fields', () => {
     validateBleSettings(ble);
     validateBleSettings(wda('plain'));
-    assert.throws(() => validateBleSettings({ ...ble, controlBackend: 'usb' as never }), /controlBackend must be "wda" or "ble"/);
+    assert.throws(() => validateBleSettings({ ...ble, controlBackend: 'usb' as never }), /controlBackend must be one of wda, coredevice, ble/);
     assert.throws(() => validateBleSettings({ ...ble, bleSerialPort: ' ' }), /bleSerialPort/);
     assert.throws(() => validateBleSettings({ ...ble, bleCalibration: { offsetPt: 2, maxStep: 3, homeX: 0, homeY: 0 } }), /bleCalibration .* is invalid/);
     assert.throws(() => validateBleSettings({ ...ble, bleCalibration: { ...ble.bleCalibration!, gainPerUnit: 5 } }), /invalid/);

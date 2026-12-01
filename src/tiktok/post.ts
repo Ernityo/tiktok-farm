@@ -2,13 +2,13 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { loadRegisteredDevices, resolveDeviceCoordinates, type PhoneTouch } from '@git-agni/phone-farm-core';
-import { controlBackend } from '../devices/registry.js';
+import {
+    loadRegisteredDevices, requireWdaBackend, resolveDeviceCoordinates, WdaRemoteControl, type AppSession, type PhoneControl, type PhoneTouch,
+} from '@git-agni/phone-farm-core';
 import { SOUND_POSTING_UNSUPPORTED, type PostManifest } from './post-manifest.js';
 import { type TikTokCoordinates } from './coordinates.js';
 import { coordinateProfile, registeredAccounts } from './runtime-settings.js';
 import { switchTikTokAccount, tapCoordinate } from './actions.js';
-import { openFlowApp, openFlowRemote, unlockPhone, type FlowApp, type FlowRemote } from '../devices/flow-control.js';
 import { recentPickerTargets } from './post-layout.js';
 import { isRedCheckboxChecked } from './pixel.js';
 
@@ -41,7 +41,7 @@ async function importMedia(manifest: PostManifest): Promise<number> {
 }
 
 async function openComposer(
-    app: FlowApp,
+    app: AppSession,
     touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
@@ -82,7 +82,7 @@ const CHECKBOX_RETRY_ATTEMPTS = 3;
 // mode). Check the actual on-screen color before deciding whether to tap.
 async function ensureCheckboxState(
     touch: PhoneTouch,
-    remote: FlowRemote,
+    remote: PhoneControl,
     udid: string,
     point: { x: number; y: number },
     label: string,
@@ -102,7 +102,7 @@ async function ensureCheckboxState(
 }
 
 async function chooseRecentMedia(
-    touch: PhoneTouch, remote: FlowRemote, udid: string, count: number, assetCount: number,
+    touch: PhoneTouch, remote: PhoneControl, udid: string, count: number, assetCount: number,
     coordinates: TikTokCoordinates['tiktok'],
 ): Promise<void> {
     const latestIndex = assetCount - 1;
@@ -139,7 +139,7 @@ async function chooseRecentMedia(
 }
 
 async function addCaption(
-    remote: FlowRemote,
+    remote: PhoneControl,
     udid: string,
     touch: PhoneTouch,
     coordinates: TikTokCoordinates['tiktok'],
@@ -164,6 +164,8 @@ if (manifest.musicUrl) throw new Error(SOUND_POSTING_UNSUPPORTED);
 
 const switchAccountName = manifest.account?.trim() || undefined;
 const registeredDevice = (await loadRegisteredDevices()).find((device) => device.udid === manifest.device.udid);
+// The media goes into Photos through WDA's /wda/import-media: no CoreDevice equivalent yet.
+requireWdaBackend(registeredDevice ?? { udid: manifest.device.udid }, 'Posting to TikTok (media import)');
 const coordinates = resolveDeviceCoordinates(coordinateProfile(registeredDevice), registeredDevice?.coordinates);
 const tiktokCoordinates = coordinates.tiktok;
 const accountSwitchCoords = {
@@ -181,18 +183,13 @@ if (switchAccountName && !allowedAccounts.includes(switchAccountName)) {
     throw new Error(`TikTok account "${switchAccountName}" is not listed in devices.json for device ${manifest.device.udid}`);
 }
 
-// Media goes into Photos through WDA's /wda/import-media: a BLE phone (no WDA) can't post yet.
-if (registeredDevice && controlBackend(registeredDevice) === 'ble') {
-    throw new Error(`Posting imports the media through WDA; ${manifest.device.udid} is a BLE phone (no WDA), so it can't post yet`);
-}
-
-const deviceRemote = openFlowRemote(registeredDevice, {
+const deviceRemote: PhoneControl = new WdaRemoteControl({
     deviceUdid: manifest.device.udid,
     passcodeKeypadLayout: coordinates.passcodeKeypad,
     captureSource: registeredDevice?.captureSource,
 });
 console.log('Checking device lock state');
-await unlockPhone(deviceRemote, manifest.device.udid);
+await deviceRemote.unlock(manifest.device.udid);
 
 const assetCount = await importMedia(manifest);
 
@@ -204,7 +201,7 @@ const bundleId = process.env.TIKTOK_BUNDLE_ID ?? 'com.zhiliaoapp.musically';
 // Post/Drafts tap are NOT retried: retrying after that risks a duplicate
 // post or draft, which is worse than a single clean failure.
 const REACH_CAPTION_SCREEN_ATTEMPTS = 3;
-let app: FlowApp | undefined;
+let app: AppSession | undefined;
 let reachedCaptionScreen = false;
 let lastAttemptError: unknown;
 
@@ -213,7 +210,7 @@ for (let attempt = 1; attempt <= REACH_CAPTION_SCREEN_ATTEMPTS && !reachedCaptio
         console.log(`Retrying up to the caption screen (attempt ${attempt}/${REACH_CAPTION_SCREEN_ATTEMPTS})`);
     }
     try {
-        app = await openFlowApp(deviceRemote, manifest.device.udid, bundleId, { launch: true });
+        app = await deviceRemote.openApp(manifest.device.udid, bundleId, { launch: true });
         const touch = deviceRemote.touch(manifest.device.udid);
         if (switchAccountName) {
             console.log(`Switching to TikTok account "${switchAccountName}"`);

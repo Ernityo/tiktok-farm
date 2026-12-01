@@ -15,6 +15,7 @@ import { AGENT_ADAPTERS } from '../agent/adapters.js';
 import { captionText, frameAutoSkip, SHOP_POST } from '../agent/plan.js';
 import type { AppContext } from '../agent/session.js';
 import { readWholeScreen } from '../agent/verification.js';
+import { coordinatesForProfile } from '../devices/coordinates.js';
 import { keyboardReferences, readKeyboardScreenshot } from '../devices/screen-keyboard.js';
 import { FACEBOOK_COMMENT_SHEET } from '../facebook/comment.js';
 import { detectReelsControls, detectTranslatedCaption } from '../facebook/reels-controls.js';
@@ -176,7 +177,9 @@ export async function prefillLabels(input: PrefillInput): Promise<Prefill> {
         // detectAd also runs the stricter second pass the session runs on TikTok
         // (after the watch: it counts the ad but doesn't skip it, so it isn't in the decision).
         isAd ||= (await detectAd(input.image)).isAd;
-        const rail = await detectEngagementControls(input.image, scale, { expectedGapPt: 603 - 471 });
+        // The heart→bookmark spacing of the phone's coordinate profile, as the farm passes it (agent-adapter.ts).
+        const { like, save } = coordinatesForProfile(BENCH_DEVICES[device].coordinateProfile).tiktok;
+        const rail = await detectEngagementControls(input.image, scale, { expectedGapPt: save.y - like.y });
         if (rail) {
             controls.like = { box: box(rail.like, 'tiktokRail'), on: rail.liked };
             controls.comment = { box: box(rail.comment, 'tiktokRail') };

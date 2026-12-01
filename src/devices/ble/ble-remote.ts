@@ -56,7 +56,9 @@ import type { Point, PointerAction, Random } from '../humanize.js';
 import { ScreenCapture } from '../screen-capture.js';
 import { ScreenKeyboard } from '../screen-keyboard.js';
 import { MAX_TYPING_LENGTH, typeOnKeyboard, type TypingReport } from '../typing.js';
+import type { AppSession, AppSessionOptions, PhoneControl } from '../phone-control.js';
 import {
+    AppState,
     planTouchGesture,
     RemoteDeviceError,
     type PhoneTouch,
@@ -429,7 +431,7 @@ const UNSUPPORTED: Partial<Record<RemoteAction['type'], string>> = {
     volumeDown: 'Volume down',
 };
 
-export class BleRemoteControl implements RemoteControl {
+export class BleRemoteControl implements RemoteControl, PhoneControl {
     readonly deviceUdid: string;
     readonly calibration: ResolvedBleCalibration;
     readonly policy: BleVerifyPolicy;
@@ -463,6 +465,8 @@ export class BleRemoteControl implements RemoteControl {
     private idleTimer: NodeJS.Timeout | undefined;
     private lastReportAt = Number.NEGATIVE_INFINITY;
     private queue: Promise<unknown> = Promise.resolve();
+    /** The app this control last brought to the front (devicectl can't tell foreground from background). */
+    private frontApp: string | undefined;
 
     constructor(options: BleRemoteControlOptions) {
         this.deviceUdid = options.udid;
@@ -517,6 +521,11 @@ export class BleRemoteControl implements RemoteControl {
         return this.cleanCapture.grabLossless ? this.cleanCapture.grabLossless() : this.cleanCapture.grab();
     }
 
+    /** Same as getScreenshot: DVT frames are lossless already. */
+    getLosslessScreenshot(udid: string): Promise<Buffer> {
+        return this.getScreenshot(udid);
+    }
+
     /** The screen now, without the pointer (DVT): what flows read UI state from. */
     async captureScreen(udid: string): Promise<Buffer> {
         this.assertTarget(udid);
@@ -546,6 +555,17 @@ export class BleRemoteControl implements RemoteControl {
     async isLocked(udid: string): Promise<boolean> {
         this.assertTarget(udid);
         throw new BleRemoteError('unsupported', 'Lock state needs WDA; a BLE phone has none. Unlock it by hand before automation');
+    }
+
+    /** A mouse can't press the side button or read the lock state: the phone must already be unlocked (by hand). */
+    async unlock(udid: string): Promise<void> {
+        this.assertTarget(udid);
+        this.log('BLE phone: no unlock over a mouse; it must already be unlocked (by hand)');
+    }
+
+    async lock(udid: string): Promise<void> {
+        this.assertTarget(udid);
+        throw new BleRemoteError('unsupported', 'A BLE phone cannot be locked over the mouse; lock it by hand');
     }
 
     // ---- input
@@ -699,27 +719,53 @@ export class BleRemoteControl implements RemoteControl {
 
     // ---- apps (CoreDevice)
 
+    /** Opens the app: `launch` = cold relaunch, else attach (launch if not running, bring to the front). */
+    async openApp(udid: string, bundleId: string, options: AppSessionOptions): Promise<AppSession> {
+        this.assertTarget(udid);
+        if (options.launch) await this.launchApp(udid, bundleId);
+        else await this.activateApp(udid, bundleId);
+        return new DevicectlAppSession(this, udid, bundleId, options.terminateOnClose ?? options.launch);
+    }
+
+    /** notRunning or running; running counts as foreground when this control brought it to the front last. */
+    async appState(udid: string, bundleId: string): Promise<AppState> {
+        this.assertTarget(udid);
+        const pids = await this.apps.runningPids(bundleId);
+        if (!pids.length) return AppState.notRunning;
+        return this.frontApp === bundleId ? AppState.runningForeground : AppState.runningBackground;
+    }
+
     /** Cold start (terminates a running copy first). */
     async launchApp(udid: string, bundleId: string): Promise<void> {
         this.assertTarget(udid);
         await this.apps.launchApp(bundleId);
+        this.frontApp = bundleId;
     }
 
     /** Brings the app to the front, launching it if needed. */
     async activateApp(udid: string, bundleId: string): Promise<void> {
         this.assertTarget(udid);
         await this.apps.activateApp(bundleId);
+        this.frontApp = bundleId;
     }
 
     /** Closes the app; false when it wasn't running. */
     async terminateApp(udid: string, bundleId: string): Promise<boolean> {
         this.assertTarget(udid);
+        if (this.frontApp === bundleId) this.frontApp = undefined;
         return this.apps.terminateApp(bundleId);
     }
 
-    async openUrl(udid: string, url: string, options: { bundleId: string }): Promise<void> {
+    /** Opens a URL in `bundleId` (an http(s) URL without one opens in Safari). */
+    async openUrl(udid: string, url: string, options: { bundleId?: string } = {}): Promise<void> {
         this.assertTarget(udid);
-        await this.apps.openUrl(options.bundleId, url);
+        let bundleId = options.bundleId;
+        if (!bundleId) {
+            if (!/^https?:/i.test(url)) throw new BleRemoteError('unsupported', 'Opening this URL over CoreDevice needs the bundle id of the app that handles it');
+            bundleId = 'com.apple.mobilesafari';
+        }
+        await this.apps.openUrl(bundleId, url);
+        this.frontApp = bundleId;
     }
 
     /** Release the button, close the serial port and the capture helpers. */
@@ -1235,5 +1281,31 @@ export class BleRemoteControl implements RemoteControl {
             if (error instanceof RemoteDeviceError) throw error;
             throw new RemoteDeviceError(errorMessage(error), { cause: error });
         }
+    }
+}
+
+/** The app opened over CoreDevice on a BLE phone (the WdaAppSession counterpart). */
+export class DevicectlAppSession implements AppSession {
+    private closed = false;
+
+    constructor(
+        readonly remote: BleRemoteControl,
+        readonly udid: string,
+        readonly bundleId: string,
+        private readonly terminateOnClose: boolean,
+    ) {}
+
+    async isAlive(): Promise<boolean> {
+        return !this.closed;
+    }
+
+    activate(): Promise<void> {
+        return this.remote.activateApp(this.udid, this.bundleId);
+    }
+
+    async close(): Promise<void> {
+        if (this.closed) return;
+        this.closed = true;
+        if (this.terminateOnClose) await this.remote.terminateApp(this.udid, this.bundleId);
     }
 }

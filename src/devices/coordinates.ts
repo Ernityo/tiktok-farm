@@ -40,6 +40,10 @@ export interface DeviceCoordinates {
         finish: Point;
         like: Point;
         save: Point;
+        /** A creator profile's "<" (top left). The feed's LIVE button is in the same spot: only tap it on a profile. */
+        profileBack: Point;
+        /** The "<" of the player opened from a profile's video grid (same caution as profileBack). */
+        playerBack: Point;
         swipe: {
             x: number;
             startY: number;
@@ -105,7 +109,68 @@ export const DEVICE_COORDINATES = {
             finish: { x: 277, y: 630 },
             like: { x: 345, y: 313 },
             save: { x: 345, y: 444 },
+            // Not measured on an iPhone 8: the SE (2nd/3rd gen) values, same 375×667 layout and 20 pt status bar.
+            profileBack: { x: 29, y: 42 },
+            playerBack: { x: 22, y: 42 },
             swipe: { x: 187, startY: 550, adStartY: 420, endY: 150, durationMs: 450 },
+        },
+    },
+    // 375×667 pt, 2 px a point, home button (no notch, no home indicator): the
+    // iPhone SE 2nd/3rd gen. Measured on the SE3 (iOS 27.2.1, TikTok 47.7 in
+    // English, 2026-11-30) from screenshots of the For You feed, two ads, a
+    // comment sheet, a creator profile and the own Profile tab:
+    //   profileTab, homeTab, create (icon centres in the tab bar, 618–667 pt;
+    //   profileTab and homeTab were tapped and worked), like / save (rail with
+    //   the caption at its normal height; the rail moves up 36 pt when a
+    //   search strip shows and down ~14 pt on some ads — the farm finds it on
+    //   screen), accountSwitcher (the arrow after the name on the own Profile
+    //   tab, for a short name like "katy.col"; ensureTikTokAccount finds it on
+    //   screen), profileBack (tapped and worked), swipe (5 feed swipes from
+    //   ~470 and 2 ad swipes from ~390 all paged; the ads' CTA buttons sit at
+    //   550–590 pt and their names at 420–480 pt, so the ad swipe starts above).
+    // Not measured (it would take creating/posting, which wasn't allowed):
+    // upload, selectMultiple, useLayout, picker, pickerNext, editorNext,
+    // caption, keyboardBack, draft, finish: copied from iphone8 (same screen
+    // size), unverified. playerBack: the XR's offset under the status bar
+    // applied to the SE's 20 pt one, unverified. passcodeKeypad: copied from
+    // iphone8, unverified.
+    iphonese3: {
+        displayName: 'iPhone SE (2nd/3rd gen)',
+        productTypes: ['iPhone14,6', 'iPhone12,8'],
+        screenSize: { width: 375, height: 667 },
+        passcodeKeypad: {
+            columnX: [103, 191, 275],
+            rowY: [220, 347, 425, 506],
+        },
+        tiktok: {
+            profileTab: { x: 337, y: 643 },
+            homeTab: { x: 37, y: 643 },
+            accountSwitcher: { x: 143, y: 89 },
+            create: { x: 187, y: 642 },
+            upload: { x: 30, y: 635 },
+            selectMultiple: { x: 24, y: 618 },
+            useLayout: { x: 24, y: 489 },
+            picker: {
+                circleX: 106,
+                columnStep: 126,
+                firstY: 482,
+                trayY: 360,
+                rowStep: 125,
+                cellX: 62,
+                cellStep: 125,
+                cellY: 526,
+            },
+            pickerNext: { x: 277, y: 617 },
+            editorNext: { x: 277, y: 637 },
+            caption: { x: 120, y: 236 },
+            keyboardBack: { x: 22, y: 42 },
+            draft: { x: 98, y: 630 },
+            finish: { x: 277, y: 630 },
+            like: { x: 344, y: 315 },
+            save: { x: 344, y: 444 },
+            profileBack: { x: 29, y: 42 },
+            playerBack: { x: 22, y: 42 },
+            swipe: { x: 187, startY: 470, adStartY: 390, endY: 120, durationMs: 350 },
         },
     },
     // 414×896 pt (also iPhone 11). Feed targets (tabs, create, like, save,
@@ -145,6 +210,8 @@ export const DEVICE_COORDINATES = {
             finish: { x: 306, y: 825 },
             like: { x: 383, y: 471 },
             save: { x: 383, y: 603 },
+            profileBack: { x: 29, y: 70 },
+            playerBack: { x: 22, y: 70 },
             swipe: { x: 207, startY: 740, adStartY: 560, endY: 200, durationMs: 450 },
         },
         // Measured on an iPhone XR, Facebook iOS app in French (2026-11).

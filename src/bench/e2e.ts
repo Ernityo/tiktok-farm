@@ -1,5 +1,5 @@
-// npm run bench:e2e -- --udid <xr> [--app tiktok|instagram|facebook] [--ids a,b,c]
-//     [--allow-unverified] [--backend wda|ble] [--videos N] [--model-decisions]
+// npm run bench:e2e -- --udid <phone> [--app tiktok|instagram|facebook] [--device iphone-xr|iphone-se3] [--ids a,b,c]
+//     [--allow-unverified] [--backend wda|ble|coredevice] [--videos N] [--model-decisions]
 //     [--update-baseline] [--drawings off|hidden|visible] [--boxes] [--agent-bench <file>]
 //     [--seed N]
 // npm run bench:e2e -- --rescore .bench-runs/<time>     (offline: scores a run folder again)
@@ -18,8 +18,18 @@
 //    offline suite, compares with .bench-runs/baseline.json and writes
 //    .bench-runs/<time>/report.html.
 //
+// The screens are the phone's own: --device, or else the phone's product type
+// (an SE 2nd/3rd gen plays the iphone-se3 screens, anything else the XR's), and the
+// farm session uses that device's coordinate profile whatever devices.json says,
+// so its taps and swipes match the images.
+//
+// --backend picks the pass thresholds and the baseline entry. wda and ble drive
+// the phone the way devices.json says (its controlBackend); coredevice always
+// drives it over CoreDevice HID (CoreDeviceRemoteControl, iOS 27+), with no
+// WDA started, verified or contacted, whatever devices.json says.
+//
 // Exits 1 on any failed check or regression. --update-baseline saves this run
-// as the baseline when it passed. Needs wda:service running; never starts it.
+// as the baseline when it passed. A WDA phone needs wda:service running; never starts it.
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,6 +41,7 @@ import sharp from 'sharp';
 
 import type { AppContext } from '../agent/session.js';
 import type { PointerAction } from '../devices/humanize.js';
+import type { ControlBackend } from '../devices/phone-control.js';
 import { BASELINE_FILE, baselineKey, compareWithBaseline, readBaseline, writeBaseline, type BaselineComparison } from './baseline.js';
 import { checkCaptureLeaks, type CaptureSample, type LeakReport } from './capture-leak.js';
 import type { OfflineReport } from './compare.js';
@@ -39,10 +50,14 @@ import { fingerprint, matchFingerprint, scenarioFingerprints, type ScreenPrint }
 import { loadFingerReference, RECORDINGS_DIR } from './finger-reference.js';
 import { parseReplayResults, type ReplayResults } from './replay-results.js';
 import {
-    buildScenario, FARM_BENCH_BUNDLE_ID, SCENARIO_FILE, launchReplayCommand, pullNewestResults, pushScenario, runDevicectl,
+    buildScenario, FARM_BENCH_BUNDLE_ID, SCENARIO_FILE, launchReplayCommand, productTypeFromListing, pullNewestResults, pushScenario, runDevicectl,
     type CommandRunner, type DevicectlCommand, type ReplayDrawings, type Scenario,
 } from './scenario.js';
-import { BENCH_APPS, BENCH_SCREENS_DIR, loadManifest, type BenchApp, type BenchScreen } from './screens.js';
+import { profileForProductType } from '../devices/coordinates.js';
+import {
+    BENCH_APPS, BENCH_DEVICES, BENCH_SCREENS_DIR, benchDeviceForProfile, DEFAULT_BENCH_DEVICE, isBenchDevice, loadManifest,
+    type BenchApp, type BenchDevice, type BenchScreen,
+} from './screens.js';
 import { DEFAULT_FEED_SEED } from './feed-order.js';
 import { touchShape } from './touch-match.js';
 import { BACKENDS, buildScorecard, farmDecision, type Backend, type CaptureTiming, type Check, type FarmRow, type Scorecard, type TouchTiming } from './scorecard.js';
@@ -63,6 +78,8 @@ const MAX_KEPT_CAPTURES = 300;
 export interface E2eOptions {
     udid: string;
     app: BenchApp;
+    /** Whose screens to play; default: the phone's own, from its product type (else iphone-xr). */
+    device?: BenchDevice;
     ids?: string[];
     allowUnverified?: boolean;
     backend?: Backend;
@@ -101,7 +118,20 @@ export interface AgentRunParams {
     exactPlan: boolean;
     /** Times every capture and touch (and keeps the captures). */
     wrapContext(context: AppContext): AppContext;
+    /** Drive the phone over this backend instead of its devices.json one (see sessionControlBackend). */
+    controlBackend?: ControlBackend;
+    /** The coordinate profile of the scenario's screens (BENCH_DEVICES), used instead of the phone's own. */
+    coordinateProfile?: string;
     log(line: string): void;
+}
+
+/**
+ * The control backend the farm session is forced onto for a bench backend:
+ * coredevice always drives over CoreDevice (no WDA). wda and ble return
+ * undefined: the phone is driven as devices.json says, as before.
+ */
+export function sessionControlBackend(backend: Backend): ControlBackend | undefined {
+    return backend === 'coredevice' ? 'coredevice' : undefined;
 }
 
 export interface AgentRunOutcome {
@@ -207,6 +237,11 @@ export class BenchRecorder {
 
 // ---------------------------------------------------------------------------
 // Tags
+
+/** The bench device for a phone: `--device`, else its product type's (an SE 2nd/3rd gen → iphone-se3), else iphone-xr. */
+export function pickBenchDevice(flag: BenchDevice | undefined, productType: string | undefined): BenchDevice {
+    return flag ?? benchDeviceForProfile(profileForProductType(productType)) ?? DEFAULT_BENCH_DEVICE;
+}
 
 export function deviceDetailsCommand(udid: string): DevicectlCommand {
     return { command: 'xcrun', args: ['devicectl', 'device', 'info', 'details', '--device', udid, '--json-output', '-'] };
@@ -422,9 +457,24 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     await mkdir(runDir, { recursive: true });
     const log = deps.log;
 
-    // 1. The scenario: a feed-like order unless the screens were named (--ids keeps their order).
+    // 1. The phone (model, iOS, whose screens to play), then the scenario: a feed-like order
+    //    unless the screens were named (--ids keeps their order).
+    let productType: string | undefined;
+    const details = await deps.devicectl(deviceDetailsCommand(options.udid))
+        .then(({ stdout }) => {
+            const listing: unknown = JSON.parse(stdout);
+            productType = productTypeFromListing(listing);
+            return deviceDetailsFromListing(listing);
+        })
+        .catch((error: unknown) => {
+            log(`phone details not read: ${error instanceof Error ? error.message : String(error)}`);
+            return {};
+        });
+    const device = pickBenchDevice(options.device, productType);
+    const { coordinateProfile } = BENCH_DEVICES[device];
+    log(`screens of the ${BENCH_DEVICES[device].label} (${device}${options.device ? ', from --device' : productType ? `, from ${productType}` : ', default'}); the farm uses the ${coordinateProfile} coordinate profile`);
     const built = await buildScenario({
-        apps: [options.app], ids: options.ids, allowUnverified: options.allowUnverified, name: `e2e-${runName}`, now: started,
+        device, apps: [options.app], ids: options.ids, allowUnverified: options.allowUnverified, name: `e2e-${runName}`, now: started,
         ...(options.ids?.length ? {} : { order: 'feed' as const, seed: options.seed ?? DEFAULT_FEED_SEED }),
     }, path.join(runDir, 'scenario'), screensDir);
     const { scenario, folder } = built;
@@ -439,12 +489,6 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     const prints = await scenarioFingerprints(folder, scenario);
 
     // 2. Push and launch.
-    const details = await deps.devicectl(deviceDetailsCommand(options.udid))
-        .then(({ stdout }) => deviceDetailsFromListing(JSON.parse(stdout)))
-        .catch((error: unknown) => {
-            log(`phone details not read: ${error instanceof Error ? error.message : String(error)}`);
-            return {};
-        });
     log('pushing the scenario to Farm Bench');
     await pushScenario(options.udid, folder, deps.devicectl, bundleId);
     log(`launching Farm Bench in replay mode (drawings ${drawings})`);
@@ -472,13 +516,14 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         log(`plan (scripted, the same for the same screens, --seed and --videos):\n  ${describeRunPlan(plan).join('\n  ')}`);
     }
     const agentDir = path.join(runDir, 'agent');
-    log(`running the farm session: ${runVideos} videos, ${decisions.kind} decisions`);
+    const controlBackend = sessionControlBackend(backend);
+    log(`running the farm session: ${runVideos} videos, ${decisions.kind} decisions${controlBackend ? `, driven over ${controlBackend === 'coredevice' ? 'CoreDevice (no WDA)' : controlBackend}` : ''}`);
     let agent: AgentRunOutcome;
     try {
         agent = await deps.runAgent({
             app: options.app, udid: options.udid, bundleId, videos: runVideos, logDirectory: agentDir, decisions, comments,
             follows, exactPlan: plan !== undefined,
-            wrapContext: recorder.wrap, log: (line) => log(`[farm] ${line}`),
+            wrapContext: recorder.wrap, ...(controlBackend ? { controlBackend } : {}), coordinateProfile, log: (line) => log(`[farm] ${line}`),
         });
     } catch (error) {
         agent = { logDirectory: agentDir, error: error instanceof Error ? error.message : String(error) };
@@ -517,8 +562,9 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
         agentBench = { file: options.agentBench, text, lines: agentBenchLines(text) };
     }
     const tags: RunTags = {
-        startedAt: started.toISOString(), run: runName, sha, wdaPatchHash: await deps.wdaPatchHash(), udid: options.udid,
-        backend, app: options.app, decisions: decisions.kind, videos: runVideos, ...details,
+        startedAt: started.toISOString(), run: runName, sha,
+        wdaPatchHash: backend === 'coredevice' ? 'not used (coredevice)' : await deps.wdaPatchHash(), udid: options.udid,
+        backend, app: options.app, decisions: decisions.kind, videos: runVideos, ...details, screens: device, coordinateProfile,
     };
     const baselineFile = options.baselineFile ?? BASELINE_FILE;
     const { pass, failures, scorecard, comparison, reportFile } = await finishRun({
@@ -656,6 +702,7 @@ export function parseE2eArgs(argv: string[], env: Record<string, string | undefi
         options: {
             udid: { type: 'string' },
             app: { type: 'string', default: 'tiktok' },
+            device: { type: 'string' },
             ids: { type: 'string' },
             'allow-unverified': { type: 'boolean', default: false },
             backend: { type: 'string', default: 'wda' },
@@ -671,7 +718,8 @@ export function parseE2eArgs(argv: string[], env: Record<string, string | undefi
     });
     const udid = values.udid ?? env.IOS_UDID;
     if (values.rescore) return { udid: udid ?? '', app: values.app as BenchApp, rescore: values.rescore };
-    if (!udid) throw new Error('Pass --udid <the iPhone XR\'s UDID> (it is in devices.json)');
+    if (!udid) throw new Error('Pass --udid <the phone\'s UDID> (it is in devices.json)');
+    if (values.device !== undefined && !isBenchDevice(values.device)) throw new Error(`--device must be one of ${Object.keys(BENCH_DEVICES).join(', ')}`);
     if (!(BENCH_APPS as readonly string[]).includes(values.app)) throw new Error(`--app must be one of ${BENCH_APPS.join(', ')}`);
     if (!(BACKENDS as readonly string[]).includes(values.backend)) throw new Error(`--backend must be one of ${BACKENDS.join(', ')}`);
     if (!['off', 'hidden', 'visible'].includes(values.drawings)) throw new Error('--drawings must be off, hidden or visible');
@@ -683,6 +731,7 @@ export function parseE2eArgs(argv: string[], env: Record<string, string | undefi
     return {
         udid,
         app: values.app as BenchApp,
+        ...(values.device ? { device: values.device as BenchDevice } : {}),
         ...(ids?.length ? { ids } : {}),
         allowUnverified: values['allow-unverified'],
         backend: values.backend as Backend,

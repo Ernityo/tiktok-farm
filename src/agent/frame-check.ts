@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { loadRegisteredDevices } from '@git-agni/phone-farm-core';
 import sharp from 'sharp';
 
+import { requireWdaBackend } from '../devices/phone-control-factory.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { WdaRemoteControl } from '../devices/wda-remote.js';
 import { detectReelsControls, detectTranslatedCaption } from '../facebook/reels-controls.js';
@@ -40,6 +41,8 @@ const app = values.app;
 const qualities = (values.quality?.length ? values.quality : ['80']).map(Number);
 
 const device = resolveDevice(await loadRegisteredDevices(), values.udid);
+// It compares WDA's /screenshot with its MJPEG stream: nothing to compare on a CoreDevice phone.
+requireWdaBackend(device, 'frame-check (WDA /screenshot vs MJPEG)');
 const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
 const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
 await verifyWdaTarget(device.udid, wdaUrl);

@@ -27,8 +27,15 @@ import { recognizeWords, type OcrWord } from './ocr.js';
 
 export interface Point { x: number; y: number }
 
-/** Where the caption's name line is looked for, as shares of the screen (left of the rail, above the tab bar). */
-const NAME_REGION = { left: 0, top: 0.68, width: 0.78, height: 0.26 } as const;
+/**
+ * Where the caption's name line is looked for: left of the rail, from `topFromBottomPt` points above the
+ * bottom edge down to `bottom` (a share of the screen, inside the tab bar). The caption, an ad's tag, CTA
+ * button and "Are you interested in this ad?" bar stack up from the tab bar in points, whatever the
+ * screen height, so the top is measured from the bottom: 287 pt is the XR's 68% of 896 pt, and on the
+ * SE (667 pt) it reaches the name of an ad with a three-line caption (tiktok-se3-ad-amazon, 412 pt),
+ * which 68% of its height (454 pt) cut off.
+ */
+const NAME_REGION = { left: 0, topFromBottomPt: 287, width: 0.78, bottom: 0.94 } as const;
 /** The name line starts at the left margin; burnt-in subtitles are centred. */
 const LEFT_MARGIN_SHARE = 0.08;
 /** Caption lines that are never the name. */
@@ -100,9 +107,9 @@ async function whiteText(image: Buffer, threshold = 215): Promise<Buffer> {
 export async function findCreatorName(screenshot: Buffer, scale: number): Promise<Point | undefined> {
     const { width = 0, height = 0 } = await sharp(screenshot).metadata();
     const left = Math.round(width * NAME_REGION.left);
-    const top = Math.round(height * NAME_REGION.top);
+    const top = Math.max(0, height - Math.round(NAME_REGION.topFromBottomPt * scale));
     const regionWidth = Math.round(width * NAME_REGION.width);
-    const region = await sharp(screenshot).extract({ left, top, width: regionWidth, height: Math.round(height * NAME_REGION.height) }).toBuffer();
+    const region = await sharp(screenshot).extract({ left, top, width: regionWidth, height: Math.round(height * NAME_REGION.bottom) - top }).toBuffer();
     const word = pickCreatorName(await recognizeWords(await whiteText(region)), regionWidth);
     if (!word) return undefined;
     return {
@@ -123,7 +130,10 @@ export interface ProfileScreen {
     videos: Point[];
 }
 
-/** The profile's "<", top left (points). The feed's LIVE button sits in the same spot: only tap it on a profile. */
+/**
+ * The profile's "<", top left (points), on the XR. The feed's LIVE button sits in the same spot: only
+ * tap it on a profile. Other phones: the coordinate profile's tiktok.profileBack (the SE's is 28 pt higher).
+ */
 export const PROFILE_BACK: Point = { x: 29, y: 70 };
 
 /** The header OCR'd for the stats row, handle and "Message": shares of the screen (the avatar on the right is left out). */
@@ -360,7 +370,8 @@ export async function followFromProfile(context: AppContext, deps: ProfileFollow
             // shows it's the player, never on the feed (LIVE is in that spot).
             for (let attempt = 1; attempt <= 3; attempt++) {
                 if ((await readBottomBar(await context.screenshot())) !== 'player') break;
-                await tapCoordinate(context.touch, 22, 70, `Player back (attempt ${attempt})`, { radius: 3 });
+                const playerBack = context.coordinates.tiktok.playerBack;
+                await tapCoordinate(context.touch, playerBack.x, playerBack.y, `Player back (attempt ${attempt})`, { radius: 3 });
                 await sleep(1800);
             }
         }
@@ -384,7 +395,8 @@ async function backToFeed(context: AppContext, deps: ProfileFollowDeps): Promise
             await sleep(1000);
             if (!(await readProfileScreenshot(await context.screenshot(), context.scale).catch(() => undefined))) break;
         }
-        await tapCoordinate(context.touch, PROFILE_BACK.x, PROFILE_BACK.y, `Profile back (attempt ${attempt})`, { radius: 4 });
+        const back = context.coordinates.tiktok.profileBack ?? PROFILE_BACK;
+        await tapCoordinate(context.touch, back.x, back.y, `Profile back (attempt ${attempt})`, { radius: 4 });
         await sleep(2000);
     }
     for (let check = 0; check < 3; check++) {

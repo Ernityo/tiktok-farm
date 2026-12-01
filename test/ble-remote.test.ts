@@ -13,7 +13,7 @@ import {
 } from '../src/devices/ble/pointer-planner.js';
 import { BleLinkDownError, BleLinkError, BlePressUncertainError } from '../src/devices/ble/serial-link.js';
 import type { Point } from '../src/devices/humanize.js';
-import { RegistryRemoteControl, RegistryWdaRemoteControl } from '../src/devices/registry-remote.js';
+import { RegistryRemoteControl } from '../src/devices/registry-remote.js';
 import type { RegisteredDevice } from '../src/devices/registry.js';
 import { planTouchGesture, WdaRemoteControl } from '../src/devices/wda-remote.js';
 
@@ -309,55 +309,34 @@ test('splitStrokes, drag quantization and screen size from pixels', () => {
     assert.deepEqual(screenInfoFromPixels(828, 1792), { screenSize: { width: 414, height: 896 }, scale: 2 });
 });
 
-test('RegistryRemoteControl: WDA phones go to WdaRemoteControl unchanged, BLE phones to BleRemoteControl', async () => {
+test('RegistryRemoteControl: WDA phones go to WdaRemoteControl, BLE phones to BleRemoteControl', async () => {
     const devices: RegisteredDevice[] = [
-        { name: 'XR', udid: 'wda-1', wdaLocalPort: 8310, mjpegLocalPort: 9310, pluginData: {} },
+        { name: 'XR', udid: 'wda-1', wdaLocalPort: 8310, mjpegLocalPort: 9310, passcode: '1234', pluginData: {} },
         { name: '11 Pro Max', udid: UDID, controlBackend: 'ble', bleSerialPort: '/dev/null', pluginData: {} },
     ];
-    const sent: Array<{ url: string; body: unknown }> = [];
-    const fetchImpl = (async (url: string, init?: RequestInit) => {
-        sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-        const value = url.endsWith('/wda/screen') ? { screenSize: { width: 414, height: 896 }, scale: 2 } : null;
-        return new Response(JSON.stringify({ value }), { status: 200 });
-    }) as typeof fetch;
-    const wdaClient = new WdaRemoteControl({ deviceUdid: 'wda-1', wdaUrl: 'http://127.0.0.1:8310', fetchImpl, dvt: false });
-    class StubWda extends RegistryWdaRemoteControl {
-        override async control(udid: string): Promise<WdaRemoteControl> { return udid === 'wda-1' ? wdaClient : new WdaRemoteControl(); }
-    }
     const ble = rig();
     const created: string[] = [];
+    const verified: string[] = [];
     const remote = new RegistryRemoteControl({
-        wda: new StubWda({ verify: async () => {} }),
+        verify: async (udid) => { verified.push(udid); },
         loadDevices: async () => devices,
         createBle: (device) => { created.push(device.udid); return ble.remote; },
     });
 
     assert.equal(await remote.backend('wda-1'), 'wda');
     assert.equal(await remote.backend(UDID), 'ble');
-    assert.equal(await remote.control('wda-1'), wdaClient);
+    const wda = await remote.control('wda-1');
+    assert.ok(wda instanceof WdaRemoteControl);
+    assert.equal(wda.wdaUrl, 'http://127.0.0.1:8310');
+    assert.deepEqual(verified, ['wda-1'], 'the WDA phone is identity-checked');
     assert.equal(await remote.control(UDID), ble.remote);
+    assert.deepEqual(verified, ['wda-1'], 'the BLE phone never is');
     assert.deepEqual(created, [UDID], 'one BLE client, cached');
-
-    // The WDA phone gets the exact same request it got before the dispatcher existed.
-    const action = { type: 'tap', x: 100, y: 200 } as const;
-    await remote.performAction('wda-1', action);
-    const direct: typeof sent = [];
-    const reference = new WdaRemoteControl({
-        deviceUdid: 'wda-1', wdaUrl: 'http://127.0.0.1:8310', dvt: false,
-        fetchImpl: (async (url: string, init?: RequestInit) => {
-            direct.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-            const value = url.endsWith('/wda/screen') ? { screenSize: { width: 414, height: 896 }, scale: 2 } : null;
-            return new Response(JSON.stringify({ value }), { status: 200 });
-        }) as typeof fetch,
-    });
-    await reference.performAction('wda-1', action);
-    assert.deepEqual(sent, direct);
-    assert.ok(sent.some((r) => r.url.endsWith('/wda/absolute-actions')));
-    assert.equal(ble.log.length, 0, 'the BLE phone was not touched');
+    await remote.control(UDID);
+    assert.deepEqual(created, [UDID]);
 
     await remote.performAction(UDID, { type: 'tap', x: 100, y: 200 });
     assert.ok(ble.log.includes('down'));
-    assert.equal(sent.length, direct.length, 'and the BLE tap sent nothing to WDA');
 
     assert.equal((await remote.touch(UDID)).udid, UDID);
     remote.forget(UDID);

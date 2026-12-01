@@ -1,4 +1,5 @@
 import { discoverConnectedDeviceUdids } from '../discovery.js';
+import type { ControlBackend } from '../phone-control.js';
 import { loadRegisteredDevices } from '../registry.js';
 
 export interface ResolveTargetOptions {
@@ -7,9 +8,25 @@ export interface ResolveTargetOptions {
     /** Defaults to `process.env`. */
     env?: NodeJS.ProcessEnv;
     /** Injectable for tests. Defaults to reading `devices.json`. */
-    loadRegistered?: () => Promise<Array<{ udid: string; name: string }>>;
+    loadRegistered?: () => Promise<RegisteredTarget[]>;
     /** Injectable for tests. Defaults to a USB scan. */
     loadConnected?: () => Promise<string[]>;
+}
+
+interface RegisteredTarget { udid: string; name: string; controlBackend?: ControlBackend }
+
+/** Only phones driven through WDA get WDA built, installed or launched ("controlBackend" absent or "wda"). */
+function onWda(device: RegisteredTarget): boolean {
+    return (device.controlBackend ?? 'wda') === 'wda';
+}
+
+function refuseNonWda(udid: string, registered: readonly RegisteredTarget[]): string {
+    const device = registered.find((entry) => entry.udid === udid);
+    if (device && !onWda(device)) {
+        throw new Error(`${udid} (${device.name}) is driven over ${device.controlBackend === 'coredevice' ? 'CoreDevice' : device.controlBackend} `
+            + '("controlBackend" in devices.json) and never runs WDA; remove that field to use WDA on it');
+    }
+    return udid;
 }
 
 function udidFromArgv(argv: readonly string[]): string | undefined {
@@ -41,21 +58,23 @@ export async function resolveTargetUdid(options: ResolveTargetOptions = {}): Pro
     const loadRegistered = options.loadRegistered ?? (() => loadRegisteredDevices());
     const loadConnected = options.loadConnected ?? discoverConnectedDeviceUdids;
 
+    const allRegistered = await loadRegistered();
     const fromArgv = udidFromArgv(argv);
-    if (fromArgv) return fromArgv;
+    if (fromArgv) return refuseNonWda(fromArgv, allRegistered);
 
-    if (env.IOS_UDID) return env.IOS_UDID;
+    if (env.IOS_UDID) return refuseNonWda(env.IOS_UDID, allRegistered);
 
-    const registered = await loadRegistered();
+    const registered = allRegistered.filter(onWda);
     if (registered.length === 1) return registered[0]!.udid;
     if (registered.length > 1) {
         throw new Error(
-            `devices.json has ${registered.length} devices — pass --udid <udid>. Registered: `
+            `devices.json has ${registered.length} WDA devices — pass --udid <udid>. Registered: `
             + registered.map(({ udid, name }) => `${udid} (${name})`).join(', '),
         );
     }
 
-    const connected = await loadConnected();
+    const notWda = new Set(allRegistered.filter((device) => !onWda(device)).map(({ udid }) => udid));
+    const connected = (await loadConnected()).filter((udid) => !notWda.has(udid));
     if (connected.length === 1) return connected[0]!;
     if (connected.length > 1) {
         throw new Error(`${connected.length} devices are connected — pass --udid <udid>: ${connected.join(', ')}`);
@@ -72,8 +91,8 @@ export async function resolveBuildTargets(options: ResolveTargetOptions = {}): P
     const argv = options.argv ?? process.argv;
     if (argv.includes('--all')) {
         const loadRegistered = options.loadRegistered ?? (() => loadRegisteredDevices());
-        const registered = await loadRegistered();
-        if (registered.length === 0) throw new Error('--all was given but devices.json has no devices');
+        const registered = (await loadRegistered()).filter(onWda);
+        if (registered.length === 0) throw new Error('--all was given but devices.json has no WDA devices');
         return registered.map(({ udid }) => udid);
     }
     return [await resolveTargetUdid(options)];

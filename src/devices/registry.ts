@@ -3,10 +3,10 @@ import path from 'node:path';
 
 import { coordinatesForProfile, validateCoordinateOverrides, type DeviceCoordinateOverrides, type DeviceProfileName } from './coordinates.js';
 import { resolveCalibration, type BleCalibration } from './ble/pointer-planner.js';
+import type { ControlBackend } from './phone-control.js';
 import type { JsonObject } from '../types.js';
 
-/** How the farm drives a phone: WebDriverAgent (default) or the ESP32 BLE HID mouse + AssistiveTouch. */
-export type ControlBackend = 'wda' | 'ble';
+export type { ControlBackend } from './phone-control.js';
 
 /**
  * How the AssistiveTouch pointer looks on a BLE phone (Accessibility > Pointer Control), so the cursor
@@ -39,14 +39,14 @@ export interface RegisteredDevice {
     mjpegRemotePort?: number;
     /** Screen capture mode: 'auto' (MJPEG + lossless fallback) or 'dvt' (CoreDevice/DVT only, skipping MJPEG). */
     captureSource?: 'auto' | 'dvt';
+    /** What drives the phone (phone-control.ts): 'wda' (the default when absent), 'coredevice' (USB HID, iOS 27+) or 'ble'. */
+    controlBackend?: ControlBackend;
     /** Device unlock passcode. Lives here (devices.json is 0600 and git-ignored), never in an API response. */
     passcode?: string;
     /** Per-device single-tap coordinate overrides, hand-edited in devices.json; merged over the profile by resolveDeviceCoordinates. */
     coordinates?: DeviceCoordinateOverrides;
     /** When true the farm keeps the entry but stops supervising it — no WDA, no worker, no discovery polling. */
     disabled?: boolean;
-    /** 'wda' (default) or 'ble': a BLE phone has no WDA at all (docs/ble-backend.md). */
-    controlBackend?: ControlBackend;
     /** BLE phones: the ESP32's serial port on the Mac (e.g. /dev/cu.usbserial-0001); else env BLE_SERIAL_PORT. */
     bleSerialPort?: string;
     /** BLE phones: pointer calibration written by npm run ble:calibrate (default: the iPhone 11 Pro Max's). */
@@ -56,12 +56,17 @@ export interface RegisteredDevice {
     pluginData: Record<string, JsonObject>;
 }
 
-/** The backend that drives this phone ('wda' unless devices.json says 'ble'). */
-export function controlBackend(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
+export const CONTROL_BACKENDS: readonly ControlBackend[] = ['wda', 'coredevice', 'ble'];
+
+/** The phone's control backend; 'wda' when devices.json doesn't say. */
+export function controlBackendOf(device: Pick<RegisteredDevice, 'controlBackend'>): ControlBackend {
     return device.controlBackend ?? 'wda';
 }
 
-/** Active devices that run WebDriverAgent (BLE phones have none: wda-service must leave them alone). */
+/** The old name of controlBackendOf. */
+export const controlBackend = controlBackendOf;
+
+/** Active devices that run WebDriverAgent (CoreDevice and BLE phones have none: wda-service must leave them alone). */
 export function wdaDevices(devices: readonly RegisteredDevice[]): RegisteredDevice[] {
     return activeDevices(devices).filter((device) => controlBackend(device) === 'wda');
 }
@@ -73,8 +78,8 @@ const positive = (value: unknown): value is number => typeof value === 'number' 
 /** Throws unless the BLE fields (controlBackend, bleSerialPort, bleCalibration, blePointer) are well formed. */
 export function validateBleSettings(device: RegisteredDevice): void {
     const who = device.name || device.udid;
-    if (device.controlBackend !== undefined && device.controlBackend !== 'wda' && device.controlBackend !== 'ble') {
-        throw new Error(`${who}: controlBackend must be "wda" or "ble", not ${JSON.stringify(device.controlBackend)}`);
+    if (device.controlBackend !== undefined && !CONTROL_BACKENDS.includes(device.controlBackend)) {
+        throw new Error(`${who}: controlBackend must be one of ${CONTROL_BACKENDS.join(', ')} (got ${JSON.stringify(device.controlBackend)})`);
     }
     if (device.bleSerialPort !== undefined && (typeof device.bleSerialPort !== 'string' || !device.bleSerialPort.trim())) {
         throw new Error(`${who}: bleSerialPort must be a serial device path such as /dev/cu.usbserial-0001`);
@@ -127,8 +132,8 @@ export function phonePorts(device: Pick<RegisteredDevice, 'wdaRemotePort' | 'mjp
 export function validatePhonePorts(devices: readonly RegisteredDevice[]): void {
     const owners = new Map<number, string>();
     for (const device of devices) {
-        // A BLE phone runs no WDA, so its (unused) in-phone ports can't clash with anything.
-        if (controlBackend(device) === 'ble') continue;
+        // CoreDevice and BLE phones run no WDA, so their (unused) in-phone ports can't clash with anything.
+        if (controlBackend(device) !== 'wda') continue;
         const { wda, mjpeg } = phonePorts(device);
         for (const port of [wda, mjpeg]) {
             if (!Number.isInteger(port) || port < 1024 || port > 65535) {
@@ -205,6 +210,7 @@ export async function saveRegisteredDevices(devices: RegisteredDevice[], registr
     const unique = new Set<string>();
     for (const device of devices) {
         coordinatesForProfile(device.coordinateProfile);
+        validateBleSettings(device);
         if (device.passcode !== undefined && !PASSCODE_PATTERN.test(device.passcode)) {
             throw new Error(`Device ${device.udid} passcode must contain at least four digits`);
         }

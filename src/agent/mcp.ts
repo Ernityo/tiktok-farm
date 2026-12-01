@@ -23,7 +23,7 @@ import type { Niche } from '../tiktok/niche.js';
 import { SWIPE_STYLES } from '../devices/swipe-profiles.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
 import { RegistryRemoteControl } from '../devices/registry-remote.js';
-import { WdaRemoteControl } from '../devices/wda-remote.js';
+import { BleRemoteControl } from '../devices/ble/ble-remote.js';
 import { MAX_TYPING_LENGTH } from '../devices/typing.js';
 import { closeExplore, exploreContext, look, saveScreenshot, swipe, tap } from './explore.js';
 
@@ -306,7 +306,7 @@ server.registerTool('unlock_phone', {
     try {
         const device = resolveDevice(await loadRegisteredDevices(), udid);
         const remote = await remotes.control(device.udid);
-        if (!(remote instanceof WdaRemoteControl)) return failure('Unlocking needs WDA; this is a BLE phone: unlock it by hand');
+        if (remote instanceof BleRemoteControl) return failure('A BLE phone cannot be unlocked over the mouse: unlock it by hand');
         if (!await remote.isLocked(device.udid)) {
             return { content: [{ type: 'text' as const, text: `${device.name.trim() || device.udid} is already unlocked` }] };
         }

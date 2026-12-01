@@ -4,12 +4,14 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import {
-    activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl, type HumanSwipe, type PhoneTouch,
+    activeDevices, loadRegisteredDevices, resolveDeviceCoordinates, WdaRemoteControl,
+    type AppSession, type HumanSwipe, type PhoneControl, type PhoneTouch,
 } from '@git-agni/phone-farm-core';
 import { imageExtension } from '../devices/screen-capture.js';
-import { WdaAppSession } from '../devices/wda-app-session.js';
-import { isBleRemote, openFlowApp, openFlowRemote, unlockPhone, type FlowApp } from '../devices/flow-control.js';
-import { BLE_MAX_SWIPE_START_Y_PT, BLE_MIN_SWIPE_TRAVEL_PT, type BleRemoteControl } from '../devices/ble/ble-remote.js';
+import { openAppSession, type WdaAppSession } from '../devices/wda-app-session.js';
+import { backendOfDevice, phoneControlForDevice } from '../devices/phone-control-factory.js';
+import type { ControlBackend } from '../devices/phone-control.js';
+import { BLE_MAX_SWIPE_START_Y_PT, BLE_MIN_SWIPE_TRAVEL_PT, BleRemoteControl } from '../devices/ble/ble-remote.js';
 import type { RegisteredDevice } from '../devices/registry.js';
 import { verifyWdaTarget } from '../devices/verify-wda.js';
 import { resolveSwipeStyle, SwipeGenerator, type SwipeProfile, type SwipeStyle } from '../devices/swipe-profiles.js';
@@ -97,11 +99,10 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What the session hands an adapter to act on the phone. */
 export interface AppContext {
-    /** The app: a WDA session, or on a BLE phone the app opened over CoreDevice (closed by disconnectApp). */
-    app: FlowApp;
-    /** The phone's control: WDA, or the BLE mouse (devices.json controlBackend "ble"). */
-    remoteControl: WdaRemoteControl | BleRemoteControl;
-    /** Taps and swipes, through WDA or the BLE mouse. */
+    /** The app opened for automation (closed by disconnectApp). */
+    app: AppSession;
+    remoteControl: PhoneControl;
+    /** Taps and swipes on the phone. */
     touch: PhoneTouch;
     device: RegisteredDevice;
     coordinates: ReturnType<typeof resolveDeviceCoordinates>;
@@ -109,8 +110,8 @@ export interface AppContext {
     scale: number;
     window: { width: number; height: number };
     screenshot(): Promise<Buffer>;
-    /** WDA's MJPEG settings before connectApp changed them; disconnectApp puts them back. */
-    mjpegRestore?: Record<string, unknown>;
+    /** Undoes connectApp's capture tuning (WDA: puts its MJPEG settings back); disconnectApp calls it. */
+    restoreCapture?: () => Promise<void>;
 }
 
 /** What an adapter reads off a fresh video's screenshot. */
@@ -293,6 +294,17 @@ export interface BenchSessionOptions {
     /** Wraps the app context once connected, e.g. to time every capture and touch. */
     wrapContext?(context: AppContext): AppContext;
     /**
+     * Drive the phone over this backend whatever devices.json says (bench:e2e --backend coredevice).
+     * Unset = the phone's own controlBackend, as before.
+     */
+    controlBackend?: ControlBackend;
+    /**
+     * Use this coordinate profile whatever devices.json says: the one the scenario's screens were
+     * made on (bench:e2e, from the bench device), so the farm's taps match the images.
+     * Unset = the phone's own profile, as before.
+     */
+    coordinateProfile?: string;
+    /**
      * Carry out the plan's likes, saves, comments and follows as given (Farm Bench's
      * scripted decider plans each action once): no random drops, no rate, warm-up or
      * spacing limits, follows not paced over the session (up to `follows`), and the
@@ -300,11 +312,29 @@ export interface BenchSessionOptions {
      */
     exactPlan?: boolean;
     /**
-     * Opens the app context instead of connectApp (WDA). Only the bench's dry-run
+     * Opens the app context instead of connectApp. Only the bench's dry-run
      * tests set it: a fake Farm Bench that shows the scenario's images and plays
      * the touches back. Real bench runs leave it unset.
      */
     connect?(device: RegisteredDevice, bundleId: string): Promise<AppContext>;
+}
+
+/** The phone as the session drives it: its devices.json entry, with the bench's backend over its own when one is given. */
+export function withControlBackend(device: RegisteredDevice, controlBackend: ControlBackend | undefined): RegisteredDevice {
+    return controlBackend === undefined ? device : { ...device, controlBackend };
+}
+
+/**
+ * The phone with the bench's backend and coordinate profile over its own. A forced profile
+ * that differs from the phone's drops the phone's single-tap overrides (they were made for
+ * its own layout).
+ */
+export function withBenchOverrides(device: RegisteredDevice, bench: Pick<BenchSessionOptions, 'controlBackend' | 'coordinateProfile'> | undefined): RegisteredDevice {
+    const withBackend = withControlBackend(device, bench?.controlBackend);
+    const profile = bench?.coordinateProfile;
+    if (profile === undefined || profile === coordinateProfile(device)) return withBackend;
+    const { coordinates: _dropped, ...rest } = withBackend;
+    return { ...rest, coordinateProfile: profile } as RegisteredDevice;
 }
 
 /**
@@ -647,36 +677,54 @@ export function resolveDevice(devices: readonly RegisteredDevice[], udid: string
 }
 
 /**
- * Unlocks the phone and opens a WDA session on the app. `launch` relaunches
+ * Unlocks the phone and opens the app for automation (WDA: a WDA session on
+ * it, after the identity check; CoreDevice: devicectl, no WDA at all). `launch` relaunches
  * it from cold (a doomscroll) and closes it again at disconnect; otherwise it
  * attaches to the app as it is on screen (e.g. to comment on the Reel already
  * showing) and leaves it open.
  */
 export async function connectApp(device: RegisteredDevice, bundleId: string, { launch }: { launch: boolean }): Promise<AppContext> {
     const coordinates = resolveDeviceCoordinates(coordinateProfile(device), device.coordinates);
-    const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
-    const remoteControl = openFlowRemote(device, {
-        deviceUdid: device.udid,
-        wdaUrl,
-        mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
-        passcode: device.passcode ?? process.env.IOS_PASSCODE,
-        passcodeKeypadLayout: coordinates.passcodeKeypad,
-        captureSource: device.captureSource,
-    });
-    // Before anything reaches the phone: the WDA on this port must be the one
-    // wda-service launched on this device (not another project's forward).
-    // A BLE phone has no WDA at all.
-    if (!isBleRemote(remoteControl)) await verifyWdaTarget(device.udid, wdaUrl);
-    console.log(`[agent] unlocking ${device.udid}`);
-    await unlockPhone(remoteControl, device.udid, (message) => console.log(`[agent] ${message}`));
-    const app = await openFlowApp(remoteControl, device.udid, bundleId, { launch });
-    let mjpegRestore: Record<string, unknown> | undefined;
+    const passcode = device.passcode ?? process.env.IOS_PASSCODE;
+    let remoteControl: PhoneControl;
+    let wda: WdaRemoteControl | undefined;
+    if (backendOfDevice(device) === 'wda') {
+        const wdaUrl = process.env.WDA_URL ?? `http://127.0.0.1:${device.wdaLocalPort ?? Number(process.env.WDA_LOCAL_PORT ?? 8100)}`;
+        wda = new WdaRemoteControl({
+            deviceUdid: device.udid,
+            wdaUrl,
+            mjpegUrl: process.env.MJPEG_URL ?? `http://127.0.0.1:${device.mjpegLocalPort ?? Number(process.env.MJPEG_LOCAL_PORT ?? 9100)}`,
+            passcode,
+            passcodeKeypadLayout: coordinates.passcodeKeypad,
+            captureSource: device.captureSource,
+        });
+        // Before anything reaches the phone: the WDA on this port must be the one
+        // wda-service launched on this device (not another project's forward).
+        await verifyWdaTarget(device.udid, wdaUrl);
+        remoteControl = wda;
+    } else {
+        // CoreDevice or BLE: no WDA URL, no identity check, no MJPEG. (BLE: no unlock either; it logs that the phone must be unlocked by hand.)
+        remoteControl = phoneControlForDevice(device, device.udid, { wda: { passcode, passcodeKeypadLayout: coordinates.passcodeKeypad } });
+    }
+    let app: AppSession;
+    let wdaApp: WdaAppSession | undefined;
     try {
-        if (!isBleRemote(remoteControl) && remoteControl.captureSource !== 'dvt' && app instanceof WdaAppSession) {
-            mjpegRestore = await currentMjpegSettings(app);
+        console.log(`[agent] unlocking ${device.udid}`);
+        await remoteControl.unlock(device.udid);
+        if (wda) app = wdaApp = await openAppSession(wda, device.udid, bundleId, { launch });
+        else app = await remoteControl.openApp(device.udid, bundleId, { launch });
+    } catch (error) {
+        remoteControl.close();
+        throw error;
+    }
+    let restoreCapture: (() => Promise<void>) | undefined;
+    try {
+        if (wda && wdaApp && wda.captureSource !== 'dvt') {
+            const mjpegRestore = await currentMjpegSettings(wdaApp);
+            if (mjpegRestore) restoreCapture = () => restoreMjpegSettings(wdaApp!, mjpegRestore);
             // Full resolution, as /screenshot: the caption crop, OCR and pixel checks use the same coordinates.
             // (captureScreen checks every frame's size anyway, and falls back to lossless screenshot.)
-            await remoteControl.setSessionSettings(app.sessionId, {
+            await wda.setSessionSettings(wdaApp.sessionId, {
                 mjpegScalingFactor: 100, mjpegServerScreenshotQuality: FRAME_QUALITY, mjpegServerFramerate: FRAME_RATE,
             });
         }
@@ -688,10 +736,10 @@ export async function connectApp(device: RegisteredDevice, bundleId: string, { l
             app, remoteControl, touch: remoteControl.touch(device.udid), device, coordinates, scale,
             window: { width: screenSize.width, height: screenSize.height },
             screenshot: () => remoteControl.captureScreen(device.udid),
-            ...(mjpegRestore ? { mjpegRestore } : {}),
+            ...(restoreCapture ? { restoreCapture } : {}),
         };
     } catch (error) {
-        await disconnectApp({ app, remoteControl, mjpegRestore });
+        await disconnectApp({ app, remoteControl, restoreCapture });
         throw error;
     }
 }
@@ -712,19 +760,23 @@ async function currentMjpegSettings(app: WdaAppSession): Promise<Record<string, 
 }
 
 /**
- * Ends the WDA session (closing the app if connectApp launched it). The MJPEG
- * settings are process-wide in WDA, so the ones connectApp found are put back
- * first: otherwise the dashboard's live view would keep streaming full-res
+ * Puts back the MJPEG settings connectApp found. They are process-wide in
+ * WDA: otherwise the dashboard's live view would keep streaming full-res
  * frames at 30 fps after the run.
  */
-export async function disconnectApp(context: Pick<AppContext, 'app' | 'remoteControl' | 'mjpegRestore'>): Promise<void> {
-    const { app } = context;
-    if (context.mjpegRestore && app instanceof WdaAppSession) {
-        await app.remote.setSessionSettings(app.sessionId, context.mjpegRestore).catch((error: unknown) => {
-            console.warn(`[agent] could not restore WDA's MJPEG settings: ${error instanceof Error ? error.message : String(error)}`);
-        });
-    }
-    await app.close().catch(() => undefined);
+async function restoreMjpegSettings(app: WdaAppSession, settings: Record<string, unknown>): Promise<void> {
+    await app.remote.setSessionSettings(app.sessionId, settings).catch((error: unknown) => {
+        console.warn(`[agent] could not restore WDA's MJPEG settings: ${error instanceof Error ? error.message : String(error)}`);
+    });
+}
+
+/**
+ * Ends the app session (closing the app if connectApp launched it), after
+ * undoing connectApp's capture tuning, and releases the phone's controls.
+ */
+export async function disconnectApp(context: Pick<AppContext, 'app' | 'remoteControl' | 'restoreCapture'>): Promise<void> {
+    await context.restoreCapture?.();
+    await context.app.close().catch(() => undefined);
     await context.remoteControl.close();
 }
 
@@ -782,8 +834,8 @@ export class AgentSession {
     ) {
         if (account && adapter.ensureAccount) this.accountCheckAfter = 1 + Math.floor(Math.random() * 2);
         // BLE phones swipe longer than the recorded flicks (BLE_MIN_SWIPE_TRAVEL_PT); WDA phones as before.
-        const minTravel = isBleRemote(context.remoteControl) ? Math.max(adapter.minSwipeTravel ?? 0, BLE_MIN_SWIPE_TRAVEL_PT) : adapter.minSwipeTravel;
-        const maxStartY = isBleRemote(context.remoteControl) ? BLE_MAX_SWIPE_START_Y_PT : undefined;
+        const minTravel = context.remoteControl instanceof BleRemoteControl ? Math.max(adapter.minSwipeTravel ?? 0, BLE_MIN_SWIPE_TRAVEL_PT) : adapter.minSwipeTravel;
+        const maxStartY = context.remoteControl instanceof BleRemoteControl ? BLE_MAX_SWIPE_START_Y_PT : undefined;
         this.swipes = swipeStyle ? new SwipeGenerator(swipeStyle, Math.random, minTravel, maxStartY) : undefined;
         if (extras.search) this.searchState = 'pending';
     }
@@ -811,7 +863,7 @@ export class AgentSession {
     /** Unlocks the phone, opens the app's feed, and observes the first video (the account is checked a video or two later). */
     static async start(options: StartOptions): Promise<{ session: AgentSession; observation: Observation }> {
         const { adapter } = options;
-        const device = resolveDevice(await loadRegisteredDevices(), options.udid);
+        const device = withBenchOverrides(resolveDevice(await loadRegisteredDevices(), options.udid), options.bench);
         const account = options.account ? normalizeHandle(options.account) : undefined;
         if (account) adapter.checkAccount?.(device, account);
         const steps = sessionStartSteps(options.bench !== undefined);
@@ -842,7 +894,7 @@ export class AgentSession {
             const lengthMs = sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
                 app: adapter.app, udid: device.udid, account, niche, personality: options.personality, minutes: options.minutes,
-                frames: { source: 'mjpeg', quality: FRAME_QUALITY, ...(FRAME_COMPARE ? { compare: true } : {}) },
+                frames: { source: backendOfDevice(device) === 'coredevice' ? 'coredevice' : 'mjpeg', quality: FRAME_QUALITY, ...(FRAME_COMPARE ? { compare: true } : {}) },
                 goal: options.goal ?? 'niche',
                 ...(options.follows ? { follows: options.follows } : {}),
                 ...(options.search ? { search: options.search } : {}),
