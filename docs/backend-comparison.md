@@ -125,6 +125,8 @@ Detectable signals found (all "known, expected" in the scorecard, so the run pas
 | Predicted touches on swipes | Share of swipe moves for which iOS gives a predicted next point | 2%, 1%, 0% | limit: at least 30% | Inherent (same note) |
 | Accessibility tree reads | Times Farm Bench's accessibility text was read | 42 in every run | limit 0 | Unknown. The same count appears on the 11 Pro Max when it types (42 and 48) and 0 when it does not. It is about 2 per change of the text box. `docs/ble-backend.md` says the cause is not known |
 
+Note added after these runs (2026-12-01): the accessibility reads counted here are not a tell. Typing in Farm Bench's comment box makes iOS read the tree about twice per text change, for a person's finger too (10 letters by finger: 20 reads). The scorecard now counts only reads away from typing, and WDA is no longer excused for them (`docs/bench-replay.md`).
+
 Open problems:
 
 - At 21:04:45 local time, after the three XR runs, the Mac's `usbmuxd` dropped every phone and did not list

@@ -116,7 +116,7 @@ const typing = z.strictObject({
 });
 
 export const ENVIRONMENT_EVENTS = [
-    'screenCaptured', 'assistiveTouch', 'voiceOver', 'switchControl', 'mice', 'hardwareKeyboard', 'hover', 'keyPress',
+    'screenCaptured', 'sceneCaptured', 'assistiveTouch', 'voiceOver', 'switchControl', 'mice', 'hardwareKeyboard', 'hover', 'keyPress',
     'accessibilityRead', 'background', 'keyboardOpened', 'textReturn', 'screenSizeMismatch', 'secureLayerUnavailable',
     'missingScreen', 'missingImage',
 ] as const;
@@ -163,6 +163,8 @@ export const replayResultsSchema = z.strictObject({
     gestures: z.array(gesture),
     typing: z.array(typing),
     environment: z.array(environmentEvent),
+    /** When each accessibility read happened (ms since the start; the first 5000). Absent from older builds of the app. */
+    accessibilityReadTimes: z.array(z.number()).optional(),
     counts,
 });
 

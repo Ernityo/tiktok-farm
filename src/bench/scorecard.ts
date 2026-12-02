@@ -100,9 +100,10 @@ const COMMON: Omit<BenchThresholds, 'expectedFail'> = {
 };
 
 export const BENCH_THRESHOLDS: Record<Backend, BenchThresholds> = {
-    // WDA's synthetic touches: fixed contact size, zero tolerance, its own clock;
-    // and WDA reads the accessibility tree. Known; the run still passes.
-    wda: { ...COMMON, expectedFail: [...LOW_LEVEL_TELLS, 'accessibility-reads'] },
+    // WDA's synthetic touches: fixed contact size, zero tolerance, its own clock.
+    // Known; the run still passes. (Accessibility reads are not one: the farm's WDA
+    // makes none, the reads seen while typing are iOS's own, see accessibilityReads.)
+    wda: { ...COMMON, expectedFail: [...LOW_LEVEL_TELLS] },
     // A BLE finger has no excuse.
     ble: { ...COMMON, expectedFail: [] },
     // CoreDevice HID (iOS 27, no WDA): no thresholds or known fails of its own
@@ -110,6 +111,52 @@ export const BENCH_THRESHOLDS: Record<Backend, BenchThresholds> = {
     // what it really fails (docs/ios27-coredevice-control-plan.md, step 5).
     coredevice: { ...COMMON, expectedFail: [] },
 };
+
+// ---------------------------------------------------------------------------
+// Accessibility reads
+
+/**
+ * A read this soon after a change of the text box is iOS's own: typing in Farm Bench's comment box
+ * reads the screen's accessibility tree about twice per change, for a person's finger too
+ * (10 letters by finger on the XR: 20 reads, none before the first letter; 2026-12-01).
+ * Measured: every read came 8–56 ms after its change (XR over WDA and 11 Pro Max over BLE, 42 reads each).
+ */
+export const TYPING_READ_WINDOW_MS = 250;
+
+export interface AccessibilityReads {
+    /** Reads away from any change of the text box: what WDA / XCTest snapshots would add. */
+    other: number;
+    /** Reads just after a change of the text box (iOS's own). */
+    typing: number;
+    /** False for results from an older app build, which has the total only: `other` is then the total. */
+    timed: boolean;
+}
+
+export function accessibilityReads(results: ReplayResults): AccessibilityReads {
+    const total = results.counts.accessibilityReads;
+    const times = results.accessibilityReadTimes;
+    if (!times) return { other: total, typing: 0, timed: false };
+    const changes = results.typing.map((change) => change.atMs);
+    const typing = times.filter((at) => changes.some((change) => at >= change && at - change <= TYPING_READ_WINDOW_MS)).length;
+    // Reads past the app's cap have no time: they count as other.
+    return { other: Math.max(total, times.length) - typing, typing, timed: true };
+}
+
+function accessibilityReadsCheck(results: ReplayResults): Draft {
+    const reads = accessibilityReads(results);
+    const base = { id: 'accessibility-reads', section: 'environment' as const, label: 'Accessibility tree reads (not from typing)' };
+    const expected = '0 (WDA and XCTest read it; a finger doesn\'t, except iOS\'s own reads at each change of the text box)';
+    if (!reads.timed && reads.other > 0 && results.typing.length > 0) {
+        return {
+            ...base, value: `${reads.other} in all`, expected, pass: undefined,
+            note: 'recorded by an older Farm Bench: the reads iOS makes while typing can\'t be set apart',
+        };
+    }
+    return {
+        ...base, value: String(reads.other), expected, pass: reads.other === 0,
+        ...(reads.typing ? { note: `${reads.typing} more within ${TYPING_READ_WINDOW_MS} ms after a text change (iOS's own, a finger gets them too)` } : {}),
+    };
+}
 
 // ---------------------------------------------------------------------------
 // Small statistics
@@ -597,6 +644,7 @@ export function environmentChecks(results: ReplayResults): Draft[] {
     const problems = ['screenSizeMismatch', 'missingScreen', 'missingImage'].filter((name) => environmentValues(results, name).length);
     return [
         flag('screen-captured', 'screenCaptured', 'Screen recorded / mirrored (isCaptured)', 'off'),
+        flag('scene-captured', 'sceneCaptured', 'Scene recorded / mirrored (sceneCaptureState)', 'off'),
         flag('assistive-touch', 'assistiveTouch', 'AssistiveTouch', 'off'),
         flag('voice-over', 'voiceOver', 'VoiceOver', 'off'),
         flag('switch-control', 'switchControl', 'Switch Control', 'off'),
@@ -604,10 +652,7 @@ export function environmentChecks(results: ReplayResults): Draft[] {
         flag('hardware-keyboard', 'hardwareKeyboard', 'Hardware keyboard connected', 'off'),
         { id: 'hover', section: 'environment', label: 'Hover events', value: String(results.counts.hoverEvents), expected: '0', pass: results.counts.hoverEvents === 0 },
         { id: 'key-presses', section: 'environment', label: 'Hardware key presses', value: String(results.counts.keyPresses), expected: '0', pass: results.counts.keyPresses === 0 },
-        {
-            id: 'accessibility-reads', section: 'environment', label: 'Accessibility tree reads', value: String(results.counts.accessibilityReads),
-            expected: '0 (WDA and XCTest read it; a finger doesn\'t)', pass: results.counts.accessibilityReads === 0,
-        },
+        accessibilityReadsCheck(results),
         { id: 'foreground', section: 'environment', label: 'Farm Bench stayed in front', value: background ? 'went to the background' : 'yes', expected: 'yes', pass: !background },
         {
             id: 'scenario-ok', section: 'environment', label: 'Screens shown 1:1, none missing',

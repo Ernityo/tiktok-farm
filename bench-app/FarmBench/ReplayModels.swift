@@ -275,5 +275,8 @@ struct ReplayResults: Codable {
     var gestures: [ReplayGesture] = []
     var typing: [ReplayTyping] = []
     var environment: [ReplayEnvironmentEvent] = []
+    /// When each accessibility read happened (ms since the start; the first 5000). The scorecard sets apart
+    /// the ones iOS makes itself at each change of the text box (a finger gets those too).
+    var accessibilityReadTimes: [Double] = []
     var counts = ReplayCounts()
 }

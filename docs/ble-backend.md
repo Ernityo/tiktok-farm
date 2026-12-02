@@ -204,4 +204,5 @@ builds them for an entry with `"hands": "ble"`, with `HelperEyes` (DVT screensho
   `openPhone` and work on it.
 - Detection tells Farm Bench sees on BLE: a mouse is connected (`mice=1`), hover events (~400-700 per run),
   touch radius constant (44.80, tolerance 0), no predicted touches, and 42 accessibility reads during typing
-  (cause not known yet).
+  (not a tell: iOS makes them at each change of the text box, for a finger too; the scorecard sets them apart since
+  2026-12-01, see docs/bench-replay.md).
