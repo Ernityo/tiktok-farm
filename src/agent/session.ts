@@ -264,6 +264,8 @@ export interface StartOptions {
     noComments?: boolean;
     /** Turns comments on for apps that only comment when asked (`commentsOptIn`: TikTok). `noComments` still wins. */
     comments?: boolean;
+    /** Comments per session at most (a scroll mode's cap); unset = MAX_COMMENTS_PER_SESSION, 0 = never comment. */
+    maxComments?: number;
     /** Search once, part-way through the session. */
     search?: SearchDetour;
     /** Extra fields written to session.json and summary.json (e.g. the warm-up day and phase). */
@@ -785,7 +787,7 @@ export class AgentSession {
         readonly niche: Niche,
         readonly personality: Personality,
         private readonly swipeStyle: SwipeProfile | undefined,
-        private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'comments' | 'search' | 'meta' | 'source'> & { lengthMs: number; bench?: boolean; exactPlan?: boolean },
+        private readonly extras: Pick<StartOptions, 'goal' | 'follows' | 'noComments' | 'comments' | 'maxComments' | 'search' | 'meta' | 'source'> & { lengthMs: number; bench?: boolean; exactPlan?: boolean },
     ) {
         if (account && adapter.ensureAccount) this.accountCheckAfter = 1 + Math.floor(Math.random() * 2);
         // Some hands have swipe limits (BLE: longer than the recorded flicks, and not from the bottom edge).
@@ -808,7 +810,7 @@ export class AgentSession {
     }
 
     private canComment(): boolean {
-        if (!this.adapter.comment || this.extras.noComments) return false;
+        if (!this.adapter.comment || this.extras.noComments || this.extras.maxComments === 0) return false;
         return !this.adapter.commentsOptIn || this.extras.comments === true;
     }
 
@@ -853,6 +855,7 @@ export class AgentSession {
                 frames: sessionFrames(context.phone),
                 goal: options.goal ?? 'niche',
                 ...(options.follows ? { follows: options.follows } : {}),
+                ...(options.maxComments !== undefined ? { maxComments: options.maxComments } : {}),
                 ...(options.search ? { search: options.search } : {}),
                 ...(options.meta ? { meta: options.meta } : {}),
                 ...(options.source ? { source: options.source } : {}),
@@ -864,7 +867,7 @@ export class AgentSession {
             const session = new AgentSession(
                 adapter, context, Date.now() + lengthMs, logDirectory, account, niche, options.personality, swipeStyle,
                 {
-                    lengthMs, goal: options.goal, follows: options.follows, noComments: options.noComments, comments: options.comments, search: options.search,
+                    lengthMs, goal: options.goal, follows: options.follows, noComments: options.noComments, comments: options.comments, maxComments: options.maxComments, search: options.search,
                     meta: options.meta, source: options.source, bench: options.bench !== undefined, exactPlan: options.bench?.exactPlan === true,
                 },
             );
@@ -976,8 +979,8 @@ export class AgentSession {
                 // The model only sees a comments line while one may be left now.
                 ? {
                     comments: this.comments,
-                    commentsAllowed: this.commentsWarm() && commentOpen(judgedIncludingThis, this.comments, this.lastCommentAt, commentChance(this.personality))
-                        ? commentAllowance(judgedIncludingThis, commentChance(this.personality)) : this.comments,
+                    commentsAllowed: this.commentsWarm() && commentOpen(judgedIncludingThis, this.comments, this.lastCommentAt, commentChance(this.personality), this.extras.maxComments)
+                        ? commentAllowance(judgedIncludingThis, commentChance(this.personality), this.extras.maxComments) : this.comments,
                 }
                 : {}),
         };
@@ -1094,6 +1097,7 @@ export class AgentSession {
             const timed = timePlan(supported, this.personality, {
                 judged: this.decisionMs.length, likes: this.likes, saves: this.saves, comments: this.comments,
                 ...(this.lastCommentAt !== undefined ? { lastCommentAt: this.lastCommentAt } : {}),
+                ...(this.extras.maxComments !== undefined ? { maxComments: this.extras.maxComments } : {}),
             }, Math.random, { keepPlanned: exact });
             this.decisionMs.push(decidedAt - video.observedAt);
             if (logExtra.auto === undefined) this.timeToDecisionMs.push(decidedAt - video.arrivedAt);

@@ -78,6 +78,8 @@ export interface EngagementSoFar {
     comments?: number;
     /** Videos judged when the last comment was left. */
     lastCommentAt?: number;
+    /** The session's comment cap (default MAX_COMMENTS_PER_SESSION). */
+    maxComments?: number;
 }
 
 /**
@@ -150,7 +152,7 @@ export function timePlan(
     let commentAtMs: number | undefined;
     const comment = sanitizeComment(plan.comment);
     if (comment && plan.watch === 'full'
-        && (keep || (random() < COMMENT_KEEP_CHANCE && commentOpen(judged, soFar.comments ?? 0, soFar.lastCommentAt, commentChance(personality))))) {
+        && (keep || (random() < COMMENT_KEEP_CHANCE && commentOpen(judged, soFar.comments ?? 0, soFar.lastCommentAt, commentChance(personality), soFar.maxComments)))) {
         // People comment once they've watched a bit (and liked, if they did).
         commentAtMs = Math.max((likeAtMs ?? 0) + MIN_ACTION_GAP_MS, between(3000, 9000, random));
     }

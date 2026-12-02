@@ -6,19 +6,21 @@ import { TIKTOK_PLUGIN_ID } from './runtime-settings.js';
 
 /**
  * Warm-up of a fresh account, three short agentic sessions a day (morning,
- * noon, evening), never commenting. Each session can run TikTok, then
+ * noon, evening). Each session can run TikTok, then
  * Instagram Reels, then Facebook Reels back to back (WARMUP_APP_ORDER); the
  * search below is TikTok-only for now:
  *
- *   days 1-2  persona: the feed learns who the person is (their broad,
- *             everyday interests from the niche's `persona`).
- *   days 3-5  niche: the feed is pulled to the niche. Once a day the session
+ *   days 1-2  persona (scroll mode warmup1): the feed learns who the person
+ *             is (their broad, everyday interests from the niche's `persona`).
+ *   days 3-5  niche (scroll mode warmup2): the feed is pulled to the niche. Once a day the session
  *             scrolls For You 1-5 min, searches a niche keyword, watches some
  *             results, then goes back to For You. Aim: ~70% of For You videos
  *             on-niche by the end of day 5.
- *   day 6+    done: plain niche sessions (no search).
+ *   day 6+    done: scroll mode normal (no search).
  *
- * Both phases follow ~5 creators per session that fit what is being taught.
+ * Follows and the comment cap of each phase come from its scroll mode
+ * (src/agent/scroll-modes.ts): warmup1 2-3 follows and at most 1 comment,
+ * warmup2 5-10 follows and at most 3 comments, normal 0-1 and at most 1.
  * The start day (in the timezone the warm-up was started in) is stored per
  * account under `pluginData["com.git-agni.tiktok"].warmups["@handle"]`.
  */
@@ -36,7 +38,6 @@ export const WARMUP_PLAN = {
     nicheDays: 3,
     /** On-niche share of For You videos the niche phase aims for by its last day. */
     targetOnNicheShare: 0.7,
-    followsPerSession: 5,
 } as const;
 
 /** Apps a warm-up session runs, one after the other, in this order. */

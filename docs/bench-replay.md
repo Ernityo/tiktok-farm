@@ -524,7 +524,7 @@ With the scripted decider the session carries the plan out exactly (`exactPlan` 
 follows not spread over the session, and the follow way (+ or profile) from the plan. Timings still
 vary like in a real session. TikTok only comments when the session is started with
 `comments: true` (`commentsOptIn` on the adapter); bench:e2e does that when a comment is planned, a
-normal `agent:scroll` on TikTok never comments. With `--model-decisions` the model decides and the
+`agent:scroll` and the warm-up always pass it (every scroll mode comments, up to its cap). With `--model-decisions` the model decides and the
 session's normal humanising applies (no plan, no planned / done table).
 
 What the session does differently on Farm Bench (only with the bench option, `StartOptions.bench`;

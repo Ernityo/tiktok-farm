@@ -3,17 +3,24 @@
 // posts and non-Reel cards are skipped in code; every other video is judged
 // by the model in one stateless call.
 //
-//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--warmup-style] [--comments]
+//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--mode normal|warmup1|warmup2] [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed]
 //
-// --warmup-style watches like the warm-up does: off-niche videos the persona
-// would enjoy are watched instead of skipped, and long skip streaks are broken.
+// --mode picks the kind of session (src/agent/scroll-modes.ts):
+//   normal   (default) niche based, at most 1 comment, 0-1 follow
+//   warmup1  profile based (the niche's persona), at most 1 comment, 2-3 follows
+//   warmup2  niche based, at most 3 comments, 5-10 follows
+// Likes, saves and watch lengths come from --personality and from how well each
+// video matches. The warm-up modes watch like the person behind a fresh account:
+// off-niche videos the persona would enjoy are watched instead of skipped, and
+// long skip streaks are broken. The search detour is the warm-up task's only
+// (npm run agent:warmup).
 //
 // TikTok: after the first video or two the session checks the account on the
 // Profile tab and switches to --account if the phone is on another one.
 // Facebook/Instagram: --account only picks the niche (that app's niche for the
 // handle, else its TikTok niche); or pass --niche. They like but never save.
-// Facebook and Instagram also comment, rarely (AGENT_COMMENT_CHANCE raises the rate).
-// TikTok comments only with --comments (its sheet is opt-in), at the same rate.
+// Every mode comments on every app, rarely (AGENT_COMMENT_CHANCE raises the rate),
+// up to the mode's cap; skimmers never comment.
 //
 // --language is the language videos must be in (the phone's language: TikTok
 // shows a translation link on anything else); other videos are skipped.
@@ -28,6 +35,7 @@ import { SWIPE_STYLES, type SwipeStyle } from '../devices/swipe-profiles.js';
 import { AGENT_ADAPTERS } from './adapters.js';
 import { runSession } from './loop.js';
 import { AgentSession } from './session.js';
+import { followsFor, parseScrollMode, REAL_PERSON_SKIP_STREAK, SCROLL_MODES } from './scroll-modes.js';
 
 const PERSONALITIES: readonly Personality[] = ['skimmer', 'casual', 'engaged'];
 
@@ -41,8 +49,7 @@ const { values } = parseArgs({
         niche: { type: 'string' },
         language: { type: 'string', default: 'French' },
         'swipe-style': { type: 'string' },
-        'warmup-style': { type: 'boolean', default: false },
-        comments: { type: 'boolean', default: false },
+        mode: { type: 'string', default: 'normal' },
     },
 });
 const swipeStyle = values['swipe-style'] as SwipeStyle | undefined;
@@ -57,6 +64,9 @@ const minutes = Number.parseInt(values.minutes, 10);
 if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) throw new Error('--minutes must be 1-60');
 const personality = values.personality as Personality;
 if (!PERSONALITIES.includes(personality)) throw new Error(`--personality must be one of ${PERSONALITIES.join(', ')}`);
+const mode = parseScrollMode(values.mode);
+const spec = SCROLL_MODES[mode];
+const follows = AGENT_ADAPTERS[app].follow ? followsFor(mode) : 0;
 const apiKey = process.env.OPENROUTER_API_KEY;
 if (!apiKey) throw new Error('Set OPENROUTER_API_KEY in .env');
 const model = process.env.AGENT_MODEL || DEFAULT_AGENT_MODEL;
@@ -68,13 +78,19 @@ const startOptions = {
     ...(values.udid ? { udid: values.udid } : {}),
     ...(values.niche ? { niche: { description: values.niche, keywords: [], avoid: [] } } : {}),
     ...(swipeStyle ? { swipeStyle } : {}),
-    ...(values.comments ? { comments: true } : {}),
+    goal: spec.goal,
+    follows,
+    // TikTok comments only when asked (its adapter's commentsOptIn): every mode asks.
+    comments: true,
+    maxComments: spec.maxComments,
+    meta: { mode },
 };
 const { session, observation: first } = await AgentSession.start({ ...startOptions, adapter: AGENT_ADAPTERS[app], source: 'runner' });
 const decider = new OpenRouterDecider(apiKey, model, systemPrompt(session.niche, personality, values.language, app, {
-    noOcrText: true, realPerson: values['warmup-style'], ...(values.comments ? { comments: true } : {}),
+    goal: spec.goal, follows: follows > 0, comments: true, noOcrText: true, realPerson: spec.realPerson,
 }));
-console.log(`[scroll] ${app} · ${session.account ?? 'current account'} · ${personality} · ${minutes} min · ${model}\n[scroll] niche: ${session.niche.description}${session.niche.avoid.length ? ` · avoid: ${session.niche.avoid.join(', ')}` : ''} · language: ${values.language}`);
+console.log(`[scroll] ${app} · ${session.account ?? 'current account'} · ${spec.label} · ${personality} · ${minutes} min · ${model}\n[scroll] niche: ${session.niche.description}${session.niche.avoid.length ? ` · avoid: ${session.niche.avoid.join(', ')}` : ''} · language: ${values.language}`);
+console.log(`[scroll] ${follows ? `${follows} follow${follows > 1 ? 's' : ''}` : 'no follows'} · at most ${spec.maxComments} comment${spec.maxComments > 1 ? 's' : ''}`);
 
 let stopping = false;
 process.once('SIGINT', () => {
@@ -84,7 +100,7 @@ process.once('SIGINT', () => {
 
 const { summary, error } = await runSession(session, first, decider, {
     model, shouldStop: () => stopping, log: (line) => console.log(`[scroll] ${line}`),
-    ...(values['warmup-style'] ? { skipStreak: [3, 6] as [number, number] } : {}),
+    ...(spec.realPerson ? { skipStreak: REAL_PERSON_SKIP_STREAK } : {}),
 });
 if (error) {
     console.error(`[scroll] ${error instanceof Error ? error.message : String(error)}`);

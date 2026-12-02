@@ -1,7 +1,8 @@
 // One warm-up session (see src/tiktok/warmup.ts for the plan): works out the
 // account's warm-up day and phase, then runs an agentic session per app, back
-// to back in the order TikTok → Instagram → Facebook, each teaching the feed
-// the persona (days 1-2) or the niche (days 3-5) and following ~5 creators.
+// to back in the order TikTok → Instagram → Facebook. Days 1-2 run scroll mode
+// warmup1 (persona, at most 1 comment, 2-3 follows), days 3-5 warmup2 (niche,
+// at most 3 comments, 5-10 follows), later days normal (see src/agent/scroll-modes.ts).
 // Only TikTok searches (once a day) and checks/switches the account; on
 // Instagram and Facebook the phone must already be on the account, and the
 // TikTok handle's niche is used.
@@ -22,6 +23,7 @@ import { AGENT_ADAPTERS } from './adapters.js';
 import { DEFAULT_AGENT_MODEL, OpenRouterDecider, assertGoalFits, systemPrompt, type AgentApp, type ScrollGoal } from './model.js';
 import { runSession } from './loop.js';
 import { AgentSession, resolveDevice, type SearchDetour } from './session.js';
+import { followsFor, modeForPhase, REAL_PERSON_SKIP_STREAK, SCROLL_MODES, type ScrollMode } from './scroll-modes.js';
 import { describePause, loadPauses, pauseFor } from './verification.js';
 import type { Personality } from '../tiktok/doomscroll-profile.js';
 import { nicheForAccount, normalizeHandle, type Niche } from '../tiktok/niche.js';
@@ -34,16 +36,15 @@ const PERSONALITIES: readonly Personality[] = ['skimmer', 'casual', 'engaged'];
 /** A search query longer than this is too long to type; a niche description is only used when shorter. */
 const MAX_QUERY_CHARS = 40;
 
-/** Model skips in a row before the next one is watched briefly anyway (see runSession). */
-const SKIP_STREAK: [number, number] = [3, 6];
-
 const between = (min: number, max: number) => Math.round(min + Math.random() * (max - min));
 
 export interface WarmupSessionPlan {
     day: number;
     phase: WarmupPhase;
+    mode: ScrollMode;
     goal: ScrollGoal;
     follows: number;
+    maxComments: number;
     search?: SearchDetour;
     /** Why there is no search in a niche-phase session. */
     noSearchReason?: string;
@@ -63,15 +64,16 @@ export async function planWarmupSession(
     const day = warmupDay(state, now);
     if (day < 1 && !options.phase) throw new Error(`${account}'s warm-up starts on ${state.startedOn}`);
     const phase = options.phase ?? warmupPhase(day);
-    if (phase === 'done') return { day, phase, goal: 'niche', follows: 0 };
-    const follows = between(WARMUP_PLAN.followsPerSession - 1, WARMUP_PLAN.followsPerSession + 1);
-    if (phase === 'persona') return { day, phase, goal: 'persona', follows };
+    const mode = modeForPhase(phase);
+    const spec = SCROLL_MODES[mode];
+    const base = { day, phase, mode, goal: spec.goal, follows: followsFor(mode), maxComments: spec.maxComments };
+    if (phase !== 'niche') return base;
 
-    if (searchedOn(await warmupRuns(device.udid, account, state), localDate(now, state.timezone))) return { day, phase, goal: 'niche', follows, noSearchReason: 'already searched today' };
+    if (searchedOn(await warmupRuns(device.udid, account, state), localDate(now, state.timezone))) return { ...base, noSearchReason: 'already searched today' };
     const query = searchQuery(niche);
-    if (!query) return { day, phase, goal: 'niche', follows, noSearchReason: 'the niche has no keywords to search' };
+    if (!query) return { ...base, noSearchReason: 'the niche has no keywords to search' };
     return {
-        day, phase, goal: 'niche', follows,
+        ...base,
         // Scroll For You 1-5 min first, then a handful of results.
         search: { query, afterMs: between(60_000, 300_000), videos: between(4, 8) },
     };
@@ -126,11 +128,12 @@ async function main(): Promise<void> {
     const searchText = plan.search
         ? `search "${plan.search.query}" after ${Math.round(plan.search.afterMs / 1000)} s, ${plan.search.videos} results`
         : plan.noSearchReason ? `no search (${plan.noSearchReason})` : 'no search';
-    console.log(`[warmup] ${account} · day ${plan.day} · ${plan.phase} · ${plan.goal === 'persona' ? `persona: ${niche.persona}` : `niche: ${niche.description}`}`);
+    const spec = SCROLL_MODES[plan.mode];
+    console.log(`[warmup] ${account} · day ${plan.day} · ${plan.phase} · ${spec.label} · ${plan.goal === 'persona' ? `persona: ${niche.persona}` : `niche: ${niche.description}`}`);
     for (const app of apps) {
         const { follows } = appPlan(app);
         const appSearch = app !== 'tiktok' || plan.phase !== 'niche' ? 'no search' : searchText;
-        console.log(`[warmup] ${AGENT_ADAPTERS[app].label}: ${minutes} min · ${personality} · ${follows ? `~${follows} follows` : 'no follows'} · ${appSearch} · no comments`);
+        console.log(`[warmup] ${AGENT_ADAPTERS[app].label}: ${minutes} min · ${personality} · ${follows ? `${follows} follows` : 'no follows'} · ${appSearch} · at most ${plan.maxComments} comment${plan.maxComments > 1 ? 's' : ''}`);
     }
     if (values['dry-run']) return;
 
@@ -156,21 +159,22 @@ async function main(): Promise<void> {
         try {
             const { session, observation } = await AgentSession.start({
                 adapter, minutes, personality, account, udid: device.udid, niche,
-                goal: plan.goal, follows, noComments: true,
+                // TikTok comments only when asked (its adapter's commentsOptIn).
+                goal: plan.goal, follows, comments: true, maxComments: plan.maxComments,
                 ...(search ? { search } : {}),
-                meta: { warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn, apps } },
+                meta: { mode: plan.mode, warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn, apps } },
                 source: 'warmup',
             });
             const decider = new OpenRouterDecider(apiKey, model, systemPrompt(niche, personality, values.language, app, {
-                goal: plan.goal, follows: follows > 0, noComments: true, noOcrText: true, realPerson: true,
+                goal: plan.goal, follows: follows > 0, comments: true, noOcrText: true, realPerson: spec.realPerson,
             }));
             const { summary, error } = await runSession(session, observation, decider, {
-                model, shouldStop: () => stopping, log, skipStreak: SKIP_STREAK,
+                model, shouldStop: () => stopping, log, ...(spec.realPerson ? { skipStreak: REAL_PERSON_SKIP_STREAK } : {}),
             });
             const feed = app === 'tiktok' ? 'For You' : 'Reels';
             const share = `${Math.round(summary.feedOnNicheShare * 100)}% of ${summary.feedVideos} ${feed} videos on-${plan.goal === 'persona' ? 'persona' : 'niche'}`;
             const target = plan.phase === 'niche' ? ` (aim: ~${Math.round(WARMUP_PLAN.targetOnNicheShare * 100)}% by day ${WARMUP_PLAN.personaDays + WARMUP_PLAN.nicheDays})` : '';
-            log(`done: ${share}${target} · ${summary.likes} likes · ${summary.saves} saves · ${summary.follows} follows`
+            log(`done: ${share}${target} · ${summary.likes} likes · ${summary.saves} saves · ${summary.follows} follows · ${summary.comments} comments`
                 + `${summary.search ? ` · search "${summary.search.query}": ${summary.search.videos} videos${summary.search.error ? ` (${summary.search.error})` : ''}` : ''}`);
             log(`summary: ${JSON.stringify(summary)}`);
             if (summary.reason === 'verification') {

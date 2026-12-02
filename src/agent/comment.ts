@@ -15,7 +15,7 @@ export const COMMENT_CHANCE: Record<Personality, number> = {
     engaged: 0.06,
 };
 
-/** Hard cap per session, whatever the rate. */
+/** Hard cap per session, whatever the rate, unless the session sets its own (its scroll mode's `maxComments`). */
 export const MAX_COMMENTS_PER_SESSION = 3;
 
 /** Judged videos between two comments at least, so they never come in a row. */
@@ -61,8 +61,8 @@ export function commentChance(personality: Personality): number {
  * Unlike likes there is no free first one: with the default rates the first
  * comment comes after a dozen or more videos.
  */
-export function commentAllowance(judgedIncludingThis: number, chance: number): number {
-    return Math.min(MAX_COMMENTS_PER_SESSION, Math.round(chance * judgedIncludingThis));
+export function commentAllowance(judgedIncludingThis: number, chance: number, max = MAX_COMMENTS_PER_SESSION): number {
+    return Math.min(max, Math.round(chance * judgedIncludingThis));
 }
 
 /**
@@ -70,8 +70,10 @@ export function commentAllowance(judgedIncludingThis: number, chance: number): n
  * and enough videos went by since the last one. `lastCommentAt` is the judged
  * count when the last comment was left.
  */
-export function commentOpen(judgedIncludingThis: number, comments: number, lastCommentAt: number | undefined, chance: number): boolean {
-    if (comments >= commentAllowance(judgedIncludingThis, chance)) return false;
+export function commentOpen(
+    judgedIncludingThis: number, comments: number, lastCommentAt: number | undefined, chance: number, max = MAX_COMMENTS_PER_SESSION,
+): boolean {
+    if (comments >= commentAllowance(judgedIncludingThis, chance, max)) return false;
     return lastCommentAt === undefined || judgedIncludingThis - lastCommentAt >= MIN_VIDEOS_BETWEEN_COMMENTS;
 }
 
