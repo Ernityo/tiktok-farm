@@ -110,7 +110,7 @@ export class FakeFarmBench {
             screen: { width: 414, height: 896, scale: 2, nativeScale: 2 },
             drawings: this.options.drawings ?? drawings, secureLayer: true, boxes: false, autostart: true,
             visits: [], gestures: [], typing: [],
-            environment: ['screenCaptured', 'assistiveTouch', 'voiceOver', 'switchControl', 'hardwareKeyboard']
+            environment: ['screenCaptured', 'sceneCaptured', 'assistiveTouch', 'voiceOver', 'switchControl', 'hardwareKeyboard']
                 .map((name) => ({ atMs: 1, name, value: false as boolean | number | string }))
                 .concat([{ atMs: 1, name: 'mice', value: 0 }]),
             counts: { taps: 0, hits: 0, misses: 0, swipes: 0, screensShown: 0, accessibilityReads: 0, hoverEvents: 0, keyPresses: 0 },

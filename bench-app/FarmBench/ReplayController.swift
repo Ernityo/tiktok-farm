@@ -24,7 +24,8 @@ final class TouchObserver: UIGestureRecognizer {
 }
 
 /// The replay screen's root view. Counts how often something reads its
-/// accessibility tree (WDA / XCTest snapshots do; a person's finger doesn't).
+/// accessibility tree (WDA / XCTest snapshots do; a person's finger doesn't,
+/// except that iOS itself reads it about twice at each change of the text box).
 final class ReplayRootView: UIView {
     var onAccessibilityRead: (() -> Void)?
 
@@ -685,6 +686,10 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
         for name in names {
             center.addObserver(self, selector: #selector(environmentChanged), name: name, object: nil)
         }
+        // The scene's capture state has no notification: it changes as a trait.
+        registerForTraitChanges([UITraitSceneCaptureState.self]) { (self: Self, _: UITraitCollection) in
+            self.checkEnvironment()
+        }
         center.addObserver(self, selector: #selector(wentToBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
         envTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkEnvironment() }
@@ -694,6 +699,8 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
 
     private func checkEnvironment() {
         recordIfChanged("screenCaptured", .bool(UIScreen.main.isCaptured))
+        // What apps read since iOS 18 deprecated UIScreen.isCaptured.
+        recordIfChanged("sceneCaptured", .bool(traitCollection.sceneCaptureState == .active))
         recordIfChanged("assistiveTouch", .bool(UIAccessibility.isAssistiveTouchRunning))
         recordIfChanged("voiceOver", .bool(UIAccessibility.isVoiceOverRunning))
         recordIfChanged("switchControl", .bool(UIAccessibility.isSwitchControlRunning))
@@ -719,6 +726,7 @@ final class ReplayViewController: UIViewController, UITextFieldDelegate, UIGestu
 
     private func accessibilityRead() {
         results.counts.accessibilityReads += 1
+        if results.accessibilityReadTimes.count < 5000 { results.accessibilityReadTimes.append(nowMs) }
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastAccessibilityLog >= 1 {
             lastAccessibilityLog = now

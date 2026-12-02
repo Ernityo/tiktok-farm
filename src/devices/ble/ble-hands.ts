@@ -1008,6 +1008,26 @@ export class BleHands implements Hands {
         }
     }
 
+    /**
+     * Glide ~60 pt toward the screen centre (signs per axis from the last estimate; down-right without one, away from
+     * the top-left homing corner) so a pointer clipped by a screen edge comes fully into view. Raw reports, no press.
+     */
+    private async inwardGlide(link: BleLink): Promise<void> {
+        const pos = this.tracker.position;
+        const size = this.bounds();
+        const sx = pos && pos.x > size.width / 2 ? -1 : 1;
+        const sy = pos && pos.y > size.height / 2 ? -1 : 1;
+        const m = this.calibration.maxStep;
+        const reports = [0, 1, 2].map(() => ({ dx: m * sx, dy: m * sy }));
+        const fromRest = this.now() - this.lastReportAt >= BLE_REST_MS;
+        for (const report of reports) await link.move(report.dx, report.dy);
+        this.lastReportAt = this.now();
+        if (pos) {
+            const end = predictPositions(this.calibration, pos, reports, { fromRest }).at(-1)!;
+            this.tracker.predict(end);
+        }
+    }
+
     /** Relocate visually when the position is lost (never homes: that needs relocate({ onSpringBoard })). */
     private async ensureKnown(link: BleLink): Promise<void> {
         if (link.positionLost || this.tracker.lost) await this.relocateOn(link, false);
@@ -1016,6 +1036,9 @@ export class BleHands implements Hands {
     private async relocateOn(link: BleLink, onSpringBoard: boolean): Promise<void> {
         this.stats.relocations += 1;
         for (let attempt = 0; attempt < this.policy.wakeAttempts; attempt += 1) {
+            // A pointer resting in a corner (e.g. after a homing) is mostly off screen and the detector needs the
+            // whole disc: after the first miss, glide well inside before nudging again.
+            if (attempt > 0) await this.inwardGlide(link);
             await this.wakeNudge(link);
             await this.sleep(this.policy.wakeSettleMs);
             const observation = await this.observeFrame(link);

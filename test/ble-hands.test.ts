@@ -291,6 +291,9 @@ test('a pointer that cannot be found: no blind press when the position is lost, 
     assert.ok(!log.includes('down'));
     assert.ok(!moves(log).some((m) => m.includes('-127')), 'no homing without onSpringBoard');
     assert.equal(log.filter((e) => e === 'grab').length, 3, 'woken and looked for wakeAttempts (3) times');
+    const step = DEFAULT_BLE_CALIBRATION.maxStep;
+    const glides = moves(log).filter((m) => /^m -?\d+ -?\d+$/.test(m) && m.split(' ').slice(1).every((v) => Math.abs(Number(v)) === step));
+    assert.equal(glides.length, 6, 'glided inward (3 maxStep reports) before the 2nd and 3rd looks, so a corner pointer comes into view');
 
     log.length = 0;
     const at = await hands.relocate({ onSpringBoard: true });

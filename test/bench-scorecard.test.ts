@@ -16,6 +16,7 @@ import { buildFingerReference, curvature, fingerGestures, loadFingerReference, s
 import type { ReplayGesture, ReplayResults, ReplaySample } from '../src/bench/replay-results.js';
 import type { Scenario, ScenarioScreen } from '../src/bench/scenario.js';
 import {
+    accessibilityReads,
     actionLatencies, BENCH_THRESHOLDS, buildScorecard, exactCadenceShare, farmDecision, inFingerRange, quantile, scoreDecisions,
     scoreSwipes, scoreTaps, scoreTyping, touchStats, typingSessions, type FarmRow,
 } from '../src/bench/scorecard.js';
@@ -207,10 +208,12 @@ test('hardened WDA: the low-level tells are known and expected, the run still pa
     assert.match(card.checks.find((check) => check.id === 'radius-variation')!.expected, /finger's 67% \(6 of 9 touches/);
     assert.equal(status('tolerance'), 'known');
     assert.equal(status('predicted-share'), 'known');
-    assert.equal(status('accessibility-reads'), 'known');
+    // Not a known WDA tell any more: reads away from typing fail on every backend.
+    assert.equal(status('accessibility-reads'), 'fail');
     assert.equal(status('touch-type'), 'pass');
     assert.match(card.checks.find((check) => check.id === 'tolerance')!.note!, /known, expected/);
     assert.ok(card.checks.filter((check) => check.status === 'fail').every((check) => !BENCH_THRESHOLDS.wda.expectedFail.includes(check.id)));
+    assert.ok(!BENCH_THRESHOLDS.wda.expectedFail.includes('accessibility-reads'));
     // The same touches from the BLE backend fail the gate.
     const ble = buildScorecard({ backend: 'ble', results: r, rows: [], labels: new Map(), reference });
     assert.equal(ble.pass, false);
@@ -222,15 +225,43 @@ test('environment: a mouse, AssistiveTouch, hover, key presses or a trip to the 
     const r = results([tap('a', { x: 1, y: 1 }, 0)], {
         environment: [
             { atMs: 1, name: 'assistiveTouch', value: true }, { atMs: 1, name: 'mice', value: 1 }, { atMs: 5, name: 'background', value: true },
-            { atMs: 1, name: 'screenCaptured', value: false },
+            { atMs: 1, name: 'screenCaptured', value: false }, { atMs: 1, name: 'sceneCaptured', value: true },
         ],
         counts: { taps: 1, hits: 0, misses: 0, swipes: 0, screensShown: 1, accessibilityReads: 0, hoverEvents: 3, keyPresses: 2 },
     });
     const card = buildScorecard({ backend: 'wda', results: r, rows: [], labels: new Map(), reference });
     const failed = card.checks.filter((check) => check.status === 'fail').map((check) => check.id);
-    for (const id of ['assistive-touch', 'mice', 'hover', 'key-presses', 'foreground']) assert.ok(failed.includes(id), id);
+    for (const id of ['assistive-touch', 'scene-captured', 'mice', 'hover', 'key-presses', 'foreground']) assert.ok(failed.includes(id), id);
     assert.equal(card.checks.find((check) => check.id === 'screen-captured')!.status, 'pass');
     assert.equal(card.checks.find((check) => check.id === 'voice-over')!.status, 'n/a');
+});
+
+test('accessibility reads: the ones next to a text change are iOS\'s own and are set apart', () => {
+    const counts = { taps: 1, hits: 0, misses: 0, swipes: 0, screensShown: 1, accessibilityReads: 5, hoverEvents: 0, keyPresses: 0 };
+    const typing = [5000, 5500].map((atMs, index) => ({ screenId: 'a', atMs, text: 'ab'.slice(0, index + 1), location: index, length: 0, replacement: 'ab'[index]! }));
+    const check = (extra: Partial<ReplayResults>) => buildScorecard({
+        backend: 'ble', results: results([tap('a', { x: 1, y: 1 }, 0)], { counts, typing, ...extra }), rows: [], labels: new Map(), reference,
+    }).checks.find((entry) => entry.id === 'accessibility-reads')!;
+
+    // A finger typing two letters: four reads right after the letters, nothing else.
+    const typed = results([], { counts: { ...counts, accessibilityReads: 4 }, typing, accessibilityReadTimes: [5030, 5040, 5530, 5540] });
+    assert.deepEqual(accessibilityReads(typed), { other: 0, typing: 4, timed: true });
+    const finger = check({ counts: { ...counts, accessibilityReads: 4 }, accessibilityReadTimes: [5030, 5040, 5530, 5540] });
+    assert.equal(finger.status, 'pass');
+    assert.equal(finger.value, '0');
+    assert.match(finger.note!, /4 more within 250 ms after a text change/);
+
+    // One read just before the first letter and one 300 ms after the last: those are real tree reads.
+    const snapshot = check({ accessibilityReadTimes: [4990, 5030, 5040, 5530, 5800] });
+    assert.equal(snapshot.status, 'fail');
+    assert.equal(snapshot.value, '2');
+
+    // Reads past the app's cap have no time and count.
+    assert.deepEqual(accessibilityReads(results([], { counts, typing, accessibilityReadTimes: [5030, 5040] })), { other: 3, typing: 2, timed: true });
+
+    // An older app build has the total only: with typing in the run it can't be judged; without typing it counts.
+    assert.equal(check({}).status, 'n/a');
+    assert.equal(check({ typing: [] }).status, 'fail');
 });
 
 test('latency: captures and action overhead, pairing touches with the gestures they made', () => {

@@ -186,8 +186,8 @@ test('bench:e2e pushes, launches, runs the farm session, pulls, scores and write
     assert.equal(scorecard.swipes[0]!.paged, true);
     assert.deepEqual(scorecard.typing.map((entry) => [entry.intended, entry.typed, entry.exact]), [['So', 'So', true]]);
     assert.deepEqual(scorecard.decisions.map((entry) => entry.screenId), ['tiktok-feed-1', 'tiktok-feed-1-liked']);
-    // WDA reads the accessibility tree: known, not a failure.
-    assert.equal(scorecard.checks.find((check) => check.id === 'accessibility-reads')!.status, 'known');
+    // The fake app gives the read total only (as an older Farm Bench): with typing in the run, it can't be judged.
+    assert.equal(scorecard.checks.find((check) => check.id === 'accessibility-reads')!.status, 'n/a');
     // The captures were the plain screen: the drawings didn't leak in.
     assert.equal(result.leak.verdict, 'hidden');
     assert.equal(scorecard.checks.find((check) => check.id === 'drawings-hidden')!.status, 'pass');
@@ -313,7 +313,7 @@ test('a first coredevice run has no baseline yet: it is still scored and reporte
     assert.deepEqual(result.comparison.regressions, []);
     assert.equal(result.baselineUpdated, false);
     assert.ok(result.scorecard.checks.length > 0);
-    // No known fails of its own yet: the accessibility tree read WDA is excused for is a plain check here.
+    // No known fails of its own yet.
     assert.notEqual(result.scorecard.checks.find((check) => check.id === 'accessibility-reads')!.status, 'known');
     assert.match(await readFile(result.reportFile, 'utf8'), /No baseline for this app and backend yet/);
     const baseline = JSON.parse(await readFile(baselineFile, 'utf8'));

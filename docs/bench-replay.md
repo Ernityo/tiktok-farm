@@ -144,6 +144,7 @@ first touch. Fields that don't apply are left out. The type is `ReplayResults` i
 | `typing` | Every change to a comment box: `screenId`, `atMs`, `text` (the whole box after the change), and the change itself (`location`, `length`, `replacement`). |
 | `environment` | Environment checks over time (below). |
 | `counts` | `taps`, `hits`, `misses` (taps only), `swipes`, `screensShown`, `accessibilityReads`, `hoverEvents`, `keyPresses`. |
+| `accessibilityReadTimes` | When each accessibility read happened (ms since the start, the first 5000). |
 
 ### A gesture
 
@@ -175,12 +176,13 @@ iOS's change notifications), as `{ atMs, name, value }`:
 | Name | Value |
 |---|---|
 | `screenCaptured` | `UIScreen.isCaptured`: the screen is being recorded, mirrored or AirPlayed. |
+| `sceneCaptured` | `UITraitCollection.sceneCaptureState == .active`: the same, read the way iOS 17+ apps do (`isCaptured` is deprecated since iOS 18). |
 | `assistiveTouch`, `voiceOver`, `switchControl` | Those accessibility features are on. |
 | `mice` | How many mice/trackpads are connected (`GCMouse`). |
 | `hardwareKeyboard` | A hardware keyboard is connected (`GCKeyboard`). |
 | `hover` | A pointer hovered (first 50, `x,y state n`); the total is `counts.hoverEvents`. |
 | `keyPress` | A hardware key press reached the app (`pressesBegan`). |
-| `accessibilityRead` | Something read the screen's accessibility tree (at most one entry a second; the value is the total so far). WDA and XCTest read it; a finger doesn't. |
+| `accessibilityRead` | Something read the screen's accessibility tree (at most one entry a second; the value is the total so far). WDA and XCTest snapshots read it. So does iOS itself, about twice at each change of the comment box, for a finger too (see below). |
 | `background` | The app went to the background (`true`) or came back (`false`). |
 | `keyboardOpened`, `textReturn` | The comment box got the keyboard; Return was pressed. |
 | `screenSizeMismatch` | The phone isn't the scenario's `device` size (414 × 896 points for the XR, 375 × 667 for the SE), so the images don't fill it 1:1. |
@@ -575,9 +577,18 @@ time plus the 30–160 ms pause, mean 84 ms, nothing else added).
 
 Each check is **pass**, **FAIL**, **known** or **info**. *Known* means the backend is known to fail
 it and it doesn't fail the run: with `--backend wda`, the low-level touch values (fixed contact
-size, zero tolerance, synthetic sample timing, no predicted touches, no pressure) and the
-accessibility reads are known WDA tells. With `--backend ble` they must all pass. The thresholds are
-in one place: `BENCH_THRESHOLDS` in `src/bench/scorecard.ts`.
+size, zero tolerance, synthetic sample timing, no predicted touches, no pressure) are known WDA
+tells. With `--backend ble` they must all pass. The thresholds are in one place: `BENCH_THRESHOLDS`
+in `src/bench/scorecard.ts`.
+
+**Accessibility tree reads** counts only the reads away from typing, and must be 0 on every backend
+(WDA included: the farm's WDA makes none). Typing in the comment box makes iOS read the tree about
+twice per change of the text, for a person's finger too: 10 letters typed by finger on the XR gave
+20 reads, none before the first letter (`bench-app/recordings/typing-reads-finger-…json`, not in git), the same
+rate as WDA (21 changes, 42 reads) and BLE. The results file lists when each read happened
+(`accessibilityReadTimes`, ms since the start, the first 5000); a read within 250 ms after a text change
+(`TYPING_READ_WINDOW_MS`; measured 8–56 ms) is iOS's own and is shown in the check's note, not counted. Results from an
+older Farm Bench have the total only: with typing in the run the check is `n/a`.
 
 ### Files of a run
 
