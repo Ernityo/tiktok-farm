@@ -287,29 +287,64 @@
             <tbody>${rows}</tbody></table></div></details></section>`;
     }
 
+    // ---------- icons (24×24 line icons, drawn in currentColor) ----------
+    const ICON_PATHS = {
+        play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+        ad: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+        skip: '<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/>',
+        heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+        save: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+        comment: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+        follow: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
+        target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+        search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+        phone: '<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>',
+        clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+        check: '<path d="M20 6 9 17l-5-5"/>',
+        cross: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
+        warn: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    };
+    const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+
+    /** How the run ended: an icon, a word and a colour (never the colour alone). */
+    function statusBadge(run) {
+        const [cls, name, label] = run.reason === 'completed' ? ['good', 'check', 'Completed']
+            : run.reason === 'error' ? ['bad', 'cross', 'Error']
+                : run.reason === 'verification' ? ['bad', 'warn', 'Verification']
+                    : run.reason === 'stopped' ? ['warn', 'stop', 'Stopped early']
+                        : ['warn', 'warn', run.statsFromDecisions ? 'No summary' : (run.reason ?? 'Unknown')];
+        return `<span class="badge ${cls}">${icon(name)}${esc(label)}</span>`;
+    }
+    const appBadge = (app) => `<span class="app-badge" style="--app:${appColor(app)}">${esc(app)}</span>`;
+
     // ---------- run stats ----------
+    // Engagement gets its own colour; the feed counts stay grey.
     const STAT_ITEMS = [
-        ['videos', 'Videos', 'Videos the model judged (ads not included)'],
-        ['ads', 'Ads', 'Ads skipped by code'],
-        ['skips', 'Skips', 'Judged videos skipped quickly'],
-        ['likes', 'Likes'], ['saves', 'Saves'], ['comments', 'Comments'], ['follows', 'Follows'],
+        ['videos', 'videos', 'play', 'neutral', 'Videos the model judged (ads not included)'],
+        ['ads', 'ads', 'ad', 'neutral', 'Ads skipped by code'],
+        ['skips', 'skips', 'skip', 'neutral', 'Judged videos skipped quickly'],
+        ['likes', 'likes', 'heart', 'like'],
+        ['comments', 'comments', 'comment', 'comment'],
+        ['follows', 'follows', 'follow', 'follow'],
+        ['saves', 'saves', 'save', 'save'],
     ];
     function statChips(run) {
         const st = run.stats;
         if (!st) return '<p class="hint">No stats recorded.</p>';
-        const items = STAT_ITEMS.map(([key, label, hint]) => `<span class="chip${st[key] ? '' : ' zero'}"${hint ? ` data-tip="${tip([hint])}"` : ''}><b>${st[key]}</b> ${esc(label.toLowerCase())}</span>`);
-        items.push(`<span class="chip" data-tip="${tip([`${st.onNiche} of ${st.videos} judged videos on-niche (or on-persona in warm-up 1)`])}"><b>${pct(st.onNicheShare)}</b> on-niche</span>`);
-        if (st.search) items.push(`<span class="chip" data-tip="${tip([`Search "${st.search.query}"`, st.search.error])}"><b>${st.search.videos}</b> search videos${st.search.error ? ' ⚠' : ''}</span>`);
+        const items = STAT_ITEMS.map(([key, label, iconName, tone, hint]) => `<span class="chip ${tone}${st[key] ? '' : ' zero'}"${hint ? ` data-tip="${tip([hint])}"` : ''}>${icon(iconName)}<b>${st[key]}</b> ${esc(label)}</span>`);
+        const share = Math.max(0, Math.min(1, st.onNicheShare ?? 0));
+        items.push(`<span class="chip niche" data-tip="${tip([`${st.onNiche} of ${st.videos} judged videos on-niche (or on-persona in warm-up 1)`])}">${icon('target')}<b>${pct(share)}</b> on-niche<span class="meter"><span style="width:${Math.round(share * 100)}%"></span></span></span>`);
+        if (st.search) items.push(`<span class="chip neutral" data-tip="${tip([`Search "${st.search.query}"`, st.search.error])}">${icon('search')}<b>${st.search.videos}</b> search videos${st.search.error ? ' ⚠' : ''}</span>`);
         return `<div class="chips">${items.join('')}</div>`;
     }
     function statsCard(run) {
         const start = runStart(run);
         const time = start ? start.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : undefined;
-        const head = [
-            run.device ?? (run.udid ? `device ${run.udid.slice(-6)}` : 'device not recorded'), time, duration(run.elapsedMs),
-            modes[run.mode] ?? run.mode, run.personality, REASONS[run.reason] ?? (run.statsFromDecisions ? 'no summary (crashed or still running)' : run.reason),
-        ].filter(Boolean).join(' · ');
-        return `<section class="card"><h2>Run report</h2><p class="hint">${esc(head)}</p>${statChips(run)}
+        const extra = [time, modes[run.mode] ?? run.mode, run.personality].filter(Boolean).join(' · ');
+        return `<section class="card"><h2>Run report</h2>
+            <div class="run-head">${appBadge(run.app)}<span class="meta">${icon('phone')}${esc(run.device ?? (run.udid ? `device ${run.udid.slice(-6)}` : 'device not recorded'))}</span>
+            <span class="meta">${icon('clock')}${esc(duration(run.elapsedMs))}</span><span>${esc(extra)}</span>${statusBadge(run)}</div>${statChips(run)}
             ${run.statsFromDecisions ? '<p class="hint" style="margin:8px 0 0">Counted from the decisions log: this run never wrote a summary.</p>' : ''}</section>`;
     }
 
@@ -426,11 +461,13 @@
             const sum = (key) => list.reduce((total, { run }) => total + (run.stats?.[key] ?? 0), 0);
             const ms = list.reduce((total, { run }) => total + (run.elapsedMs ?? 0), 0);
             const days = new Set(list.map(({ start }) => dayKey(start))).size;
+            const ok = list.filter(({ run }) => run.reason === 'completed').length;
+            const iconTile = (name, tone, label, value, extra) => `<div class="tile"><div class="label"><span class="chip-icon ${tone}">${icon(name)}</span>${esc(label)}</div><div class="value">${esc(value)}</div><div class="extra">${esc(extra)}</div></div>`;
             return `<div class="tiles">
-                ${tile('Runs', String(list.length), `${days} day${days === 1 ? '' : 's'}`)}
-                ${tile('Time scrolling', duration(ms), list.length ? `${duration(ms / list.length)} per run` : '')}
-                ${tile('Videos', String(sum('videos')), `${sum('ads')} ads · ${sum('skips')} skips`)}
-                ${tile('Engagement', `${sum('likes')} likes`, `${sum('saves')} saves · ${sum('comments')} comments · ${sum('follows')} follows`)}
+                ${iconTile('check', 'good', 'Runs', String(list.length), `${ok} completed · ${days} day${days === 1 ? '' : 's'}`)}
+                ${iconTile('clock', 'neutral', 'Time scrolling', duration(ms), list.length ? `${duration(ms / list.length)} per run` : '')}
+                ${iconTile('play', 'neutral', 'Videos', String(sum('videos')), `${sum('ads')} ads · ${sum('skips')} skips`)}
+                ${iconTile('heart', 'like', 'Likes', String(sum('likes')), `${sum('comments')} comments · ${sum('follows')} follows · ${sum('saves')} saves`)}
             </div>`;
         }
 
@@ -473,10 +510,12 @@
         }
 
         function runCard({ run, start, end }) {
-            const head = [deviceOf(run), `${run.app}${run.account ? ` ${run.account}` : ''}`, modes[run.mode] ?? run.mode, SOURCES[run.source], duration(run.elapsedMs),
-                REASONS[run.reason] ?? (run.statsFromDecisions ? 'no summary' : run.reason)].filter(Boolean);
+            const extra = [modes[run.mode] ?? run.mode, SOURCES[run.source]].filter(Boolean).join(' · ');
             return `<article class="run" id="run-${esc(run.id)}" style="--app:${appColor(run.app)}">
-                <div class="run-head"><span class="when">${esc(clock(start))}–${esc(clock(end))}</span><span>${esc(head.join(' · '))}</span>
+                <div class="run-head"><span class="when">${esc(clock(start))}–${esc(clock(end))}</span>${appBadge(run.app)}
+                ${run.account ? `<span class="account">${esc(run.account)}</span>` : ''}
+                <span class="meta">${icon('phone')}${esc(deviceOf(run))}</span><span class="meta">${icon('clock')}${esc(duration(run.elapsedMs))}</span>
+                ${extra ? `<span>${esc(extra)}</span>` : ''}${statusBadge(run)}
                 <a href="${encodeURI(run.id)}/report.html">Details →</a></div>${statChips(run)}</article>`;
         }
 
