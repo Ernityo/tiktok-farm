@@ -213,7 +213,7 @@ test('swipe: glide to the start, press, drag on the report clock in linear-range
     assert.ok(Math.abs(y + 450) < 3, `dragged ${y.toFixed(1)} pt of -450`);
     assert.ok(drag.length >= 21, 'a 450 pt drag at <= 21.2 pt per report takes >= 21 reports');
     for (const [dx, dy] of drag) {
-        assert.ok([dx, dy].every((c) => c === 0 || Math.abs(c) >= cal.minStep), `report (${dx}, ${dy}) has a component under minStep`);
+        assert.ok(Math.hypot(dx, dy) >= cal.minStep, `report (${dx}, ${dy}) is shorter than minStep`);
     }
     for (let i = 2; i < drag.length; i += 1) {
         const [a, b, c] = [drag[i - 2]!, drag[i - 1]!, drag[i]!];
@@ -324,8 +324,11 @@ test('splitStrokes, drag quantization and screen size from pixels', () => {
     const fast = quantizeDragReport(cal, { x: 0, y: -60 }, 22)!;
     assert.deepEqual(fast, { dx: 0, dy: -22 }, 'capped at maxStep');
     assert.equal(quantizeDragReport(cal, { x: 3, y: 3 }, 22), null, 'under one minStep report');
-    assert.deepEqual(quantizeDragReport(cal, { x: 1.2, y: 15 }, 22), { dx: 0, dy: 16 }, 'a small sideways want is carried, not sent');
-    assert.deepEqual(quantizeDragReport(cal, { x: 4, y: 15 }, 22), { dx: 8, dy: 16 }, 'half a minStep sideways: a minStep component');
+    assert.deepEqual(quantizeDragReport(cal, { x: 1.2, y: 15 }, 22), { dx: 1, dy: 16 }, 'a small sideways want is sent as it is');
+    assert.deepEqual(quantizeDragReport(cal, { x: 4, y: 15 }, 22), { dx: 4, dy: 16 });
+    const axis = { ...cal, gainModel: 'axis' as const };
+    assert.deepEqual(quantizeDragReport(axis, { x: 1.2, y: 15 }, 22), { dx: 0, dy: 16 }, 'axis model: a small sideways want is carried, not sent');
+    assert.deepEqual(quantizeDragReport(axis, { x: 4, y: 15 }, 22), { dx: 8, dy: 16 }, 'axis model: half a minStep sideways becomes a minStep component');
     assert.deepEqual(quantizeDragReport(cal, { x: 12, y: 18 }, 22), { dx: 12, dy: 18 }, '(12, 19) would be 22.5 units: the major axis shrinks to fit maxStep');
     assert.deepEqual(screenInfoFromPixels(1242, 2688), SCREEN);
     assert.deepEqual(screenInfoFromPixels(828, 1792), { screenSize: { width: 414, height: 896 }, scale: 2 });

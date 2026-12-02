@@ -356,14 +356,28 @@ function pathLength(frames: ReadonlyArray<Point>): number {
 }
 
 /**
- * Integer report for one drag tick that moves about `want` points, honouring cal.minStep like glides do: every
- * non-zero component is >= minStep (reports under 8 units are erratic on hardware). A minor component that
- * would be under minStep becomes 0, or +-minStep once the wanted one reaches half of it, so a bowed swipe
- * carries an occasional sideways report and the error is carried to the next tick. The vector length is kept
- * <= maxStep. Null when the wanted move is below the smallest linear report.
+ * Integer report for one drag tick that moves about `want` points, honouring cal.minStep like glides do (reports
+ * under 8 units long are erratic on hardware). 'vector' model: both components are simply rounded, and the
+ * report's length must be >= minStep (pointer-planner.ts, 2026-12-02 hardware update), so a bowed swipe follows
+ * its curve. 'axis' model: every non-zero component is >= minStep; a minor component that would be under minStep
+ * becomes 0, or +-minStep once the wanted one reaches half of it. The error is carried to the next tick. The
+ * vector length is kept <= maxStep. Null when the wanted move is below the smallest linear report.
  */
 export function quantizeDragReport(cal: ResolvedBleCalibration, want: Point, maxStep: number): { dx: number; dy: number } | null {
     const ideal = idealReportFor(cal, want);
+    if (cal.gainModel === 'vector') {
+        let dx = Math.round(ideal.x);
+        let dy = Math.round(ideal.y);
+        if (Math.hypot(dx, dy) < cal.minStep) return null;
+        // Shrink the major component until the report is back inside the linear range.
+        while (Math.hypot(dx, dy) > maxStep) {
+            if (Math.abs(dx) >= Math.abs(dy)) dx -= Math.sign(dx); else dy -= Math.sign(dy);
+        }
+        if (Math.hypot(dx, dy) < cal.minStep) return null;
+        const moved = reportDisplacement(cal, dx, dy);
+        if (Math.hypot(want.x - moved.x, want.y - moved.y) >= Math.hypot(want.x, want.y)) return null;
+        return { dx, dy };
+    }
     const snap = (c: number) => {
         const r = Math.round(c);
         if (Math.abs(r) >= cal.minStep) return r;
@@ -1186,11 +1200,10 @@ export class BleHands implements Hands {
         let { dx, dy } = report;
         void want;
         const majorX = Math.abs(dx) >= Math.abs(dy);
-        // Axis-only runs are allowed in drags: with minStep 8 a forced sideways component would be a ~6 pt zigzag.
-        // Sideways reports come from the bowed path itself (quantizeDragReport).
+        // Axis-only runs are allowed in drags: sideways reports come from the bowed path itself (quantizeDragReport).
         if (a && b && a.dx === dx && a.dy === dy && b.dx === dx && b.dy === dy) {
             const major = majorX ? dx : dy;
-            // +-1 on the major component, staying >= minStep and inside maxStep.
+            // +-1 on the major component, the report staying >= minStep long and inside maxStep.
             let bump = this.random() < 0.5 ? -1 : 1;
             if (Math.abs(major) + bump < this.calibration.minStep) bump = 1;
             const next = { dx: majorX ? dx + Math.sign(dx) * bump : dx, dy: majorX ? dy : dy + Math.sign(dy) * bump };

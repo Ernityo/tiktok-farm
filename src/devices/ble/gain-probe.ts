@@ -4,7 +4,7 @@
 //
 //   npm run ble:gain-probe -- --udid <UDID> [--port /dev/cu.usbserial-0001] [--devices devices.json]
 //                             [--radius 36.7 --border 175,34,14 --border-width 7.7] [--out gain-probe.json]
-//                             [--seed N] [--skip pacing,angles,moves,rest] [--write]
+//                             [--seed N] [--skip pacing,angles,minor,moves,rest] [--write]
 //
 // --write: from the "moves" and "rest" parts, set bleCalibration.planGain (planner moves' measured / planned,
 // times the current planGain) and bleCalibration.restBonusPt (extra movement of one report after rest) in
@@ -16,6 +16,9 @@
 // that hit a link hiccup is discarded):
 //   pacing: the same report (0, +-s) for s = 8, 16, 22 at 17 / 25 / 35 / 50 ms between reports.
 //   angles: mixed-angle reports (8,16) (16,8) (8,22) (22,8) (12,20) (20,12) (16,16) (12,12) (8,8), there and back.
+//   minor:  reports with one component under minStep but a vector length above it: (2,12) (4,12) (6,12) (3,18)
+//           (6,18) and the same sideways, there and back. If they follow the vector model, the planner does not
+//           need its "every non-zero component >= minStep" rule (the cause of the zigzag in glides).
 //   moves:  full planner moves (450 pt down, 450 pt up, 300 pt diagonal and back), 3 times, measured vs the plan.
 //   rest:   bursts of k = 1, 2, 4, 8 reports of (12, 0) then (-12, 0) (back), each after 1.5 s still: rest bonus.
 // Ratios are measured / predicted by the calibration (devices.json bleCalibration, else the default).
@@ -61,7 +64,7 @@ async function main(): Promise<void> {
     const capture = new HelperEyes({ udid, service: 'coredevice' });
     const link = await openBleSerialLink(port, { log: (m) => console.log(m) });
     const tracker = new CursorTracker({ link, ...(pointer ? { radiusPt: pointer.radiusPt } : {}), ...(border ? { border } : {}) });
-    const results: Record<string, unknown[]> = { pacing: [], angles: [], moves: [], rest: [] };
+    const results: Record<string, unknown[]> = { pacing: [], angles: [], minor: [], moves: [], rest: [] };
     const startedAt = performance.now();
     let aborted: string | undefined;
     const skipped: string[] = [];
@@ -188,6 +191,24 @@ async function main(): Promise<void> {
                     const axisModel = compareReports({ ...cal, gainModel: cal.gainModel === 'vector' ? 'axis' : 'vector' }, sign * dx, sign * dy, count, r.moved);
                     results.angles!.push({ dx: sign * dx, dy: sign * dy, count, ...c, otherModelRatio: axisModel.ratio });
                     console.log(`  (${sign * dx}, ${sign * dy}) x ${count}: ${fmt(c)}; ${cal.gainModel === 'vector' ? 'axis' : 'vector'} model ratio ${axisModel.ratio.toFixed(3)}`);
+                }
+            }
+        });
+
+        // ---- minor: a small sideways component inside a report that is long enough as a whole
+        await section('minor', async () => {
+            console.log('\n== minor: reports with one component under minStep (vector length >= minStep), there and back');
+            await goTo({ x: 207, y: 448 });
+            const reports: Array<[number, number]> = [[2, 12], [4, 12], [6, 12], [3, 18], [6, 18], [12, 2], [12, 4], [12, 6], [18, 3], [18, 6], [-4, 12], [12, -4]];
+            for (const [dx, dy] of reports.filter(([x, y]) => Math.hypot(x, y) <= cal.maxStep)) {
+                const count = Math.max(4, Math.round(SWEEP_PT / reportLength(cal, Math.hypot(dx, dy))));
+                for (const sign of [1, -1]) {
+                    const r = await burst(sign * dx, sign * dy, count, link.reportIntervalMs);
+                    if (!r) continue;
+                    // Always against the vector model: the axis model gives a component under minStep no movement at all.
+                    const c = compareReports({ ...cal, gainModel: 'vector' }, sign * dx, sign * dy, count, r.moved);
+                    results.minor!.push({ dx: sign * dx, dy: sign * dy, count, ...c });
+                    console.log(`  (${sign * dx}, ${sign * dy}) x ${count}: ${fmt(c)}; moved (${c.perReport.x.toFixed(2)}, ${c.perReport.y.toFixed(2)}) vs (${c.predicted.x.toFixed(2)}, ${c.predicted.y.toFixed(2)}) pt/report`);
                 }
             }
         });

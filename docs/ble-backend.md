@@ -54,7 +54,7 @@ Add (or edit) the phone's entry by hand. `devices.json` is git-ignored and `0600
 | --- | --- |
 | `hands` | `"ble"` for this backend (`"wda"` is the default when missing, `"coredevice"` the third value). `controlBackend` is the old name of this field and still works. |
 | `bleSerialPort` | The ESP32's serial port on the Mac. Missing: env `BLE_SERIAL_PORT`. |
-| `bleCalibration` | Written by `npm run ble:calibrate` (`planGain` / `restBonusPt` by `ble:gain-probe --write`). One report of s units moves `gainPerUnit * s - offsetPt` points for `minStep <= s <= maxStep` (each non-zero component >= `minStep`). Missing: the iPhone 11 Pro Max numbers above. A calibration without `gainPerUnit` uses slope 1; without `minStep`, 8. |
+| `bleCalibration` | Written by `npm run ble:calibrate` (`planGain` / `restBonusPt` by `ble:gain-probe --write`). One report of s units moves `gainPerUnit * s - offsetPt` points for `minStep <= s <= maxStep` (s is the report's vector length with the `vector` model; with `axis`, each non-zero component is also >= `minStep`). Missing: the iPhone 11 Pro Max numbers above. A calibration without `gainPerUnit` uses slope 1; without `minStep`, 8. |
 | `blePointer` | The pointer look from step 1 (`radiusPt` = outer radius; `border.color`, `border.widthPt`, optional `border.tolerance`). Missing: the stock pointer. |
 
 The fields are checked when devices.json is loaded or saved. WDA ports are ignored for BLE phones.
@@ -111,6 +111,24 @@ Two optional calibration fields absorb that, written by `npm run ble:gain-probe 
 `planGain` (multiplier on the model for planned moves, default 1) and `restBonusPt` (extra points on a move's
 first report when the pointer was still >= 1 s, default 0). `ble:calibrate` keeps them when it rewrites the rest.
 
+### Update 2026-12-02: the 8-unit limit is on the report's length, not on each component
+
+Seen on the phone: the pointer trembled along every glide. Cause: every non-zero component had to be >= 8 units,
+so sideways movement came only in ~6 pt jumps (half of all consecutive reports turned by more than 30 degrees,
+and 88 % of glides ended on an out-and-back pair).
+
+Measured with the gain probe's `minor` part (`npm run ble:gain-probe -- --skip pacing,angles,moves,rest`): reports
+with a small sideways part, (2,12) (4,12) (6,12) (3,18) (6,18) and their mirror images, move as the vector model
+says (ratio 0.998-1.022, 0.00-0.03 pt off sideways). So with the `vector` model a report is legal when its length
+is between `minStep` and `maxStep`, whatever its components; glides and swipe drags follow their curve (6 % of
+consecutive reports turn by more than 30 degrees), and a glide hands its last ~15 pt to two forward reports
+instead of an out-and-back pair (21 % of glides still end with a return: the deliberate overshoot).
+
+The smoother glides travel further than the zigzag ones, so `planGain` was measured again: 0.942 -> 0.96. Keep
+`restBonusPt` at 2.8 on this phone: the probe proposes 4.39 (one 12-unit report after 1.5 s still), but with it the
+small corrections before a press fell short (tap-check 13/24 within 2 pt; with 2.8: 24/24, max 1.5 pt, 17
+corrections instead of 28, glides 2.2 pt off on average before any correction instead of 9.2).
+
 ## Swipe timing and radio rationing (Farm Bench, 2026-11-30/12-01)
 
 `runs/bench-swipes.ts N` (gitignored) swipes N times on Farm Bench replay and compares what the Mac sent
@@ -153,9 +171,9 @@ builds them for an entry with `"hands": "ble"`, with `HelperEyes` (DVT screensho
   (`policy.dragMaxStep` raises the cap, but never past 26 units: iOS accelerates the pointer from ~28 units).
   The finger lifts while still moving, like a flick: drag reports are planned from the END backwards, so the
   rounding remainder lands at the slow start and the drag ends on full-size reports, and the release goes out
-  in the same connection event as the last move. Every non-zero component is >= minStep (8): sideways
-  components appear as occasional +-8-unit reports where the bowed path needs them, so near-vertical swipes
-  are mostly axis-only reports (no 3 identical reports in a row is still kept).
+  in the same connection event as the last move. Since 2026-12-02 both components are simply rounded (the
+  report's length stays >= minStep), so a bowed swipe follows its curve (no 3 identical reports in a row is
+  still kept).
 - **Verify / press policy.** The pointer estimate carries an uncertainty: +2 pt + 1 % of the distance per
   glide (4 %: see "Radio rationing" below), +5 % of the length per drag, back to 1 pt when the pointer is seen in a frame. A CoreDevice frame
   (0.5-1.5 s) is grabbed before a press only when the position is lost (link opened / reconnected / report

@@ -62,6 +62,16 @@
 //   Defaults: gainPerUnit 1.09, offsetPt 2.8, minStep 8, maxStep 22 (inside 8..24, the stable range). A
 //   calibration without gainPerUnit means the old slope-1 model (gainPerUnit 1).
 
+//
+// Hardware update (ble:gain-probe "minor" part, 11 Pro Max, 2026-12-02)
+// ---------------------------------------------------------------------
+// "Below 8 units" is about the report's VECTOR LENGTH, not each component: reports with a small sideways part,
+// (2,12) (4,12) (6,12) (3,18) (6,18) and their mirror images, moved as the vector model says (ratio 0.998-1.022,
+// 0.00-0.03 pt off sideways). So under the 'vector' model a report is legal when minStep <= L <= maxStep, whatever
+// its components. Before, every non-zero component had to be >= minStep: sideways movement came only in ~6 pt
+// jumps, half of all consecutive reports turned by more than 30 deg and the pointer visibly trembled along its
+// path. The 'axis' model keeps the per-component rule (it has no measurement that says otherwise).
+
 import type { Point, Random } from '../humanize.js';
 
 export type BleGainModel = 'vector' | 'axis';
@@ -241,16 +251,18 @@ function idealReport(cal: ResolvedBleCalibration, delta: Point): Point {
     return { x: delta.x * scale, y: delta.y * scale };
 }
 
-/** True for a report inside the linear range: integer components, each 0 or in [minStep, maxStep], not both 0,
- * and vector length <= maxStep. */
+/** True for a report inside the linear range: integer components and a vector length in [minStep, maxStep]
+ * ('vector' model); under the 'axis' model each component is also 0 or >= minStep. */
 export function isLinearReport(calibration: BleCalibration, dx: number, dy: number): boolean {
     return legal(resolveCalibration(calibration), dx, dy);
 }
 
 function legal(cal: ResolvedBleCalibration, dx: number, dy: number): boolean {
-    const component = (s: number) =>
-        Number.isInteger(s) && (s === 0 || (Math.abs(s) >= cal.minStep && Math.abs(s) <= cal.maxStep));
-    return component(dx) && component(dy) && (dx !== 0 || dy !== 0) && Math.hypot(dx, dy) <= cal.maxStep;
+    if (!Number.isInteger(dx) || !Number.isInteger(dy)) return false;
+    const length = Math.hypot(dx, dy);
+    if (length === 0 || length > cal.maxStep) return false;
+    if (cal.gainModel === 'vector') return length >= cal.minStep;
+    return [dx, dy].every((s) => s === 0 || Math.abs(s) >= cal.minStep);
 }
 
 /**
@@ -399,10 +411,11 @@ function historyPenalty(history: readonly HidReport[], next: HidReport): number 
 function componentOptions(cal: ResolvedBleCalibration, c: number): number[] {
     const out = new Set<number>();
     const r = Math.round(c);
+    const free = cal.gainModel === 'vector'; // any size: legal() checks the report's length
     for (let v = r - 2; v <= r + 2; v += 1) {
-        if (v === 0 || (Math.abs(v) >= cal.minStep && Math.abs(v) <= cal.maxStep)) out.add(v);
+        if (v === 0 || (Math.abs(v) <= cal.maxStep && (free || Math.abs(v) >= cal.minStep))) out.add(v);
     }
-    if (Math.abs(c) < cal.minStep + 1.5) {
+    if (!free && Math.abs(c) < cal.minStep + 1.5) {
         const sign = c < 0 ? -1 : 1;
         out.add(0);
         out.add(sign * cal.minStep);
@@ -426,11 +439,19 @@ function candidatesNear(cal: ResolvedBleCalibration, ideal: Point): HidReport[] 
     return out;
 }
 
-/** All small legal reports (components 0 or minStep..minStep+span): the building blocks for sub-report corrections. */
+/** All small legal reports: the building blocks for sub-report corrections. 'vector' model: every report up to
+ * minStep+span units long; 'axis' model: components 0 or minStep..minStep+span. */
 function smallReports(cal: ResolvedBleCalibration, span = 3): HidReport[] {
-    const values = [0];
-    for (let v = cal.minStep; v <= Math.min(cal.maxStep, cal.minStep + span); v += 1) values.push(v, -v);
+    const top = Math.min(cal.maxStep, cal.minStep + span);
     const out: HidReport[] = [];
+    if (cal.gainModel === 'vector') {
+        for (let dx = -top; dx <= top; dx += 1) {
+            for (let dy = -top; dy <= top; dy += 1) if (Math.hypot(dx, dy) <= top && legal(cal, dx, dy)) out.push({ dx, dy });
+        }
+        return out;
+    }
+    const values = [0];
+    for (let v = cal.minStep; v <= top; v += 1) values.push(v, -v);
     for (const dx of values) for (const dy of values) if (legal(cal, dx, dy)) out.push({ dx, dy });
     return out;
 }
@@ -728,8 +749,13 @@ function followPath(cal: ResolvedBleCalibration, track: Track, from: Point, to: 
     const table = arcTable(from, c1, c2, end);
     const steps = speedProfile(cal, table.total, random);
     const wobble = smoothNoise(steps.length, random);
+    // Leave the finisher room for two forward reports: a remainder under one report's reach can only be closed
+    // by an out-and-back pair, a visible shake right at the target. (Not when overshooting: that return is meant.
+    // 'axis' model: its reports are too coarse for this to help.)
+    const handOverPt = cal.gainModel === 'vector' && end === to ? 2.6 * linearPt(cal, cal.minStep) : 0;
     let s = 0;
     for (let i = 0; i < steps.length - 1; i += 1) {
+        if (distance(track.pos, to) < handOverPt) break;
         s += steps[i];
         const onPath = pointAtLength(table, s);
         const taper = Math.sin((Math.PI * s) / table.total); // no wobble at the ends

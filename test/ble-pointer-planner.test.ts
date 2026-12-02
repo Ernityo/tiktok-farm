@@ -82,10 +82,13 @@ test('calibration model: linear range, vector gain, axis gain', () => {
     assert.ok(near(reportDisplacement({ offsetPt: 2.07, maxStep: 22, minStep: 4, homeX: 0, homeY: 0 }, 10, 0), { x: 7.93, y: 0 }));
     assert.ok(isLinearReport(CAL, 8, 0));
     assert.ok(!isLinearReport(CAL, 6, 0), 'below minStep 8: erratic on hardware');
-    assert.ok(!isLinearReport(CAL, 10, 4), 'a non-zero component under minStep');
+    // Vector model: the report's length counts, not each component (gain probe "minor", 2026-12-02).
+    assert.ok(isLinearReport(CAL, 10, 4), 'a small sideways part in a long enough report');
+    assert.ok(!isLinearReport(CAL, 5, 5), 'L = 7.1 < minStep');
+    assert.ok(!isLinearReport({ ...CAL, gainModel: 'axis' }, 10, 4), 'axis model: a non-zero component under minStep');
     assert.ok(isLinearReport(CAL, 15, -15)); // L = 21.2
     assert.ok(!isLinearReport(CAL, 16, 16)); // L = 22.6 > maxStep
-    assert.ok(!isLinearReport(CAL, 3, 10)); // 3 is in the non-linear tiny range
+    assert.ok(isLinearReport(CAL, 3, 10)); // L = 10.4
     assert.throws(() => resolveCalibration({ ...CAL, gainPerUnit: 3 }), RangeError);
     assert.ok(!isLinearReport(CAL, 0, 0));
     assert.ok(!isLinearReport(CAL, 24, 0));
@@ -111,8 +114,7 @@ test('random moves over a 414x896 screen: in range, curved, varied, land within 
             // Diagonal: both axes move together in (almost) every report, no X-then-Y legs.
             diagonalMoves += 1;
             const both = plan.reports.filter((r) => r.dx !== 0 && r.dy !== 0).length;
-            // A shallow diagonal (minor/major < 8/20.5) needs some axis-only reports, as each non-zero component is >= 8.
-            assert.ok(both / plan.reports.length >= 0.3, `only ${both}/${plan.reports.length} reports move both axes`);
+            assert.ok(both / plan.reports.length >= 0.8, `only ${both}/${plan.reports.length} reports move both axes`);
             const firstHalf = plan.reports.slice(0, Math.floor(plan.reports.length / 2));
             assert.ok(firstHalf.some((r) => r.dx !== 0) && firstHalf.some((r) => r.dy !== 0), 'L-shaped move');
         }
