@@ -3,10 +3,11 @@ import { SWIPE_PROFILE_DATA, SWIPE_PROFILE_RULES } from './swipe-profile-data.js
 
 // Swipe styles learned from real recordings (bench-app). Each profile is a
 // thumb side: which finger swipes decides where on the screen the swipe
-// happens and which way it curves.
+// happens and how much it curves. The curve always bulges to the right
+// (humanSwipe), whatever side the recordings bowed to.
 //
 // Rules: every value a profile produces stays inside the range its recordings
-// showed, and the curve keeps the profile's side. Within those rules each
+// showed. Within those rules each
 // swipe is randomized a little, so no two swipes are the same.
 
 export type SwipeProfile = keyof typeof SWIPE_PROFILE_DATA;
@@ -31,7 +32,7 @@ export const MIN_SWIPE_DISTANCE = 0.06;
 /** Draws before giving up and keeping the one furthest from everything. */
 const MAX_DRAWS = 40;
 
-/** What a swipe is made of, before it becomes pointer actions. `bow` is the curve's size; its side is the profile's. */
+/** What a swipe is made of, before it becomes pointer actions. `bow` is the curve's size; it always bulges right. */
 interface SwipeDraw { startX: number; startY: number; endX: number; travel: number; duration: number; touchDown: number; bow: number }
 const FEATURES = ['startX', 'startY', 'endX', 'travel', 'duration', 'touchDown', 'bow'] as const;
 
@@ -109,8 +110,8 @@ function toSwipe(profile: SwipeProfile, draw: SwipeDraw, random: Random): HumanS
     const rules = SWIPE_PROFILE_RULES[profile]!;
     return humanSwipe({ x: draw.startX, y: draw.startY }, { x: draw.endX, y: draw.startY - draw.travel }, draw.duration, {
         durationJitter: 0,
-        // The curve always bends the profile's way; only its size varies.
-        bow: rules.bowSign * draw.bow,
+        // Only the curve's size comes from the profile: humanSwipe always bulges it to the right.
+        bow: draw.bow,
         touchDownMs: draw.touchDown,
         startRadius: { x: 0, y: 0 },
         endRadius: { x: 0, y: 0 },

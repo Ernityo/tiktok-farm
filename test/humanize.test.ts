@@ -96,6 +96,19 @@ test('humanSwipe varies endpoints, duration and path, within bounds', () => {
     assert.ok(curved > 100, `curved ${curved}`);
 });
 
+test('humanSwipe only bulges to the right, up or down, even when asked for a negative bow', () => {
+    const random = seeded(7);
+    for (let i = 0; i < 200; i += 1) {
+        const up = i % 2 === 0;
+        const swipe = humanSwipe({ x: 200, y: up ? 650 : 200 }, { x: 200, y: up ? 200 : 650 }, 300, i % 3 === 0 ? { bow: -0.08 } : {}, random);
+        const path = swipe.actions.filter((a): a is Extract<PointerAction, { type: 'pointerMove' }> => a.type === 'pointerMove');
+        const a = path[0]!, b = path.at(-1)!;
+        const offsets = path.map((p) => p.x - (a.x + ((p.y - a.y) / ((b.y - a.y) || 1)) * (b.x - a.x)));
+        assert.ok(Math.min(...offsets) >= -1, `swipe ${i} bulged left (${Math.min(...offsets)})`);
+        assert.ok(Math.max(...offsets) > 3, `swipe ${i} still curves`);
+    }
+});
+
 test('humanTap and humanSwipe attach varying pressure profiles', () => {
     const random = seeded(42);
     const tapPressures = new Set<number>();
