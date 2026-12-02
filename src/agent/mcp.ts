@@ -127,8 +127,11 @@ server.registerTool('doomscroll_start', {
         udid: z.string().optional().describe('Device UDID; only needed when several phones are registered'),
         swipeStyle: z.enum(SWIPE_STYLES).optional()
             .describe('Thumb side the swipes copy: right-thumb (default), left-thumb, left-index, right-index, or fixed for the old straight swipe'),
+        forcePreflight: z.boolean().optional()
+            .describe('Run the full preflight (phone, model, Farm Bench run: 2-3 min) even when a pass from the last 30 min counts. '
+                + 'The preflight always runs before the app opens; a failure stops the session with its reasons'),
     },
-}, async ({ app, minutes, personality, account, niche, udid, swipeStyle }) => {
+}, async ({ app, minutes, personality, account, niche, udid, swipeStyle, forcePreflight }) => {
     if (session) return failure('A session is already running; call doomscroll_stop first');
     await closeExplore();
     try {
@@ -141,6 +144,7 @@ server.registerTool('doomscroll_start', {
             ...(udid ? { udid } : {}),
             ...(swipeStyle ? { swipeStyle } : {}),
             ...(niche ? { niche: { description: niche, keywords: [], avoid: [] } } : {}),
+            ...(forcePreflight ? { preflight: 'force' as const } : {}),
         });
         session = started.session;
         const first = await skipAutomatic(started.session, { observation: started.observation });

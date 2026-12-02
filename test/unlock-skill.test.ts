@@ -183,6 +183,37 @@ test('unlock, Home-button phone (SE3): Home, Home, tap "Use Passcode", the six k
     assert.deepEqual(logs, [], 'the profile agrees with the keys seen: no warning');
 });
 
+test('unlock, SE3 with a slow Touch ID screen: waits for it instead of pressing Home again (which cancels it)', async () => {
+    // Seen on the SE3 (iOS 27, charging banner up): the Touch ID screen comes up only on the third look after the
+    // second Home press, and a Home press on it goes back to the lock screen.
+    const screens = { dark: await fixture('se3-dark.png'), lock: await fixture('se3-lock.jpg'), touchId: await fixture('se3-touch-id.jpg'), keypad: await fixture('se3-keypad.jpg') };
+    let looksUntilTouchId = 0;
+    const p = phone({
+        screens, start: 'dark',
+        on: (event, state) => {
+            if (event.type === 'home') {
+                if (state.screen === 'dark') state.screen = 'lock';
+                else if (state.screen === 'touchId') { state.screen = 'lock'; looksUntilTouchId = 0; }
+                else looksUntilTouchId = 3;
+            } else if (state.screen === 'touchId') state.screen = 'keypad';
+            else if (state.screen === 'keypad' && state.taps === 7) state.locked = false;
+        },
+    });
+    const slowEyes = {
+        lossless: async () => {
+            if (looksUntilTouchId > 0) {
+                looksUntilTouchId -= 1;
+                if (looksUntilTouchId === 0) p.state.screen = 'touchId';
+            }
+            return p.eyes.lossless();
+        },
+    };
+    const report = await unlock(slowEyes, p.hands, { passcode: '147258', screen: SE3, ...quiet });
+    assert.deepEqual(report.steps, ['home', 'home', 'wait', 'wait', 'use-passcode', 'passcode']);
+    assert.deepEqual(p.buttons, ['home', 'home']);
+    assert.equal(p.state.locked, false);
+});
+
 test('unlock warns when the profile keypad is off, and still taps the keys it sees', async () => {
     const screens = { keypad: await fixture('se3-keypad.jpg') };
     const p = phone({ screens, start: 'keypad', on: (_event, state) => { if (state.taps === 4) state.locked = false; } });
