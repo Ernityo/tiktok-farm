@@ -73,7 +73,7 @@ export function planTouchGesture(
         actions = humanSwipe(from, to, action.durationMs, {}, random).actions;
     } else if (action.humanize === 'path') {
         const none = { x: 0, y: 0 };
-        actions = humanSwipe(from, to, action.durationMs, { startRadius: none, endRadius: none, durationJitter: 0 }, random).actions;
+        actions = humanSwipe(from, to, action.durationMs, { startRadius: none, endRadius: none, durationJitter: 0, drift: false }, random).actions;
     } else {
         actions = [
             { type: 'pointerMove', duration: 0, x: from.x, y: from.y },

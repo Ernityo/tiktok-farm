@@ -66,8 +66,9 @@ test('humanSwipe varies endpoints, duration and path, within bounds', () => {
     let curved = 0;
     for (let i = 0; i < 500; i += 1) {
         const swipe = humanSwipe({ x: 187, y: 550 }, { x: 187, y: 150 }, 450, {}, random);
-        assert.ok(Math.abs(swipe.start.x - 187) <= 18 && Math.abs(swipe.start.y - 550) <= 12);
-        assert.ok(Math.abs(swipe.end.x - 187) <= 30 && Math.abs(swipe.end.y - 150) <= 25);
+        // The jitter radii, plus up to half the 60 pt drift on each end (start to the left, end to the right).
+        assert.ok(swipe.start.x >= 187 - 18 - 30 && swipe.start.x <= 187 + 18 && Math.abs(swipe.start.y - 550) <= 12);
+        assert.ok(swipe.end.x >= 187 - 30 && swipe.end.x <= 187 + 30 + 30 && Math.abs(swipe.end.y - 150) <= 25);
         assert.ok(swipe.durationMs >= 360 && swipe.durationMs <= 540);
         durations.add(swipe.durationMs);
 
@@ -96,16 +97,56 @@ test('humanSwipe varies endpoints, duration and path, within bounds', () => {
     assert.ok(curved > 100, `curved ${curved}`);
 });
 
-test('humanSwipe only bulges to the right, up or down, even when asked for a negative bow', () => {
+// Signed distance of each path point from the start→end line, positive on its upper-left side.
+function upperLeftOffsets(swipe: { actions: readonly PointerAction[] }): number[] {
+    const path = swipe.actions.filter((a): a is Extract<PointerAction, { type: 'pointerMove' }> => a.type === 'pointerMove');
+    const a = path[0]!, b = path.at(-1)!;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const length = Math.hypot(dx, dy) || 1;
+    // Unit normal pointing up-left: (dy, -dx) for an up-right swipe, flipped for a down-left one.
+    const sign = dy - dx < 0 ? 1 : -1;
+    return path.map((p) => sign * ((p.x - a.x) * dy - (p.y - a.y) * dx) / length);
+}
+
+test('humanSwipe goes bottom-left → top-right, or that path reversed, bowing to the upper left', () => {
     const random = seeded(7);
-    for (let i = 0; i < 200; i += 1) {
+    for (let i = 0; i < 400; i += 1) {
         const up = i % 2 === 0;
-        const swipe = humanSwipe({ x: 200, y: up ? 650 : 200 }, { x: 200, y: up ? 200 : 650 }, 300, i % 3 === 0 ? { bow: -0.08 } : {}, random);
-        const path = swipe.actions.filter((a): a is Extract<PointerAction, { type: 'pointerMove' }> => a.type === 'pointerMove');
-        const a = path[0]!, b = path.at(-1)!;
-        const offsets = path.map((p) => p.x - (a.x + ((p.y - a.y) / ((b.y - a.y) || 1)) * (b.x - a.x)));
-        assert.ok(Math.min(...offsets) >= -1, `swipe ${i} bulged left (${Math.min(...offsets)})`);
+        // Straight up/down, up-left and down-right requests: all come out going right on the way up.
+        const lean = [0, -60, 60][i % 3]!;
+        const low = { x: 200, y: 650 }, high = { x: 200 + (up ? lean : -lean), y: 200 };
+        const swipe = humanSwipe(up ? low : high, up ? high : low, 300, i % 5 === 0 ? { bow: -0.08 } : {}, random);
+        if (up) assert.ok(swipe.end.x >= swipe.start.x, `up swipe ${i} drifted left (${swipe.start.x} → ${swipe.end.x})`);
+        else assert.ok(swipe.end.x <= swipe.start.x, `down swipe ${i} drifted right (${swipe.start.x} → ${swipe.end.x})`);
+        const offsets = upperLeftOffsets(swipe);
+        assert.ok(Math.min(...offsets) >= -1, `swipe ${i} bowed to the lower right (${Math.min(...offsets).toFixed(1)})`);
         assert.ok(Math.max(...offsets) > 3, `swipe ${i} still curves`);
+    }
+});
+
+test('a straight up or down swipe drifts like a finger (25-60 pt), centred where it was asked; drift: false keeps it straight', () => {
+    const random = seeded(5);
+    const exact = { startRadius: { x: 0, y: 0 }, endRadius: { x: 0, y: 0 }, durationJitter: 0 };
+    const drifts: number[] = [];
+    for (let i = 0; i < 300; i += 1) {
+        const up = i % 2 === 0;
+        const swipe = humanSwipe({ x: 207, y: up ? 700 : 190 }, { x: 207, y: up ? 190 : 700 }, 380, exact, random);
+        const drift = (swipe.end.x - swipe.start.x) * (up ? 1 : -1);
+        assert.ok(drift >= 24 && drift <= 61, `swipe ${i} drift ${drift}`);
+        assert.ok(Math.abs((swipe.start.x + swipe.end.x) / 2 - 207) <= 1, `swipe ${i} stays centred`);
+        drifts.push(drift);
+        const straight = humanSwipe({ x: 207, y: 700 }, { x: 207, y: 190 }, 380, { ...exact, drift: false }, random);
+        assert.equal(straight.end.x, straight.start.x);
+    }
+    assert.ok(new Set(drifts).size > 10, 'drift varies'); // both ends round around one centre, so drifts come out even
+});
+
+test('humanSwipe keeps sideways swipes going where they were asked', () => {
+    const random = seeded(3);
+    for (let i = 0; i < 100; i += 1) {
+        const left = i % 2 === 0;
+        const swipe = humanSwipe({ x: left ? 350 : 60, y: 400 }, { x: left ? 60 : 350, y: 400 }, 300, {}, random);
+        assert.equal(Math.sign(swipe.end.x - swipe.start.x), left ? -1 : 1);
     }
 });
 

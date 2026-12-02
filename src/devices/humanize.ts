@@ -125,10 +125,18 @@ export interface SwipeOptions {
     /** Smallest and largest sideways bow of the path, as a fraction of its length (the measured curvature). */
     minCurve?: number;
     maxCurve?: number;
-    /** Fixed bow size (fraction of length). Overrides the random size; its sign is ignored (see RIGHT_ONLY_BOW). */
+    /** Fixed bow size (fraction of length). Overrides the random size; its sign is ignored (humanSwipe always bows toward the upper left). */
     bow?: number;
     /** Fixed touch-down delay before the finger moves. Overrides the random one. It is part of the duration. */
     touchDownMs?: number;
+    /**
+     * Sideways drift (points) added to a swipe asked to go straight up or down,
+     * split between its two ends so it stays centred where it was asked for:
+     * up swipes end right of where they start, down swipes left. Defaults to
+     * DEFAULT_SWIPE_DRIFT; false keeps the asked-for endpoints (exact remote
+     * drags, recorded swipe styles that bring their own drift).
+     */
+    drift?: { min: number; max: number } | false;
 }
 
 export interface HumanSwipe {
@@ -164,6 +172,15 @@ function quadraticBezier(a: Point, control: Point, b: Point, t: number): Point {
  * npm run bench:finger; the farm measured 0.058 with 0.025–0.08).
  */
 export const DEFAULT_SWIPE_CURVE = { min: 0.05, max: 0.11 } as const;
+/**
+ * Default drift of a straight up/down swipe, in points: about the 10th–90th
+ * percentile of the right-thumb finger swipes recorded on the XR (29–60 pt,
+ * median 44). In points, not as a share of the length: the fixed feed swipes
+ * are ~3x longer than a thumb flick, and the drift of a share would be too big.
+ */
+export const DEFAULT_SWIPE_DRIFT = { min: 25, max: 60 } as const;
+/** A swipe whose ends are asked to be closer sideways than this (points) counts as straight up/down and gets a drift. */
+const STRAIGHT_SWIPE_X = 10;
 /** The finger moves for at least two 60 Hz frames, and the touch-down pause takes at most this share of a random swipe. */
 const MIN_MOVE_MS = Math.round(2 * FRAME_MS);
 const MAX_TOUCH_DOWN_SHARE = 0.4;
@@ -209,8 +226,30 @@ export function humanSwipe(
     });
     const startOffset = offset(startRadius);
     const endOffset = offset(endRadius);
+    // A swipe asked to go straight up or down gets a finger's sideways drift (half
+    // taken off the start, half added to the end), up-right or down-left.
+    const driftRange = options.drift === undefined ? DEFAULT_SWIPE_DRIFT : options.drift;
+    if (driftRange && Math.abs(to.x - from.x) < STRAIGHT_SWIPE_X && Math.abs(to.y - from.y) > STRAIGHT_SWIPE_X) {
+        const half = uniform(driftRange.min, driftRange.max, random) / 2 * (to.y < from.y ? 1 : -1);
+        from = { x: from.x - half, y: from.y };
+        to = { x: to.x + half, y: to.y };
+    }
     const start = { x: Math.round(from.x + startOffset.x), y: Math.round(from.y + startOffset.y) };
     const end = { x: Math.round(to.x + endOffset.x), y: Math.round(to.y + endOffset.y) };
+    // A mostly vertical swipe always goes bottom-left → top-right, or that same
+    // path reversed (top-right → bottom-left) when it goes down: all 90 finger
+    // swipes recorded on the XR (TikTok feed, right thumb, right index) drifted
+    // right on the way up. When the jitter makes it drift the other way, the
+    // jitter's sideways part is flipped (same spread, still inside the radii);
+    // when the asked-for endpoints themselves lean the other way (the left-hand
+    // swipe styles), the drift is mirrored around the start (same size).
+    const wrongWay = () => Math.abs(end.y - start.y) > Math.abs(end.x - start.x)
+        && ((end.y < start.y && end.x < start.x) || (end.y > start.y && end.x > start.x));
+    if (wrongWay()) {
+        start.x = Math.round(from.x - startOffset.x);
+        end.x = Math.round(to.x - endOffset.x);
+    }
+    if (wrongWay()) end.x = 2 * start.x - end.x;
     const wantedMs = Math.max(MIN_SWIPE_MS, Math.round(durationMs * (1 + uniform(-durationJitter, durationJitter, random))));
 
     // Bow the path sideways around a control point near the middle.
@@ -221,11 +260,15 @@ export function humanSwipe(
     // bow fraction `b` needs a control offset of 2b (the random bow too: it
     // used to be passed as is, which halved it, and the phone measured the
     // farm's swipes about twice as straight as a finger's).
-    // The curve only ever bulges to the right of the screen (+x), never left: the
-    // control point's sideways x offset is (-dy / length) * bow, so the bow takes
-    // the sign of -dy. A purely sideways swipe bulges up or down, never left/right.
+    // The curve always bows toward the upper left of the straight line: going up
+    // and right, the finger rises first and turns right near the top (it never
+    // runs along the bottom and then up), and a downward swipe is that same path
+    // reversed. Every recorded finger swipe on the XR bowed this way (median
+    // 0.06–0.09 of its length left of the line). The control point moves by
+    // side * (-dy, dx) / length, whose dot product with (-1, -1) is
+    // side * (dy - dx) / length, so side = sign(dy - dx) points it up-left.
     const bowSize = Math.abs(options.bow ?? uniform(minCurve, maxCurve, random));
-    const side = dy < 0 ? 1 : dy > 0 ? -1 : (random() < 0.5 ? -1 : 1);
+    const side = dy - dx < 0 ? -1 : dy - dx > 0 ? 1 : (random() < 0.5 ? -1 : 1);
     const bow = 2 * side * bowSize * length;
     const along = uniform(0.35, 0.65, random);
     const control = {

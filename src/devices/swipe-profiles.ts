@@ -3,8 +3,10 @@ import { SWIPE_PROFILE_DATA, SWIPE_PROFILE_RULES } from './swipe-profile-data.js
 
 // Swipe styles learned from real recordings (bench-app). Each profile is a
 // thumb side: which finger swipes decides where on the screen the swipe
-// happens and how much it curves. The curve always bulges to the right
-// (humanSwipe), whatever side the recordings bowed to.
+// happens and how much it curves. Every swipe goes bottom-left → top-right and
+// bows toward the upper left (humanSwipe), like all the right-hand recordings:
+// the left-hand ones drifted left and bowed right, so their sideways drift is
+// mirrored (its size kept) and only their bow size is used.
 //
 // Rules: every value a profile produces stays inside the range its recordings
 // showed. Within those rules each
@@ -32,7 +34,7 @@ export const MIN_SWIPE_DISTANCE = 0.06;
 /** Draws before giving up and keeping the one furthest from everything. */
 const MAX_DRAWS = 40;
 
-/** What a swipe is made of, before it becomes pointer actions. `bow` is the curve's size; it always bulges right. */
+/** What a swipe is made of, before it becomes pointer actions. `bow` is the curve's size; it always bows toward the upper left. */
 interface SwipeDraw { startX: number; startY: number; endX: number; travel: number; duration: number; touchDown: number; bow: number }
 const FEATURES = ['startX', 'startY', 'endX', 'travel', 'duration', 'touchDown', 'bow'] as const;
 
@@ -110,11 +112,14 @@ function toSwipe(profile: SwipeProfile, draw: SwipeDraw, random: Random): HumanS
     const rules = SWIPE_PROFILE_RULES[profile]!;
     return humanSwipe({ x: draw.startX, y: draw.startY }, { x: draw.endX, y: draw.startY - draw.travel }, draw.duration, {
         durationJitter: 0,
-        // Only the curve's size comes from the profile: humanSwipe always bulges it to the right.
+        // Only the curve's size comes from the profile: humanSwipe always bows it toward the upper left,
+        // and mirrors a leftward drift (left-thumb, left-index) so the swipe still goes up and right.
         bow: draw.bow,
         touchDownMs: draw.touchDown,
         startRadius: { x: 0, y: 0 },
         endRadius: { x: 0, y: 0 },
+        // The profile's own drift (from the recordings) is the drift.
+        drift: false,
     }, random);
 }
 
