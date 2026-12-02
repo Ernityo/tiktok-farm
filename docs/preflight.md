@@ -45,7 +45,7 @@ Today only `wda` has one.
 | Unlocked, but the screen is asleep (black frames) | Presses Home once (this opens no app), unlocks again, and checks again. |
 | WDA is starting, connecting, or the service is retrying | Asks again every 5 s, for up to 2 min. |
 | devicectl "Failed to allocate RSD device" | Restarts CoreDeviceService (`pkill -f CoreDeviceService`) and tries once more, both at the first devicectl call and during the Farm Bench run. |
-| A Farm Bench run cut off because CoreDeviceService went away (restarted for another phone) | Waits 10 s and runs it once more. |
+| A Farm Bench run cut off because CoreDeviceService went away (restarted for another phone), or a launch whose process id devicectl could not read (error 10004) | Waits 10 s and runs it once more. |
 | An OpenRouter error on the model call | Retries once, as the agent loop does. |
 
 What it can't fix, it stops on and names the fix:

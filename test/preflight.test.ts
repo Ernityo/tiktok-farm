@@ -423,3 +423,21 @@ test('runPreflight: a Farm Bench run cut off by a CoreDeviceService restart runs
         await h.cleanup();
     }
 });
+
+test('runPreflight: a Farm Bench launch whose process id devicectl could not read (error 10004) runs again', async () => {
+    let runs = 0;
+    const h = await harness({
+        runBench: async () => {
+            runs += 1;
+            if (runs === 1) throw new Error('xcrun devicectl device process launch failed: ERROR: The process identifier of the launched application could not be determined. It may have already terminated. (com.apple.dt.CoreDeviceError error 10004 (0x2714))');
+            return benchResult();
+        },
+    });
+    try {
+        const report = await runPreflight(XR, {}, h.deps);
+        assert.equal(report.pass, true, JSON.stringify(report.checks));
+        assert.equal(runs, 2);
+    } finally {
+        await h.cleanup();
+    }
+});

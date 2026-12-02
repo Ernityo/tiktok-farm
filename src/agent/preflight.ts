@@ -196,8 +196,12 @@ export async function measureFrame(grab: () => Promise<Buffer>): Promise<FrameSa
     };
 }
 
-/** devicectl errors of a CoreDeviceService that went away mid-command (it restarts by itself). */
-const DEVICECTL_DROPPED = /communicating with a remote process|CoreDeviceError error 3\b/i;
+/**
+ * devicectl errors that pass by themselves: CoreDeviceService went away mid-command (it restarts
+ * by itself), or a launched app's process id couldn't be read (error 10004, seen once while
+ * other phones were busy; the next launch worked).
+ */
+const DEVICECTL_DROPPED = /communicating with a remote process|CoreDeviceError error 3\b|CoreDeviceError error 10004\b/i;
 
 const isBlackFrame = (sample: FrameSample) => sample.mean < PREFLIGHT_THRESHOLDS.blackMean && sample.spread < PREFLIGHT_THRESHOLDS.blackSpread;
 const isBlack = (samples: readonly FrameSample[]) => samples.some(isBlackFrame);
@@ -509,7 +513,7 @@ export async function runPreflight(device: RegisteredDevice, options: PreflightO
                     await deps.sleep(3000);
                 } else if (DEVICECTL_DROPPED.test(text)) {
                     // CoreDeviceService went away under devicectl (restarted for another phone, say): it comes back by itself.
-                    deps.log('Farm Bench: devicectl lost CoreDeviceService; running it again in 10 s');
+                    deps.log(`Farm Bench: devicectl hiccup (${text.slice(-120)}); running it again in 10 s`);
                     await deps.sleep(10_000);
                 } else {
                     throw error;
