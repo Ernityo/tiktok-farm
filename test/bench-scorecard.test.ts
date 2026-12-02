@@ -272,7 +272,9 @@ test('latency: captures and action overhead, pairing touches with the gestures t
         { startedAt: started + 2000, endedAt: started + 2100, first: { x: 10, y: 10 } }, // nothing there: not paired
         { startedAt: started + 2900, endedAt: started + 3400, first: { x: 301, y: 651 } },
     ]);
-    assert.deepEqual(latencies.map((entry) => [entry.overheadMs, entry.startLagMs]), [[320, 100], [340, 100]]);
+    // The start lag has the estimated clock difference taken out: with touches 100 ms into requests that outlast them
+    // by 320-340 ms, the estimate (the middle of what both pairs allow) is -60 ms.
+    assert.deepEqual(latencies.map((entry) => [entry.overheadMs, entry.startLagMs]), [[320, 160], [340, 160]]);
     // A typing request (the tap on the text box inside seconds of typing) is matched, never timed.
     const typing = { startedAt: started + 800, endedAt: started + 6000, first: { x: 100, y: 200 }, points: [{ x: 100, y: 200 }], travelPt: 0, typing: true };
     assert.deepEqual(actionLatencies(r, [typing]), []);

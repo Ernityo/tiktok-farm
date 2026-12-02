@@ -8,11 +8,14 @@
 //
 // Contact size is deliberately NOT used: a BLE finger will look like a finger.
 //
-// Clocks: the same alignment as the capture-leak check (./capture-leak.ts): a
-// Mac time minus the results' `startedAt` is "ms into the run". The phone
-// writes `startedAt` to the whole second and its clock isn't the Mac's, so the
-// remaining offset (up to a couple of seconds) is found from the data: the
-// offset most compatible (request, gesture) pairs agree on.
+// Clocks: a Mac time minus the results' `startedAt` is "ms into the run". The
+// phone writes `startedAt` to the whole second and its clock isn't the Mac's
+// (about a second on most phones, half a minute on one that never syncs its
+// time), so the remaining offset is found from the data: a gesture happens
+// somewhere inside its request (right at the start over WDA, at the very end
+// over BLE, after seconds of pointer glide), so each compatible (request,
+// gesture) pair allows a span of offsets, and the offset is the one most
+// gestures allow. The capture-leak check (./capture-leak.ts) uses the same offset.
 
 import type { ReplayGesture, ReplayResults } from './replay-results.js';
 
@@ -20,8 +23,8 @@ import type { ReplayGesture, ReplayResults } from './replay-results.js';
 export const MATCH_POSITION_PT = 40;
 /** Margin around the request's (offset-corrected) time span, ms. */
 export const MATCH_WINDOW_MS = 600;
-/** Pairs whose offsets are this close agree on the clock offset, ms. */
-const OFFSET_CLUSTER_MS = 250;
+/** A gesture may stick out of its request's time span by this much when the clock offset is worked out, ms. */
+const OFFSET_SLACK_MS = 250;
 /** Offsets larger than this are not considered (clocks this far apart: nothing matches). */
 const MAX_OFFSET_MS = 120_000;
 /** Under this many points of travel a touch is tap-like (replay's own tap limit). */
@@ -63,7 +66,7 @@ export interface ForeignGesture {
 export interface TouchMatch {
     /** timing: matched on the Mac's touch timings. none: no timings, every gesture counts as the farm's. */
     method: 'timing' | 'none';
-    /** Phone gesture start minus (Mac request start − results.startedAt), ms. */
+    /** The phone's clock minus the Mac's, as far as the run shows it (phone run time − Mac run time), ms. */
     offsetMs?: number;
     /** Each farm gesture and the touch request (index) that made it. */
     pairs: Array<{ gesture: number; touch: number }>;
@@ -99,17 +102,22 @@ function foreign(gesture: ReplayGesture): ForeignGesture {
     };
 }
 
-/** The clock offset most compatible pairs agree on (ties: the smallest), refined to their median. */
-export function consensusOffset(deltas: readonly number[]): number | undefined {
-    let best: { count: number; delta: number } | undefined;
-    for (const delta of deltas) {
-        const count = deltas.filter((other) => Math.abs(other - delta) <= OFFSET_CLUSTER_MS).length;
-        if (!best || count > best.count || (count === best.count && Math.abs(delta) < Math.abs(best.delta))) best = { count, delta };
+/** The offsets under which one gesture lies inside one request: from "ends as the request ends" to "starts as it starts". */
+export interface OffsetSpan { gesture: number; from: number; until: number }
+
+/**
+ * The clock offset the most gestures allow (ties: the one nearest zero): the
+ * middle of what those gestures' spans share.
+ */
+export function sharedOffset(spans: readonly OffsetSpan[]): number | undefined {
+    let best: { count: number; at: number } | undefined;
+    for (const { from: at } of spans) {
+        const count = new Set(spans.filter((span) => span.from <= at && at <= span.until).map((span) => span.gesture)).size;
+        if (!best || count > best.count || (count === best.count && Math.abs(at) < Math.abs(best.at))) best = { count, at };
     }
     if (!best) return undefined;
-    const cluster = deltas.filter((other) => Math.abs(other - best!.delta) <= OFFSET_CLUSTER_MS).sort((a, b) => a - b);
-    const middle = Math.floor(cluster.length / 2);
-    return cluster.length % 2 ? cluster[middle]! : (cluster[middle - 1]! + cluster[middle]!) / 2;
+    const covering = spans.filter((span) => span.from <= best!.at && best!.at <= span.until);
+    return (Math.max(...covering.map((span) => span.from)) + Math.min(...covering.map((span) => span.until))) / 2;
 }
 
 /** Matches every recorded gesture to a farm touch request; the rest are not from the farm. */
@@ -120,14 +128,15 @@ export function matchFarmTouches(results: ReplayResults, touches: readonly Touch
         return { method: 'none', pairs: [], farmGestures: all, notFromFarm: [], unmatchedTouches: [] };
     }
     const rel = (at: number) => at - started;
-    const deltas: number[] = [];
+    const spans: OffsetSpan[] = [];
     for (const gesture of results.gestures) {
         for (const touch of touches) {
-            const delta = gesture.startedAtMs - rel(touch.startedAt);
-            if (Math.abs(delta) <= MAX_OFFSET_MS && compatible(gesture, touch)) deltas.push(delta);
+            const until = gesture.startedAtMs - rel(touch.startedAt) + OFFSET_SLACK_MS;
+            const from = Math.min(until, gesture.startedAtMs + gesture.durationMs - rel(touch.endedAt) - OFFSET_SLACK_MS);
+            if (Math.abs(until) <= MAX_OFFSET_MS && compatible(gesture, touch)) spans.push({ gesture: gesture.index, from, until });
         }
     }
-    const offset = consensusOffset(deltas);
+    const offset = sharedOffset(spans);
     const pairs: TouchMatch['pairs'] = [];
     const notFromFarm: ForeignGesture[] = [];
     for (const gesture of [...results.gestures].sort((a, b) => a.startedAtMs - b.startedAtMs)) {
@@ -138,7 +147,8 @@ export function matchFarmTouches(results: ReplayResults, touches: readonly Touch
                 const until = rel(touch.endedAt) + offset;
                 if (gesture.startedAtMs < from - MATCH_WINDOW_MS || gesture.startedAtMs > until + MATCH_WINDOW_MS) return;
                 if (!compatible(gesture, touch)) return;
-                const distance = Math.abs(gesture.startedAtMs - from);
+                // Inside the request: 0. Outside (the margin): how far.
+                const distance = Math.max(0, from - gesture.startedAtMs, gesture.startedAtMs - until);
                 if (!best || distance < best.distance) best = { touch: index, distance };
             });
         }

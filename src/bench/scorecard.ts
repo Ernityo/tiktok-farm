@@ -677,7 +677,7 @@ export interface ActionLatency {
     gesture: number;
     /** The request's time beyond the touch itself (request time minus the phone's gesture duration). */
     overheadMs: number;
-    /** Phone touch start minus Mac request start: includes any clock difference between the two. */
+    /** Phone touch start minus Mac request start, with the clock difference the matcher found taken out. */
     startLagMs?: number;
 }
 
@@ -700,7 +700,7 @@ export function actionLatencies(results: ReplayResults, touches: readonly TouchT
         out.push({
             gesture: gesture.index,
             overheadMs: Math.round(touch.endedAt - touch.startedAt - gesture.durationMs),
-            ...(Number.isFinite(started) ? { startLagMs: Math.round(started + gesture.startedAtMs - touch.startedAt) } : {}),
+            ...(Number.isFinite(started) ? { startLagMs: Math.round(started + gesture.startedAtMs - (match.offsetMs ?? 0) - touch.startedAt) } : {}),
         });
     });
     return out;
@@ -728,7 +728,7 @@ function latencyChecks(captures: readonly CaptureTiming[], latencies: readonly A
         {
             id: 'action-start-lag', section: 'latency', label: 'Request → finger down (approximate)',
             value: `median ${fmt(median(lags), 0)} ms (n=${lags.length})`,
-            expected: 'shown only: includes the Mac/phone clock difference',
+            expected: 'shown only: the Mac/phone clock difference is estimated',
             pass: undefined, info: true,
         },
     ];

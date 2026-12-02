@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import sharp from 'sharp';
 
-import { findKeyRows } from '../devices/skills/screen-keyboard.js';
+import { findKeyBands } from '../devices/skills/screen-keyboard.js';
 
 import { fingerprint, matchFingerprint, type ScreenPrint } from './fingerprint.js';
 import type { ReplayResults } from './replay-results.js';
@@ -37,7 +37,7 @@ export const DOT_BOX_PT = 9;
 export const PIXEL_THRESHOLD = 48;
 /** A region shows a drawing when this share of its pixels changed. */
 export const LEAK_SHARE = 0.3;
-/** Margin (ms) around a tap and the next screen change, for clock differences between the Mac and the phone. */
+/** Margin (ms) around a tap and the next screen change, for what is left of the clock difference between the Mac and the phone. */
 const TIME_MARGIN_MS = 300;
 
 /** Regions this close above the keyboard's first key row (pixels) count as covered too (its top edge). */
@@ -121,6 +121,8 @@ export async function checkCaptureLeaks(input: {
     scenario: Pick<Scenario, 'screens' | 'device'>;
     scenarioFolder: string;
     prints: readonly ScreenPrint[];
+    /** The phone's clock minus the Mac's (TouchMatch.offsetMs); 0 when not known. */
+    clockOffsetMs?: number;
 }): Promise<LeakReport> {
     const { results, captures, scenario } = input;
     const base = { drawings: results.drawings, captures: captures.length } as const;
@@ -154,7 +156,8 @@ export async function checkCaptureLeaks(input: {
         const shot = await rawImage(capture.image, size);
         // The iOS keyboard (a comment being typed) covers the bottom of the screen, where the counter
         // and the comment box's tap dot are: those spots show the keyboard, not a drawing.
-        let coveredFromPx = findKeyRows(shot, scale)?.top;
+        // Only the key rows are looked for, not the caps: after typing over BLE the pointer rests on a key.
+        let coveredFromPx = findKeyBands(shot, scale)?.[0]!.start;
         // A keyboard still sliding in or out has no full key rows yet: it changes the whole bottom
         // strip, where a leaked counter or dot changes only its own small box.
         if (coveredFromPx === undefined) {
@@ -172,7 +175,7 @@ export async function checkCaptureLeaks(input: {
         };
         measure('counter', counterBox(scenario.device));
         if (Number.isFinite(startedAt)) {
-            const runMs = capture.at - startedAt;
+            const runMs = capture.at - startedAt + (input.clockOffsetMs ?? 0);
             for (const dot of dots) {
                 if (dot.screenId !== match.id || runMs < dot.fromMs + TIME_MARGIN_MS || runMs > dot.untilMs - TIME_MARGIN_MS) continue;
                 const half = DOT_BOX_PT / 2;

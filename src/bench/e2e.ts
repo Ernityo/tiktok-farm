@@ -59,7 +59,7 @@ import {
     type BenchApp, type BenchDevice, type BenchScreen,
 } from './screens.js';
 import { DEFAULT_FEED_SEED } from './feed-order.js';
-import { touchShape } from './touch-match.js';
+import { matchFarmTouches, touchShape } from './touch-match.js';
 import { BACKENDS, buildScorecard, farmDecision, type Backend, type CaptureTiming, type Check, type FarmRow, type Scorecard, type TouchTiming } from './scorecard.js';
 import { canCommentOn, describeRunPlan, planScriptedRun, SCRIPTED_COMMENT, type FarmActions, type ScriptedRunPlan } from './action-plan.js';
 import { ScriptedDecider } from './scripted-decider.js';
@@ -68,6 +68,8 @@ export const BENCH_RUNS_DIR = path.resolve('.bench-runs');
 export const PATCHES_DIR = path.resolve('Patches');
 /** Videos carried out by default: test runs stay tiny. */
 export const DEFAULT_VIDEOS = 10;
+/** Run subfolder for the captures the screenshot-hiding check found a drawing in. */
+const LEAKS_DIR = 'leaks';
 /** Wait after launching Farm Bench before the farm connects (the app loads the scenario). */
 const LAUNCH_WAIT_MS = 3000;
 /** Wait after the session before pulling (the app rewrites its results every half second). */
@@ -538,7 +540,15 @@ export async function runE2e(options: E2eOptions, deps: E2eDeps): Promise<E2eRes
     }
 
     // 5. Score.
-    const leak = await checkCaptureLeaks({ results, captures: recorder.captures, scenario, scenarioFolder: folder, prints });
+    // The dots are looked for while they are on screen, by the phone's clock: the matcher knows how far it is from the Mac's.
+    const clockOffsetMs = matchFarmTouches(results, recorder.touches).offsetMs;
+    const leak = await checkCaptureLeaks({
+        results, captures: recorder.captures, scenario, scenarioFolder: folder, prints, ...(clockOffsetMs !== undefined ? { clockOffsetMs } : {}),
+    });
+    // The captures that showed a drawing, kept so a "no" can be looked at.
+    const leakedCaptures = [...new Set(leak.regions.filter((region) => region.leaked).map((region) => region.capture))];
+    if (leakedCaptures.length) await mkdir(path.join(runDir, LEAKS_DIR), { recursive: true });
+    for (const index of leakedCaptures) await writeFile(path.join(runDir, LEAKS_DIR, `capture-${index}.png`), recorder.captures[index]!.image);
     log(`drawings hidden from captures: ${leak.drawings === 'off' ? 'not checked (drawings off)' : leak.verdict === 'unchecked' ? 'not checked' : leak.verdict === 'hidden' ? 'yes' : 'no'}`);
     const rows = await readFarmRows(agent.logDirectory, prints, new Set(scenario.order));
     const manifest = await loadManifest(screensDir);

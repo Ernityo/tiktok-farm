@@ -472,9 +472,12 @@ Instagram Reel (`expect.reelId`) are never next to each other. With `--ids` the 
 Farm Bench records every touch, also a finger on the phone during the run. Each recorded gesture is
 matched to one of the farm's touch requests timed on the Mac (`src/bench/touch-match.ts`): same
 moment, within 40 pt of where the request put a finger down, and the same kind (tap or move).
-The clocks are lined up like the screenshot-hiding check (Mac time minus the results' `startedAt`);
-the rest of the offset (the phone writes `startedAt` to the whole second, and its clock isn't the
-Mac's) is the offset most (request, gesture) pairs agree on. The comment flow's tap on the text
+The clocks are lined up from the data (Mac time minus the results' `startedAt`, then an offset: the
+phone writes `startedAt` to the whole second, and its clock isn't the Mac's: about a second on the XR
+and SE3, half a minute on the 11 Pro Max). A gesture happens somewhere inside its request: at the
+start over WDA, at the very end over BLE (the pointer first glides and is checked for 0.3 to 11 s).
+So each (request, gesture) pair allows a span of offsets, and the offset used is the one the most
+gestures allow. The screenshot-hiding check uses the same offset. The comment flow's tap on the text
 box goes through the typing request (`phone.typeText`), which is timed too and matched like
 a tap (never used for action latency); the key taps land on the iOS keyboard, which Farm Bench
 doesn't see. Gestures no request explains are **not from the farm**: left out of the tap, swipe and

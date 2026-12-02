@@ -94,13 +94,12 @@ export interface KeyRows {
 }
 
 /**
- * The key caps on a screenshot, in pixels, or undefined when no keyboard is
- * shown. A key row is a band of rows (lower half of the screen) where most
- * pixels stand out from the keyboard background (sampled at the left edge,
- * between the caps); the caps are the runs along a line just under the
- * band's top edge, above the labels. A keyboard has 4 such rows.
+ * The four bands of rows (lower half of the screenshot, pixels) that look like a keyboard's key rows, or
+ * undefined: bands where most pixels stand out from the keyboard background (sampled at the left edge,
+ * between the caps), each about a key cap tall. Looser than findKeyRows: the caps are not checked, so it
+ * still answers when something sits on a key (the BLE pointer, a key's pop-up).
  */
-export function findKeyRows({ data, width, height, channels }: Pixels, scale: number): KeyRows | undefined {
+export function findKeyBands({ data, width, height, channels }: Pixels, scale: number): Array<{ start: number; end: number }> | undefined {
     const bands: { start: number; end: number }[] = [];
     let current: { start: number; end: number } | undefined;
     for (let y = Math.round(height * 0.45); y < height; y++) {
@@ -116,7 +115,18 @@ export function findKeyRows({ data, width, height, channels }: Pixels, scale: nu
     }
     // Key caps are ~45 pt tall; shorter bands are text or bars.
     const rows = bands.filter((band) => band.end - band.start + 1 >= 30 * scale && band.end - band.start + 1 <= 60 * scale);
-    if (rows.length !== 4) return undefined;
+    return rows.length === 4 ? rows : undefined;
+}
+
+/**
+ * The key caps on a screenshot, in pixels, or undefined when no keyboard is
+ * shown. A key row is one of findKeyBands' four bands; the caps are the runs
+ * along a line just under the band's top edge, above the labels.
+ */
+export function findKeyRows(pixels: Pixels, scale: number): KeyRows | undefined {
+    const { data, width, channels } = pixels;
+    const rows = findKeyBands(pixels, scale);
+    if (!rows) return undefined;
     const keyRows = rows.map((band) => {
         const y = band.start + Math.round(4 * scale);
         const background = luminance(data, (y * width + Math.round(1.5 * scale)) * channels);
