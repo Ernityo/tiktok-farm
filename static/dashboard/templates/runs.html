@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Runs · Handler</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <a class="brand-name" href="/">iOS Farm</a>
+                <a class="brand-by" href="https://gethandler.ai" target="_blank" rel="noopener">by Handler</a>
+            </div>
+            <nav class="topbar-nav"><a class="button secondary" href="/">Devices</a><a class="button secondary" href="/tasks">Tasks</a><a class="button secondary" href="/screens">Screens</a><button id="refresh-runs" class="button secondary" type="button">Refresh</button>__PLUGIN_NAV____AUTH_NAV__</nav>
+        </div>
+    </header>
+    <main class="shell">
+        <header class="page-header">
+            <div><span class="eyebrow">Doomscroll</span><h1>Runs</h1><p>Every doomscroll run on a timeline, with its stats: phone, duration, videos, ads, skips, likes, follows. Click a run for its full report.</p></div>
+        </header>
+        <!-- The pages inside come from /runs/view (src/api/runs-routes.ts); the frame grows to fit them. -->
+        <iframe id="runs-frame" class="runs-frame" src="/runs/view/timeline.html" title="Doomscroll runs"></iframe>
+    </main>
+    <script>
+        (function () {
+            var frame = document.getElementById('runs-frame');
+            var observer;
+            function fit() {
+                var doc = frame.contentDocument;
+                if (doc && doc.documentElement) frame.style.height = doc.documentElement.scrollHeight + 'px';
+            }
+            frame.addEventListener('load', function () {
+                fit();
+                if (observer) observer.disconnect();
+                var doc = frame.contentDocument;
+                if (doc && window.ResizeObserver) {
+                    observer = new ResizeObserver(fit);
+                    observer.observe(doc.documentElement);
+                }
+                // A link inside (a run's card, "← All runs") stays in the frame; bring its top into view.
+                if (frame.contentWindow.location.hash === '') window.scrollTo({ top: 0 });
+            });
+            document.getElementById('refresh-runs').addEventListener('click', function () { frame.contentWindow.location.reload(); });
+        })();
+    </script>
+    <footer class="app-footer">__FOOTER__</footer>
+</body>
+</html>

@@ -1,8 +1,9 @@
-// Draws a doomscroll run report (kind "run") or the list of runs with the
-// side-by-side comparison (kind "index") from the JSON embedded in the page.
+// Draws a doomscroll run report (kind "run"), the list of runs with the
+// side-by-side comparison (kind "index"), or every run on a day-by-day timeline
+// with its stats (kind "timeline") from the JSON embedded in the page.
 (() => {
     'use strict';
-    const { kind, runs } = JSON.parse(document.getElementById('data').textContent);
+    const { kind, runs, modes = {} } = JSON.parse(document.getElementById('data').textContent);
     const root = document.getElementById('app');
     const tooltip = document.getElementById('tooltip');
     // Compare slots: the first three categorical hues (they validate all-pairs in both themes).
@@ -27,11 +28,24 @@
     const niceStep = (range) => (range <= 2000 ? 250 : range <= 4000 ? 500 : range <= 8000 ? 1000 : range <= 16000 ? 2000 : 5000);
     const judged = (video) => !video.auto;
 
-    function runDate(run) {
+    function runStart(run) {
         const iso = run.startedAt ?? run.id.slice(0, 24).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z/, 'T$1:$2:$3.$4Z');
         const date = new Date(iso);
-        return Number.isNaN(date.getTime()) ? run.id : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return Number.isNaN(date.getTime()) ? undefined : date;
     }
+    function runDate(run) {
+        const date = runStart(run);
+        return date ? date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : run.id;
+    }
+    function duration(ms) {
+        if (!ms) return '–';
+        const s = Math.round(ms / 1000);
+        if (s < 60) return `${s} s`;
+        const m = Math.floor(s / 60);
+        return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+    }
+    const pct = (share) => `${Math.round((share ?? 0) * 100)}%`;
+    const REASONS = { completed: 'completed', stopped: 'stopped early', error: 'ended on an error', verification: 'verification screen' };
     const runLabel = (run) => `${runDate(run)} · ${run.app}${run.account ? ` ${run.account}` : ''}`;
     function settingsText(run) {
         const s = run.settings;
@@ -273,14 +287,40 @@
             <tbody>${rows}</tbody></table></div></details></section>`;
     }
 
+    // ---------- run stats ----------
+    const STAT_ITEMS = [
+        ['videos', 'Videos', 'Videos the model judged (ads not included)'],
+        ['ads', 'Ads', 'Ads skipped by code'],
+        ['skips', 'Skips', 'Judged videos skipped quickly'],
+        ['likes', 'Likes'], ['saves', 'Saves'], ['comments', 'Comments'], ['follows', 'Follows'],
+    ];
+    function statChips(run) {
+        const st = run.stats;
+        if (!st) return '<p class="hint">No stats recorded.</p>';
+        const items = STAT_ITEMS.map(([key, label, hint]) => `<span class="chip${st[key] ? '' : ' zero'}"${hint ? ` data-tip="${tip([hint])}"` : ''}><b>${st[key]}</b> ${esc(label.toLowerCase())}</span>`);
+        items.push(`<span class="chip" data-tip="${tip([`${st.onNiche} of ${st.videos} judged videos on-niche (or on-persona in warm-up 1)`])}"><b>${pct(st.onNicheShare)}</b> on-niche</span>`);
+        if (st.search) items.push(`<span class="chip" data-tip="${tip([`Search "${st.search.query}"`, st.search.error])}"><b>${st.search.videos}</b> search videos${st.search.error ? ' ⚠' : ''}</span>`);
+        return `<div class="chips">${items.join('')}</div>`;
+    }
+    function statsCard(run) {
+        const start = runStart(run);
+        const time = start ? start.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : undefined;
+        const head = [
+            run.device ?? (run.udid ? `device ${run.udid.slice(-6)}` : 'device not recorded'), time, duration(run.elapsedMs),
+            modes[run.mode] ?? run.mode, run.personality, REASONS[run.reason] ?? (run.statsFromDecisions ? 'no summary (crashed or still running)' : run.reason),
+        ].filter(Boolean).join(' · ');
+        return `<section class="card"><h2>Run report</h2><p class="hint">${esc(head)}</p>${statChips(run)}
+            ${run.statsFromDecisions ? '<p class="hint" style="margin:8px 0 0">Counted from the decisions log: this run never wrote a summary.</p>' : ''}</section>`;
+    }
+
     function runPage(run) {
         const meta = [
             runDate(run), SOURCES[run.source] ?? 'started by: not recorded', run.personality, run.model, settingsText(run),
             `${run.videos.length} videos`, run.elapsedMs ? (run.elapsedMs < 60000 ? `${Math.round(run.elapsedMs / 1000)} s` : `${Math.round(run.elapsedMs / 60000)} min`) : undefined, run.reason,
         ].filter(Boolean).join(' · ');
         const older = hasSpans(run) ? '' : '<p class="hint">This run was recorded before step timings existed: only the model call and time on screen are known.</p>';
-        root.innerHTML = `<p class="hint"><a href="../index.html">← All runs</a></p>
-            <h1>${esc(run.app)}${run.account ? ` · ${esc(run.account)}` : ''}</h1><p class="sub">${esc(meta)}</p>${older}
+        root.innerHTML = `<p class="hint"><a href="../index.html">← All runs</a> · <a href="../timeline.html#run-${encodeURIComponent(run.id)}">Timeline</a></p>
+            <h1>${esc(run.app)}${run.account ? ` · ${esc(run.account)}` : ''}</h1><p class="sub">${esc(meta)}</p>${statsCard(run)}${older}
             ${kpis(run)}${waterfall(run)}${strips([run], [SLOT_COLORS[0]])}${videoTable(run)}`;
     }
 
@@ -335,7 +375,7 @@
                     <td class="num">${fmt(stats(run, ttdMetric).median)}</td><td class="num">${fmt(stats(run, skipMetric).median)}</td><td class="num">${fmt(stats(run, modelMetric).median)}</td></tr>`;
             }).join('');
             const select = (name, values, label) => `<label>${label} <select data-filter="${name}"><option value="">All</option>${values.map((value) => `<option value="${esc(value)}" ${filters[name] === value ? 'selected' : ''}>${esc(name === 'source' ? (SOURCES[value] ?? 'not recorded') : value)}</option>`).join('')}</select></label>`;
-            root.innerHTML = `<h1>Doomscroll runs</h1><p class="sub">${runs.length} runs in .agent-runs · tick up to three to compare them</p>
+            root.innerHTML = `<h1>Doomscroll runs</h1><p class="sub">${runs.length} runs in .agent-runs · tick up to three to compare them · <a href="timeline.html">Timeline with run stats →</a></p>
                 <section class="card"><div class="filters">${select('app', apps, 'App')}${select('source', sources, 'Started by')}</div>
                 <div class="scroll"><table><thead><tr><th></th><th>Started</th><th>App</th><th>Account</th><th>Started by</th><th class="num">Videos</th><th>Latency settings</th>
                 <th class="num">Time to decision</th><th class="num">Skip on screen</th><th class="num">Model call</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -363,6 +403,125 @@
         render();
     }
 
+    // ---------- timeline page ----------
+    // Apps keep a fixed hue (the validated categorical order), whatever the filter.
+    const APP_COLORS = { tiktok: 'var(--capture)', facebook: 'var(--model)', instagram: 'var(--ocr)' };
+    const appColor = (app) => APP_COLORS[app] ?? 'var(--swipe)';
+    const deviceOf = (run) => run.device ?? (run.udid ? `device ${run.udid.slice(-6)}` : 'unknown device');
+    const clock = (date) => date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const dayKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+    function timelinePage() {
+        const filters = { device: '', app: '', account: '' };
+        const all = runs.map((run) => {
+            const start = runStart(run);
+            return { run, start, end: new Date(start.getTime() + (run.elapsedMs ?? 0)) };
+        }).sort((a, b) => b.start - a.start);
+        const values = (get) => [...new Set(all.map(({ run }) => get(run)).filter(Boolean))].sort();
+        const options = { device: values(deviceOf), app: values((run) => run.app), account: values((run) => run.account) };
+        const keep = ({ run }) => (!filters.device || deviceOf(run) === filters.device) && (!filters.app || run.app === filters.app)
+            && (!filters.account || run.account === filters.account);
+
+        function totals(list) {
+            const sum = (key) => list.reduce((total, { run }) => total + (run.stats?.[key] ?? 0), 0);
+            const ms = list.reduce((total, { run }) => total + (run.elapsedMs ?? 0), 0);
+            const days = new Set(list.map(({ start }) => dayKey(start))).size;
+            return `<div class="tiles">
+                ${tile('Runs', String(list.length), `${days} day${days === 1 ? '' : 's'}`)}
+                ${tile('Time scrolling', duration(ms), list.length ? `${duration(ms / list.length)} per run` : '')}
+                ${tile('Videos', String(sum('videos')), `${sum('ads')} ads · ${sum('skips')} skips`)}
+                ${tile('Engagement', `${sum('likes')} likes`, `${sum('saves')} saves · ${sum('comments')} comments · ${sum('follows')} follows`)}
+            </div>`;
+        }
+
+        // One day: a lane per phone, each run a bar from its start to its end.
+        function dayTrack(list) {
+            const lanes = [...new Set(list.map(({ run }) => deviceOf(run)))].sort();
+            const first = Math.min(...list.map(({ start }) => start.getTime()));
+            const last = Math.max(...list.map(({ end }) => end.getTime()));
+            const hour = 3600000;
+            const base = new Date(first); base.setMinutes(0, 0, 0);
+            let from = base.getTime();
+            let to = Math.max(from + 2 * hour, Math.ceil(last / hour) * hour);
+            const span = to - from;
+            const W = 1000, LABEL = 150, LANE = 30, TOP = 22;
+            const x = (t) => LABEL + ((t - from) / span) * (W - LABEL - 8);
+            const H = TOP + lanes.length * LANE + 4;
+            const step = span <= 4 * hour ? hour / 2 : span <= 12 * hour ? hour : 2 * hour;
+            let ticks = '';
+            for (let t = from; t <= to; t += step) {
+                ticks += `<line x1="${x(t)}" x2="${x(t)}" y1="${TOP - 4}" y2="${H}" style="stroke:var(--grid)"/><text x="${x(t)}" y="12" text-anchor="middle">${esc(clock(new Date(t)))}</text>`;
+            }
+            const rows = lanes.map((lane, i) => {
+                const y = TOP + i * LANE;
+                const bars = list.filter(({ run }) => deviceOf(run) === lane).map(({ run, start, end }) => {
+                    const x0 = x(start.getTime());
+                    const w = Math.max(6, x(end.getTime()) - x0);
+                    const st = run.stats ?? {};
+                    const lines = [
+                        `${clock(start)}–${clock(end)} · ${duration(run.elapsedMs)}`, `${run.app}${run.account ? ` ${run.account}` : ''} · ${lane}`,
+                        modes[run.mode] ?? run.mode,
+                        `${st.videos ?? 0} videos · ${st.ads ?? 0} ads · ${st.skips ?? 0} skips`,
+                        `${st.likes ?? 0} likes · ${st.saves ?? 0} saves · ${st.comments ?? 0} comments · ${st.follows ?? 0} follows`,
+                        `${pct(st.onNicheShare)} on-niche`, REASONS[run.reason] ?? run.reason, 'Click for the run report',
+                    ];
+                    return `<a href="#run-${encodeURIComponent(run.id)}"><rect x="${x0}" y="${y + 3}" width="${w}" height="${LANE - 6}" rx="4" style="fill:${appColor(run.app)};stroke:var(--surface-1);stroke-width:2" data-tip="${tip(lines)}"/></a>`;
+                }).join('');
+                return `<text x="0" y="${y + LANE / 2 + 4}" class="strong">${esc(lane.length > 22 ? `${lane.slice(0, 21)}…` : lane)}</text>${bars}`;
+            }).join('');
+            return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Runs by phone, ${esc(clock(new Date(from)))} to ${esc(clock(new Date(to)))}">${ticks}${rows}</svg>`;
+        }
+
+        function runCard({ run, start, end }) {
+            const head = [deviceOf(run), `${run.app}${run.account ? ` ${run.account}` : ''}`, modes[run.mode] ?? run.mode, SOURCES[run.source], duration(run.elapsedMs),
+                REASONS[run.reason] ?? (run.statsFromDecisions ? 'no summary' : run.reason)].filter(Boolean);
+            return `<article class="run" id="run-${esc(run.id)}" style="--app:${appColor(run.app)}">
+                <div class="run-head"><span class="when">${esc(clock(start))}–${esc(clock(end))}</span><span>${esc(head.join(' · '))}</span>
+                <a href="${encodeURI(run.id)}/report.html">Details →</a></div>${statChips(run)}</article>`;
+        }
+
+        function render() {
+            const list = all.filter(keep);
+            const byDay = new Map();
+            for (const item of list) {
+                const key = dayKey(item.start);
+                if (!byDay.has(key)) byDay.set(key, []);
+                byDay.get(key).push(item);
+            }
+            const days = [...byDay.entries()].map(([key, items]) => {
+                const label = items[0].start.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+                return `<section class="card day"><h2>${esc(label)}</h2><p class="hint">${items.length} run${items.length === 1 ? '' : 's'} · ${duration(items.reduce((t, { run }) => t + (run.elapsedMs ?? 0), 0))}</p>
+                    ${dayTrack(items)}<div class="runs">${items.map(runCard).join('')}</div></section>`;
+            }).join('');
+            const select = (name, label) => `<label>${label} <select data-filter="${name}"><option value="">All</option>${options[name].map((value) => `<option value="${esc(value)}" ${filters[name] === value ? 'selected' : ''}>${esc(value)}</option>`).join('')}</select></label>`;
+            const legend = Object.keys(APP_COLORS).filter((app) => all.some(({ run }) => run.app === app))
+                .map((app) => `<span>${swatch(`fill:${APP_COLORS[app]}`)}${esc(app)}</span>`).join('');
+            // In the dashboard's Runs tab, the tab already has the title.
+            const embedded = document.documentElement.classList.contains('embed');
+            root.innerHTML = `<p class="hint"><a href="index.html">← All runs (latency)</a></p>${embedded ? '' : '<h1>Doomscroll timeline</h1>'}
+                <p class="sub">Every run in .agent-runs, newest first · hover a bar for its stats, click it for its card</p>
+                <div class="filters">${select('device', 'Phone')}${select('app', 'App')}${select('account', 'Account')}</div>
+                ${totals(list)}<div class="legend">${legend}</div>${days || '<p class="hint">No runs match.</p>'}`;
+            highlight();
+        }
+        function highlight() {
+            root.querySelectorAll('.run.target').forEach((el) => el.classList.remove('target'));
+            const id = decodeURIComponent(location.hash.slice(5));
+            if (!location.hash.startsWith('#run-')) return;
+            const el = document.getElementById(`run-${id}`);
+            if (el) { el.classList.add('target'); el.scrollIntoView({ block: 'center' }); }
+        }
+        root.addEventListener('change', (event) => {
+            if (event.target.matches('select[data-filter]')) {
+                filters[event.target.getAttribute('data-filter')] = event.target.value;
+                render();
+            }
+        });
+        window.addEventListener('hashchange', highlight);
+        render();
+    }
+
     if (kind === 'run' && runs[0]) runPage(runs[0]);
+    else if (kind === 'timeline') timelinePage();
     else indexPage();
 })();

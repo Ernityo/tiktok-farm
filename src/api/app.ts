@@ -14,6 +14,7 @@ import { PhonePool, phoneRemote, type PhoneRemote } from '../devices/phone-pool.
 import { MIN_COREDEVICE_IOS_MAJOR, iosMajor } from '../devices/helper/device-helper-link.js';
 import { LastFrameStore, sharedLastFrameStore } from '../devices/eyes/last-frame.js';
 import { registerBenchScreenRoutes } from './bench-screens-routes.js';
+import { registerRunRoutes } from './runs-routes.js';
 import type {
     DeviceRegistrationManager, RegistrationAction, RegistrationUpdate,
 } from '../devices/registration.js';
@@ -36,6 +37,8 @@ export interface CreateAppOptions {
     lastFrames?: LastFrameStore;
     /** Folder of the bench screens manifest (Screens page). Default: test/bench-screens. */
     benchScreensDir?: string;
+    /** Folder of the doomscroll run folders (Runs page). Default: .agent-runs. */
+    runsDir?: string;
     logger?: boolean;
 }
 
@@ -49,6 +52,7 @@ interface LoadedDashboardTheme {
     deviceHtml: string;
     tasksHtml: string;
     screensHtml: string;
+    runsHtml: string;
     screensScript: string;
     styles: string;
     deviceScript: string;
@@ -98,7 +102,7 @@ function page(title: string, body: string, logoutPath?: string, navLinks: readon
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title><style>
 body{font:15px system-ui,sans-serif;margin:0;background:#f6f7f9;color:#17202a}nav{padding:16px 24px;background:#111827;color:white}nav a{color:white;margin-right:18px}main{max-width:1100px;margin:24px auto;padding:0 20px}.card{background:white;border:1px solid #dde2e8;border-radius:10px;padding:18px;margin:14px 0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid #e5e7eb}code{font-size:12px}.muted{color:#64748b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}button,.button{background:#2563eb;color:white;border:0;border-radius:6px;padding:8px 12px;text-decoration:none;cursor:pointer}input,select,textarea{padding:8px;border:1px solid #cbd5e1;border-radius:6px}footer{font-family:Montserrat,system-ui,sans-serif}footer a{color:inherit;text-decoration:none}footer a:hover{text-decoration:underline}</style></head>
-<body><nav><a href="/">Devices</a><a href="/tasks">Tasks</a><a href="/screens">Screens</a><a href="/docs">API</a>${extra}${logout}</nav><main>${body}</main><footer style="max-width:1100px;margin:24px auto;padding:16px 20px;color:#94a3b8;font-size:12px">${FOOTER_HTML}</footer></body></html>`;
+<body><nav><a href="/">Devices</a><a href="/tasks">Tasks</a><a href="/screens">Screens</a><a href="/runs">Runs</a><a href="/docs">API</a>${extra}${logout}</nav><main>${body}</main><footer style="max-width:1100px;margin:24px auto;padding:16px 20px;color:#94a3b8;font-size:12px">${FOOTER_HTML}</footer></body></html>`;
 }
 
 async function registeredWithStatus() {
@@ -200,11 +204,12 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
     if (options.dashboardTheme) {
         const root = options.dashboardTheme.rootDirectory;
         const require = createRequire(import.meta.url);
-        const [indexHtml, deviceHtml, tasksHtml, screensHtml, registerDeviceHtml, styles, deviceScript, tasksScript, screensScript, registerDeviceScript, htmx] = await Promise.all([
+        const [indexHtml, deviceHtml, tasksHtml, screensHtml, runsHtml, registerDeviceHtml, styles, deviceScript, tasksScript, screensScript, registerDeviceScript, htmx] = await Promise.all([
             readFile(path.join(root, 'templates/index.html'), 'utf8'),
             readFile(path.join(root, 'templates/device.html'), 'utf8'),
             readFile(path.join(root, 'templates/tasks.html'), 'utf8'),
             readFile(path.join(root, 'templates/screens.html'), 'utf8'),
+            readFile(path.join(root, 'templates/runs.html'), 'utf8'),
             readFile(path.join(root, 'templates/register-device.html'), 'utf8'),
             readFile(path.join(root, 'styles.css'), 'utf8'),
             readFile(path.join(root, 'assets/device.js'), 'utf8'),
@@ -228,7 +233,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         };
         themed = {
             indexHtml: finalize(indexHtml), deviceHtml: finalize(deviceHtml),
-            tasksHtml: finalize(tasksHtml), screensHtml: finalize(screensHtml), registerDeviceHtml: finalize(registerDeviceHtml),
+            tasksHtml: finalize(tasksHtml), screensHtml: finalize(screensHtml), runsHtml: finalize(runsHtml), registerDeviceHtml: finalize(registerDeviceHtml),
             styles, deviceScript, tasksScript, screensScript, registerDeviceScript, htmx,
         };
     }
@@ -721,6 +726,10 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
         themed?.screensHtml ?? renderPage('Screens', '<h1>Screens</h1><p>The review page needs the dashboard theme. <code>GET /api/bench-screens</code> lists the bench screens (docs/bench-screens.md).</p>'),
     ));
     registerBenchScreenRoutes(app, { directory: options.benchScreensDir });
+    app.get('/runs', async (_request, reply) => reply.type('text/html').send(
+        themed?.runsHtml ?? renderPage('Runs', '<h1>Runs</h1><iframe src="/runs/view/timeline.html" title="Doomscroll runs" style="width:100%;height:80vh;border:0"></iframe>'),
+    ));
+    registerRunRoutes(app, { directory: options.runsDir });
     app.get('/docs', async (_request, reply) => reply.type('text/html').send(renderPage('API', '<h1>API</h1><p>Use <code>/api/plugins</code>, <code>/api/devices</code>, <code>/api/schedules</code>, and <code>/api/executions</code>. This route follows the configured authentication policy.</p>')));
 
     app.setErrorHandler((error, request, reply) => {

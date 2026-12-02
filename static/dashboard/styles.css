@@ -290,3 +290,4 @@ fieldset { border: 0; padding: 0; margin: 0; }
     .screen-detail-body { grid-template-columns: 1fr; }
     .stage-column { position: static; overflow-x: auto; }
 }
+.runs-frame { display: block; width: 100%; min-height: 480px; border: 0; background: transparent; color-scheme: dark; }

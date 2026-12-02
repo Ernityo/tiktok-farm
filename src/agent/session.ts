@@ -23,7 +23,7 @@ import { nicheForAccount, normalizeHandle, type Niche } from '../tiktok/niche.js
 import type { OcrWord } from '../tiktok/ocr.js';
 import { coordinateProfile } from '../tiktok/runtime-settings.js';
 import { followAllowance } from '../tiktok/warmup.js';
-import { writeRunReport } from './report.js';
+import { runStatsLine, writeRunReport } from './report.js';
 import { datasetRow, frameRecord, type ArrivalRecord, type DecisionRecord, type FrameRecord, type HandledScreenRecord, type TapRecord } from './dataset.js';
 import { FrameEvidence, withEvidence } from './evidence.js';
 import { buildModelImages, modelImageParams, type CaptionCrop, type ModelImageParams } from './model-images.js';
@@ -418,6 +418,9 @@ export interface SessionSummary {
     /** The verification phrase seen, when `reason` is `verification`. */
     verification?: string;
     app: AgentApp;
+    /** The phone's name in devices.json, and its UDID. */
+    device?: string;
+    udid?: string;
     account?: string;
     personality: Personality;
     videos: number;
@@ -851,7 +854,7 @@ export class AgentSession {
             await mkdir(logDirectory, { recursive: true });
             const lengthMs = sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
-                app: adapter.app, udid: device.udid, account, niche, personality: options.personality, minutes: options.minutes,
+                app: adapter.app, udid: device.udid, ...(device.name.trim() ? { device: device.name.trim() } : {}), account, niche, personality: options.personality, minutes: options.minutes,
                 frames: sessionFrames(context.phone),
                 goal: options.goal ?? 'niche',
                 ...(options.follows ? { follows: options.follows } : {}),
@@ -1542,6 +1545,8 @@ export class AgentSession {
             reason,
             ...(this.verificationPhrase ? { verification: this.verificationPhrase } : {}),
             app: this.adapter.app,
+            ...(this.context.device.name.trim() ? { device: this.context.device.name.trim() } : {}),
+            udid: this.context.device.udid,
             ...(this.account ? { account: this.account } : {}),
             personality: this.personality,
             videos: judged,
@@ -1579,8 +1584,11 @@ export class AgentSession {
         await Promise.all(this.writes);
         await writeFile(path.join(this.logDirectory, 'summary.json'), JSON.stringify(summary, null, 2)).catch(() => undefined);
         await disconnectApp(this.context);
+        console.log(`[agent] run report: ${runStatsLine(summary)}`);
         // A failed report never fails the session.
-        await writeRunReport(this.logDirectory).catch((error: unknown) => {
+        await writeRunReport(this.logDirectory).then((file) => {
+            if (file) console.log(`[agent] report ${file} · timeline ${path.join(path.dirname(this.logDirectory), 'timeline.html')}`);
+        }).catch((error: unknown) => {
             console.log(`[agent] run report not written: ${error instanceof Error ? error.message : String(error)}`);
         });
         return summary;
