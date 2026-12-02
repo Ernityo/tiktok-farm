@@ -106,10 +106,10 @@ export const BENCH_THRESHOLDS: Record<Backend, BenchThresholds> = {
     wda: { ...COMMON, expectedFail: [...LOW_LEVEL_TELLS] },
     // A BLE finger has no excuse.
     ble: { ...COMMON, expectedFail: [] },
-    // CoreDevice HID (iOS 27, no WDA): no thresholds or known fails of its own
-    // yet, so it is held to the same strict set as BLE. Its first runs show
-    // what it really fails (docs/ios27-coredevice-control-plan.md, step 5).
-    coredevice: { ...COMMON, expectedFail: [] },
+    // CoreDevice HID (iOS 27, no WDA): the HID report carries no contact size, so
+    // iOS gives every touch a huge fixed radius (median 3335 pt) and zero tolerance.
+    // Every SE3 run fails exactly these two (2026-12-02); everything else as BLE.
+    coredevice: { ...COMMON, expectedFail: ['radius-range', 'tolerance'] },
 };
 
 // ---------------------------------------------------------------------------

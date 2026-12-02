@@ -31,11 +31,12 @@ Farm Bench runs skip it.
 | Farm Bench run | the `bench:e2e` run (TikTok screens, this phone's backend, 10 videos, scripted) has no farm session error and no failed check outside the realism section |
 | Baseline | there is a baseline for `tiktok/<backend>` in `.bench-runs/baseline.json` and nothing regressed against it |
 
-Failed realism checks (contact radius, cadence, and so on) only warn. BLE and
-CoreDevice have no known-fail list yet, so they would never pass. A phone
+Failed realism checks (contact radius, cadence, and so on) only warn. A phone
 whose backend has no baseline is blocked until you save one:
 `npm run bench:e2e -- --udid <udid> --backend <backend> --update-baseline`.
-Today only `wda` has one.
+That only saves from a passing run, so the backend's known fails
+(`BENCH_THRESHOLDS` in `src/bench/scorecard.ts`) must cover what it can't do.
+Today `wda` and `coredevice` have one; `ble` has neither known fails nor a baseline.
 
 ## What it fixes by itself
 

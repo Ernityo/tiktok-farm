@@ -324,6 +324,13 @@ test('baseline comparison: worse numbers beyond their tolerance and checks that 
     assert.deepEqual(missing.regressions, []);
 });
 
+test('baseline comparison: tiny timings may grow by up to 250 ms (CoreDevice latency 3 → 5 ms is noise)', () => {
+    const before = entry({ actionOverheadP90Ms: 3, captureP90Ms: 10 });
+    assert.deepEqual(compareWithBaseline(before, { metrics: { actionOverheadP90Ms: 4.8, captureP90Ms: 250 }, checks: {} }).regressions, []);
+    const slower = compareWithBaseline(before, { metrics: { actionOverheadP90Ms: 300, captureP90Ms: 300 }, checks: {} });
+    assert.deepEqual(slower.regressions.map((regression) => regression.id).sort(), ['actionOverheadP90Ms', 'captureP90Ms']);
+});
+
 test('baseline file: one entry per app and backend', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'pf-baseline-'));
     const file = path.join(dir, 'baseline.json');
