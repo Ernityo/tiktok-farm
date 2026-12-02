@@ -36,8 +36,10 @@ enum SecureLayer {
     }
 }
 
-/// Dots where taps landed, fading trails along swipes, optional button
-/// outlines, and a small counter. Draws only; never takes touches.
+/// Dots where taps landed, trails along swipes (a line with a dot
+/// at every move event iOS delivered, a ring where the finger went down and a
+/// filled dot where it lifted; the last swipe stays until the next one starts), optional button outlines, and a small counter.
+/// Draws only; never takes touches.
 final class DrawingView: UIView {
     struct Dot {
         let point: CGPoint
@@ -54,9 +56,7 @@ final class DrawingView: UIView {
     private(set) var dots: [Dot] = []
     private var trails: [Trail] = []
     private var live: [Int: Trail] = [:]
-    private var link: CADisplayLink?
     private let counter = UILabel()
-    private let fade: CFTimeInterval = 1.5
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -98,36 +98,19 @@ final class DrawingView: UIView {
         setNeedsDisplay()
     }
 
+    /// A finger moved. The last swipe's trail stays on screen until a new
+    /// finger starts moving (a tap, which has no moves, leaves it alone).
     func moveFinger(_ finger: Int, to point: CGPoint) {
         live[finger, default: Trail(points: [])].points.append(point)
+        if live[finger]!.points.count == 2 { trails.removeAll() }
         setNeedsDisplay()
     }
 
-    /// The finger lifted: its trail fades out when it moved, and is dropped when it didn't.
+    /// The finger lifted: its trail stays when it moved, and is dropped when it didn't.
     func liftFinger(_ finger: Int) {
         guard var trail = live.removeValue(forKey: finger) else { return }
         trail.endedAt = CACurrentMediaTime()
-        if trail.points.count > 2 {
-            trails.append(trail)
-            startLink()
-        }
-        setNeedsDisplay()
-    }
-
-    private func startLink() {
-        guard link == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    @objc private func tick() {
-        let now = CACurrentMediaTime()
-        trails.removeAll { now - ($0.endedAt ?? now) > fade }
-        if trails.isEmpty {
-            link?.invalidate()
-            link = nil
-        }
+        if trail.points.count > 2 { trails.append(trail) }
         setNeedsDisplay()
     }
 
@@ -138,27 +121,51 @@ final class DrawingView: UIView {
             context.setLineWidth(1)
             for box in boxes { context.stroke(box) }
         }
-        let now = CACurrentMediaTime()
-        for trail in trails {
-            let age = now - (trail.endedAt ?? now)
-            draw(trail.points, alpha: max(0, 1 - age / fade), in: context)
-        }
-        for trail in live.values { draw(trail.points, alpha: 1, in: context) }
+        for trail in trails { draw(trail.points, alpha: 1, lifted: true, in: context) }
+        for trail in live.values { draw(trail.points, alpha: 1, lifted: false, in: context) }
         for dot in dots {
             let color: UIColor = dot.hit == nil ? .yellow : (dot.hit! ? .systemGreen : .systemRed)
             Self.drawDot(dot.point, color: color, in: context)
         }
     }
 
-    private func draw(_ points: [CGPoint], alpha: CGFloat, in context: CGContext) {
-        guard points.count > 1 else { return }
-        context.setStrokeColor(UIColor.systemOrange.withAlphaComponent(alpha).cgColor)
-        context.setLineWidth(3)
+    /// One finger's path: a thin line, a small dot per move event (spacing shows
+    /// speed: far apart is fast), a ring at finger down and, once lifted, a
+    /// filled dot at finger up.
+    private func draw(_ points: [CGPoint], alpha: CGFloat, lifted: Bool, in context: CGContext) {
+        guard let first = points.first, points.count > 1 else { return }
+        let orange = UIColor.systemOrange
+        context.setStrokeColor(orange.withAlphaComponent(alpha * 0.6).cgColor)
+        context.setLineWidth(2.5)
         context.setLineCap(.round)
         context.setLineJoin(.round)
         context.beginPath()
         context.addLines(between: points)
         context.strokePath()
+
+        let moves = lifted ? points.dropFirst().dropLast() : points.dropFirst()
+        context.setFillColor(orange.withAlphaComponent(alpha).cgColor)
+        let r: CGFloat = 3.5
+        for point in moves {
+            context.fillEllipse(in: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2))
+        }
+
+        // Finger down: a hollow ring.
+        let down: CGFloat = 8
+        context.setStrokeColor(UIColor.white.withAlphaComponent(alpha).cgColor)
+        context.setLineWidth(2.5)
+        context.strokeEllipse(in: CGRect(x: first.x - down, y: first.y - down, width: down * 2, height: down * 2))
+
+        // Finger up: a filled dot with a white edge.
+        if lifted, let last = points.last {
+            let up: CGFloat = 6.5
+            let circle = CGRect(x: last.x - up, y: last.y - up, width: up * 2, height: up * 2)
+            context.setFillColor(orange.withAlphaComponent(alpha).cgColor)
+            context.fillEllipse(in: circle)
+            context.setStrokeColor(UIColor.white.withAlphaComponent(alpha).cgColor)
+            context.setLineWidth(1.5)
+            context.strokeEllipse(in: circle)
+        }
     }
 
     static func drawDot(_ point: CGPoint, color: UIColor, in context: CGContext) {
