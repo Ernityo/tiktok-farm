@@ -159,3 +159,38 @@ test('serves and drives the public registration wizard', async (context) => {
     assert.equal(finalized.statusCode, 200);
     assert.equal(finalized.json().finalized, true);
 });
+
+test('the Runs tab frames the doomscroll timeline and each run report, drawn from the run folders', async (context) => {
+    const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const runsDir = await mkdtemp(path.join(os.tmpdir(), 'runs-tab-'));
+    const run = '2026-12-02T10-00-00-000Z-tiktok-someone';
+    await mkdir(path.join(runsDir, run));
+    await writeFile(path.join(runsDir, run, 'session.json'), JSON.stringify({ app: 'tiktok', account: '@someone', device: 'iPhone SE3', startedAt: '2026-12-02T10:00:00.000Z' }));
+    await writeFile(path.join(runsDir, run, 'summary.json'), JSON.stringify({ reason: 'completed', videos: 9, ads: 2, skips: 4, likes: 1, elapsedMs: 300000 }));
+    await writeFile(path.join(runsDir, run, '0001.png'), 'png');
+    const app = await createApp({
+        plugins: new PluginRegistry([]), scheduler: {} as SchedulerRepository, registrations: registrations(),
+        dashboardTheme: defaultDashboardTheme, runsDir,
+    });
+    context.after(async () => { await app.close(); await rm(runsDir, { recursive: true, force: true }); });
+
+    const tab = await inject(app, { method: 'GET', url: '/runs' });
+    assert.equal(tab.statusCode, 200);
+    assert.match(tab.body, /src="\/runs\/view\/timeline\.html"/);
+    assert.match((await inject(app, { method: 'GET', url: '/' })).body, /href="\/runs"/, 'the nav links to it');
+
+    const timeline = await inject(app, { method: 'GET', url: '/runs/view/timeline.html' });
+    assert.equal(timeline.statusCode, 200);
+    assert.match(timeline.body, /"kind":"timeline"/);
+    assert.match(timeline.body, /"device":"iPhone SE3"/);
+    assert.match(timeline.body, /"ads":2/);
+
+    const report = await inject(app, { method: 'GET', url: `/runs/view/${run}/report.html` });
+    assert.equal(report.statusCode, 200);
+    assert.match(report.body, /"kind":"run"/);
+    assert.equal((await inject(app, { method: 'GET', url: `/runs/view/${run}/0001.png` })).statusCode, 200);
+    assert.equal((await inject(app, { method: 'GET', url: `/runs/view/${run}/session.json` })).statusCode, 404, 'only frames are served');
+    assert.equal((await inject(app, { method: 'GET', url: '/runs/view/..%2F..%2Fetc/report.html' })).statusCode, 404);
+});

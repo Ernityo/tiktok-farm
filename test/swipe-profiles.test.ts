@@ -34,11 +34,11 @@ test('every profile has real swipes behind it', () => {
     assert.deepEqual(SWIPE_PROFILES.sort(), ['left-index', 'left-thumb', 'right-index', 'right-thumb']);
 });
 
-test('thumb side sets the curve direction', () => {
-    const sign = (profile: SwipeProfile) => sample(profile, 300).filter(s => bowOf(s.actions) < 0).length / 300;
-    assert.ok(sign('right-thumb') > 0.9, 'right thumb should curve left');
-    assert.ok(sign('right-index') > 0.9, 'right index should curve left');
-    assert.ok(sign('left-thumb') < 0.1, 'left thumb should curve right');
+test('every profile curves to the right, never to the left', () => {
+    for (const profile of SWIPE_PROFILES) {
+        const left = sample(profile, 300).filter(s => bowOf(s.actions) < 0).length;
+        assert.equal(left, 0, `${profile} curved left ${left} times`);
+    }
 });
 
 test('swipes stay upward and close to the profile travel', () => {
@@ -58,7 +58,7 @@ test('thumb side sets the screen side where the swipe happens', () => {
     assert.ok(startX('left-index') < startX('right-index'), 'left index starts left of right index');
 });
 
-test('every swipe stays inside its profile rules and keeps the curve side', () => {
+test('every swipe stays inside its profile rules and curves to the right', () => {
     for (const profile of SWIPE_PROFILES) {
         const rules = SWIPE_PROFILE_RULES[profile];
         const r = rules.ranges;
@@ -71,7 +71,7 @@ test('every swipe stays inside its profile rules and keeps the curve side', () =
             assert.ok(s.end.x >= r.endX[0] - 1 && s.end.x <= r.endX[1] + 1, `${profile} end x ${s.end.x}`);
             assert.ok(travel >= r.travel[0] - 2 && travel <= r.travel[1] + 2, `${profile} travel ${travel}`);
             assert.ok(s.durationMs >= r.duration[0] - 1 && s.durationMs <= r.duration[1] + 1, `${profile} duration ${s.durationMs}`);
-            assert.equal(Math.sign(bow), rules.bowSign, `${profile} curve side`);
+            assert.equal(Math.sign(bow), 1, `${profile} curves right`);
         }
         const xs = new Set(swipes.map(s => s.start.x));
         assert.ok(xs.size > 20, `${profile} start points vary (${xs.size} distinct)`);

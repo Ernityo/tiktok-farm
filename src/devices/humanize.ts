@@ -125,7 +125,7 @@ export interface SwipeOptions {
     /** Smallest and largest sideways bow of the path, as a fraction of its length (the measured curvature). */
     minCurve?: number;
     maxCurve?: number;
-    /** Fixed signed bow (fraction of length, + = toward +x). Overrides the random bow. */
+    /** Fixed bow size (fraction of length). Overrides the random size; its sign is ignored (see RIGHT_ONLY_BOW). */
     bow?: number;
     /** Fixed touch-down delay before the finger moves. Overrides the random one. It is part of the duration. */
     touchDownMs?: number;
@@ -221,8 +221,12 @@ export function humanSwipe(
     // bow fraction `b` needs a control offset of 2b (the random bow too: it
     // used to be passed as is, which halved it, and the phone measured the
     // farm's swipes about twice as straight as a finger's).
-    const signedBow = options.bow ?? (random() < 0.5 ? -1 : 1) * uniform(minCurve, maxCurve, random);
-    const bow = 2 * signedBow * length;
+    // The curve only ever bulges to the right of the screen (+x), never left: the
+    // control point's sideways x offset is (-dy / length) * bow, so the bow takes
+    // the sign of -dy. A purely sideways swipe bulges up or down, never left/right.
+    const bowSize = Math.abs(options.bow ?? uniform(minCurve, maxCurve, random));
+    const side = dy < 0 ? 1 : dy > 0 ? -1 : (random() < 0.5 ? -1 : 1);
+    const bow = 2 * side * bowSize * length;
     const along = uniform(0.35, 0.65, random);
     const control = {
         x: start.x + dx * along + (-dy / length) * bow,

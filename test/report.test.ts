@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { loadRun, writeRunReport } from '../src/agent/report.js';
+import { loadRun, runStatsLine, writeRunReport } from '../src/agent/report.js';
 
 const spans = {
     screenshot: [0, 300], images: [300, 340], ocr: [300, 700], inspect: [300, 650], observed: 710,
@@ -57,4 +57,46 @@ test('the run report and the index are written as self-contained pages', async (
     } finally {
         await rm(runs, { recursive: true, force: true });
     }
+});
+
+test('without a summary, the stats are counted from the decisions', async () => {
+    const { runs, run } = await runFolder();
+    try {
+        const loaded = await loadRun(run, new Map([['UDID-1', 'iPhone SE3']]));
+        assert.equal(loaded?.statsFromDecisions, true);
+        assert.deepEqual(loaded?.stats, { videos: 1, ads: 1, skips: 1, likes: 0, saves: 0, comments: 0, follows: 0, onNiche: 0, onNicheShare: 0 });
+    } finally {
+        await rm(runs, { recursive: true, force: true });
+    }
+});
+
+test('the summary gives the stats, the device and the mode, and the timeline lists the run', async () => {
+    const { runs, run } = await runFolder();
+    try {
+        const session = JSON.parse(await readFile(path.join(run, 'session.json'), 'utf8')) as Record<string, unknown>;
+        await writeFile(path.join(run, 'session.json'), JSON.stringify({ ...session, udid: 'UDID-1', meta: { warmup: { phase: 'niche' } } }));
+        await writeFile(path.join(run, 'summary.json'), JSON.stringify({
+            reason: 'completed', videos: 20, ads: 4, skips: 9, likes: 3, saves: 1, comments: 1, follows: 2, onNiche: 10, onNicheShare: 0.5, elapsedMs: 600000,
+        }));
+        const loaded = await loadRun(run, new Map([['UDID-1', 'iPhone SE3']]));
+        assert.equal(loaded?.device, 'iPhone SE3', 'old runs get the name from devices.json');
+        assert.equal(loaded?.mode, 'warmup2');
+        assert.equal(loaded?.statsFromDecisions, undefined);
+        assert.equal(loaded?.stats?.ads, 4);
+        assert.equal(loaded?.stats?.likes, 3);
+        await writeRunReport(run);
+        const timeline = await readFile(path.join(runs, 'timeline.html'), 'utf8');
+        assert.match(timeline, /"kind":"timeline"/);
+        assert.match(timeline, /"ads":4/);
+        assert.match(timeline, /"videos":\[\]/, 'the timeline leaves the videos out');
+    } finally {
+        await rm(runs, { recursive: true, force: true });
+    }
+});
+
+test('the console line names the device and every count', () => {
+    assert.equal(runStatsLine({
+        app: 'tiktok', device: 'iPhone SE3', account: '@a', elapsedMs: 711898, reason: 'completed',
+        videos: 23, ads: 6, skips: 12, likes: 4, saves: 0, comments: 0, follows: 2, onNicheShare: 0.48,
+    }), 'iPhone SE3 · tiktok @a · 11m52s · 23 videos · 6 ads · 12 skips · 4 likes · 0 saves · 0 comments · 2 follows · 48% on-niche · completed');
 });
