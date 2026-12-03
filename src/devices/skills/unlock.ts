@@ -55,7 +55,13 @@ export interface UnlockReport {
 }
 
 /** Looks at the screen at most this many times before giving up. */
-const MAX_LOOKS = 10;
+const MAX_LOOKS = 20;
+/**
+ * Looks after a Home press or a swipe before acting again while the screen still reads as unknown. The Touch ID /
+ * "Use Passcode" screen of a Home-button phone can take over 2 s to slide in (seen on the SE3, iOS 27, while a
+ * charging banner shows); pressing Home again before it is up cancels it back to the lock screen, over and over.
+ */
+const MAX_WAITS_AFTER_PRESS = 3;
 const MAX_SWIPES = 3;
 const MAX_HOME_PRESSES = 5;
 const MAX_USE_PASSCODE_TAPS = 2;
@@ -96,6 +102,7 @@ async function unlockWith(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: U
     let last: LockScreenRead['kind'] | 'none' = 'none';
     // True after a Home press or a swipe on a lit screen: the next screen may still be sliding in.
     let moving = false;
+    let waitsSincePress = 0;
 
     for (let look = 0; look < MAX_LOOKS; look += 1) {
         if (look > 0 && !(await hands.isLocked())) return report;
@@ -132,13 +139,14 @@ async function unlockWith(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: U
             continue;
         }
 
-        if (seen.kind === 'other' && moving) {
+        if (seen.kind === 'other' && moving && waitsSincePress < MAX_WAITS_AFTER_PRESS) {
             // Right after a Home press or a swipe the next screen may still be fading in: look again first.
-            moving = false;
+            waitsSincePress += 1;
             report.steps.push('wait');
             await sleep(900);
             continue;
         }
+        moving = false;
 
         if (seen.kind === 'dark' || homeButton) {
             // The Home press touches nothing on the screen: it wakes a dark screen, and on a Home-button
@@ -147,6 +155,7 @@ async function unlockWith(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: U
             await hands.button('home');
             report.steps.push('home');
             moving = seen.kind !== 'dark';
+            waitsSincePress = 0;
             await sleep(1000);
             continue;
         }
@@ -161,6 +170,7 @@ async function unlockWith(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: U
         await hands.perform(gesture.actions);
         report.steps.push('swipe-up');
         moving = true;
+        waitsSincePress = 0;
         await sleep(800);
     }
     if (!(await hands.isLocked())) return report;

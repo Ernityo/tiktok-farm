@@ -28,6 +28,7 @@ import { datasetRow, frameRecord, type ArrivalRecord, type DecisionRecord, type 
 import { FrameEvidence, withEvidence } from './evidence.js';
 import { buildModelImages, modelImageParams, type CaptionCrop, type ModelImageParams } from './model-images.js';
 import { AccountPausedError, loadPauses, pauseAccount, pauseFor, readWholeScreen } from './verification.js';
+import { ensurePreflight, recordSessionEnd } from './preflight.js';
 import { earlyDecideEnabled, type SessionSource, type Span, type VideoSpans } from './trace.js';
 
 // One agentic doomscroll session on one phone, for any short-video feed
@@ -274,6 +275,12 @@ export interface StartOptions {
     source?: SessionSource;
     /** Farm Bench only (src/bench/e2e.ts): the "app" is the Farm Bench replay screen, not the real app. Unset = the real app. */
     bench?: BenchSessionOptions;
+    /**
+     * The preflight (preflight.ts) run before the app opens, on every real-app session:
+     * 'auto' (default) uses a cached pass when there is one, 'force' always runs the full checks.
+     * Never on Farm Bench.
+     */
+    preflight?: 'auto' | 'force';
 }
 
 /**
@@ -839,10 +846,20 @@ export class AgentSession {
         }
 
         const swipeStyle = resolveSwipeStyle(options.swipeStyle, coordinateProfile(device));
+        // Calibration and performance check before any app opens; throws PreflightFailedError with the reasons.
+        const preflight = options.bench ? undefined : await ensurePreflight(device, { force: options.preflight === 'force' });
+        // A start that fails after the preflight counts as a failed session: the next run checks again.
+        const startFailed = async () => {
+            if (!options.bench) await recordSessionEnd(device.udid, 'error').catch(() => undefined);
+        };
         console.log(`[agent] opening ${adapter.label}`);
-        const connected = options.bench?.connect
-            ? await options.bench.connect(device, adapter.bundleId)
-            : await connectApp(device, adapter.bundleId, { launch: steps.relaunch });
+        const connected = await (options.bench?.connect
+            ? options.bench.connect(device, adapter.bundleId)
+            : connectApp(device, adapter.bundleId, { launch: steps.relaunch })
+        ).catch(async (error: unknown) => {
+            await startFailed();
+            throw error;
+        });
         const context = options.bench?.wrapContext?.(connected) ?? connected;
         try {
             if (steps.openFeed) await adapter.openFeed?.(context);
@@ -852,6 +869,7 @@ export class AgentSession {
                 ? path.resolve(options.bench.logDirectory)
                 : path.resolve('.agent-runs', `${stamp}-${adapter.app}-${(account ?? 'current').replace(/^@/, '')}`);
             await mkdir(logDirectory, { recursive: true });
+            if (preflight) await writeFile(path.join(logDirectory, 'preflight.json'), JSON.stringify(preflight, null, 2)).catch(() => undefined);
             const lengthMs = sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
                 app: adapter.app, udid: device.udid, ...(device.name.trim() ? { device: device.name.trim() } : {}), account, niche, personality: options.personality, minutes: options.minutes,
@@ -877,6 +895,7 @@ export class AgentSession {
             return { session, observation: await session.observe(Date.now()) };
         } catch (error) {
             await disconnectApp(context);
+            await startFailed();
             throw error;
         }
     }
@@ -1584,6 +1603,11 @@ export class AgentSession {
         await Promise.all(this.writes);
         await writeFile(path.join(this.logDirectory, 'summary.json'), JSON.stringify(summary, null, 2)).catch(() => undefined);
         await disconnectApp(this.context);
+        if (!this.extras.bench) {
+            // A clean end keeps the preflight's pass good for another 30 min (any app); an error or a verification screen drops it.
+            await recordSessionEnd(this.context.device.udid, reason === 'error' || reason === 'verification' ? 'error' : 'ok')
+                .catch((error: unknown) => console.log(`[agent] preflight cache not updated: ${error instanceof Error ? error.message : String(error)}`));
+        }
         console.log(`[agent] run report: ${runStatsLine(summary)}`);
         // A failed report never fails the session.
         await writeRunReport(this.logDirectory).then((file) => {

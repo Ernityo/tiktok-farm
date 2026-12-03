@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { ensurePreflight, recordSessionEnd } from '../agent/preflight.js';
 import { resolveDeviceCoordinates } from '../devices/coordinates.js';
 import { openPhone } from '../devices/open-phone.js';
 import { imageExtension, type AppSession, type Phone } from '../devices/phone.js';
@@ -140,8 +141,12 @@ const runStartedAt = Date.now();
 
 console.log(`Starting doomscroll: profile=${personality} swipeStyle=${swipeStyle ?? 'fixed'} requestedDurationMinutes=${durationMinutes} likeEnabled=${likeEnabled} saveEnabled=${saveEnabled}`);
 
+// How the run ended, for the preflight cache: an error drops the cached pass.
+let ended: 'ok' | 'error' = 'error';
 try {
     if (!registeredDevice) throw new Error(`Device ${udid} is not registered in devices.json`);
+    // Calibration and performance check before TikTok opens (src/agent/preflight.ts); throws with the reasons.
+    await ensurePreflight(registeredDevice);
     // openPhone picks the hands and eyes from devices.json. On a WDA phone it also checks that the WDA
     // answering is this phone's. The stream settings stay as they are (as before this script used openPhone).
     const opened = phone = await openPhone(registeredDevice, { wda: { stream: 'off' } });
@@ -288,7 +293,9 @@ try {
     const elapsedMs = Date.now() - runStartedAt;
     const reason = stopRequested ? 'stopped' : 'completed';
     console.log(`Finished doomscroll: videosViewed=${videosViewed} swipes=${swipes} likes=${likes} saves=${saves} elapsedMs=${elapsedMs} reason=${reason}`);
+    ended = 'ok';
 } finally {
     if (app) await app.close();
     await phone?.close();
+    await recordSessionEnd(udid, ended).catch(() => undefined);
 }

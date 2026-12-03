@@ -3,7 +3,12 @@
 // posts and non-Reel cards are skipped in code; every other video is judged
 // by the model in one stateless call.
 //
-//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--mode normal|warmup1|warmup2] [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed]
+//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--mode normal|warmup1|warmup2] [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--force-preflight]
+//
+// Before the app opens, the preflight (src/agent/preflight.ts) checks the phone, the
+// model and a Farm Bench run, and stops with the reasons when something is off. A pass
+// counts until 30 min after the last doomscroll on the phone ended; --force-preflight
+// runs the full checks anyway.
 //
 // --mode picks the kind of session (src/agent/scroll-modes.ts):
 //   normal   (default) niche based, at most 1 comment, 0-1 follow
@@ -50,6 +55,7 @@ const { values } = parseArgs({
         language: { type: 'string', default: 'French' },
         'swipe-style': { type: 'string' },
         mode: { type: 'string', default: 'normal' },
+        'force-preflight': { type: 'boolean', default: false },
     },
 });
 const swipeStyle = values['swipe-style'] as SwipeStyle | undefined;
@@ -84,8 +90,16 @@ const startOptions = {
     comments: true,
     maxComments: spec.maxComments,
     meta: { mode },
+    preflight: values['force-preflight'] ? 'force' as const : 'auto' as const,
 };
-const { session, observation: first } = await AgentSession.start({ ...startOptions, adapter: AGENT_ADAPTERS[app], source: 'runner' });
+let started: Awaited<ReturnType<typeof AgentSession.start>>;
+try {
+    started = await AgentSession.start({ ...startOptions, adapter: AGENT_ADAPTERS[app], source: 'runner' });
+} catch (error) {
+    console.error(`[scroll] ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+}
+const { session, observation: first } = started;
 const decider = new OpenRouterDecider(apiKey, model, systemPrompt(session.niche, personality, values.language, app, {
     goal: spec.goal, follows: follows > 0, comments: true, noOcrText: true, realPerson: spec.realPerson,
 }));

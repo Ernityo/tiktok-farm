@@ -13,9 +13,11 @@
 // skips the run now and then (3 daily schedules → 2-3 sessions a day).
 // Also runnable by hand:
 //
-//   npm run agent:warmup -- --account @handle [--apps tiktok,instagram,facebook] [--minutes 10] [--minutes-max 13] [--personality casual|random] [--skip-chance 0.4] [--udid ...] [--phase persona|niche] [--dry-run]
+//   npm run agent:warmup -- --account @handle [--apps tiktok,instagram,facebook] [--minutes 10] [--minutes-max 13] [--personality casual|random] [--skip-chance 0.4] [--udid ...] [--phase persona|niche] [--dry-run] [--force-preflight]
 //
 // --minutes is per app. --dry-run prints what the sessions would do without touching the phone.
+// Every session runs the preflight first (src/agent/preflight.ts); a failed preflight stops the
+// warm-up (no other app runs). --force-preflight ignores a cached pass for the first app.
 // Needs OPENROUTER_API_KEY; AGENT_MODEL overrides the model.
 
 import path from 'node:path';
@@ -27,6 +29,7 @@ import { AGENT_ADAPTERS } from './adapters.js';
 import { DEFAULT_AGENT_MODEL, OpenRouterDecider, assertGoalFits, systemPrompt, type AgentApp, type ScrollGoal } from './model.js';
 import { runSession } from './loop.js';
 import { AgentSession, resolveDevice, type SearchDetour } from './session.js';
+import { PreflightFailedError } from './preflight.js';
 import { followsFor, modeForPhase, REAL_PERSON_SKIP_STREAK, SCROLL_MODES, type ScrollMode } from './scroll-modes.js';
 import { describePause, loadPauses, pauseFor } from './verification.js';
 import type { Personality } from '../tiktok/doomscroll-profile.js';
@@ -113,6 +116,7 @@ async function main(): Promise<void> {
             udid: { type: 'string' },
             phase: { type: 'string' },
             'dry-run': { type: 'boolean', default: false },
+            'force-preflight': { type: 'boolean', default: false },
         },
     });
     if (!values.account) throw new Error('Pass --account @handle (or WARMUP_ACCOUNT)');
@@ -200,6 +204,7 @@ async function main(): Promise<void> {
                 ...(search ? { search } : {}),
                 meta: { mode: plan.mode, ...(state ? { warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn, apps } } : {}) },
                 source: 'warmup',
+                preflight: values['force-preflight'] && app === apps[0] ? 'force' : 'auto',
             });
             const decider = new OpenRouterDecider(apiKey, model, systemPrompt(appNiche, personality, values.language, app, {
                 goal: plan.goal, follows: follows > 0, comments: true, noOcrText: true, realPerson: spec.realPerson,
@@ -224,6 +229,12 @@ async function main(): Promise<void> {
         } catch (error) {
             failed.push(app);
             console.error(`[warmup] ${adapter.label}: ${error instanceof Error ? error.message : String(error)}`);
+            if (error instanceof PreflightFailedError) {
+                // The phone itself isn't fit to scroll: no other app runs either.
+                console.error('[warmup] preflight failed: skipping the other apps');
+                process.exitCode = 1;
+                break;
+            }
             if (app !== apps[apps.length - 1] && !stopping) console.log('[warmup] going on with the next app');
         }
     }

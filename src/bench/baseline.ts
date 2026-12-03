@@ -29,7 +29,7 @@ export interface BaselineFile {
 export const baselineKey = (app: string, backend: string) => `${app}/${backend}`;
 
 /** How each number may move before it counts as a regression. */
-export const METRIC_RULES: Record<string, { label: string; better: 'higher' | 'lower'; tolerance: number; relative?: boolean }> = {
+export const METRIC_RULES: Record<string, { label: string; better: 'higher' | 'lower'; tolerance: number; relative?: boolean; minAllowed?: number }> = {
     tapHitRate: { label: 'Taps in their button', better: 'higher', tolerance: 0 },
     meanMissPt: { label: 'Mean miss distance (pt)', better: 'lower', tolerance: 2 },
     swipePageRate: { label: 'Swipes that paged', better: 'higher', tolerance: 0 },
@@ -38,9 +38,10 @@ export const METRIC_RULES: Record<string, { label: string; better: 'higher' | 'l
     plannedActionsDoneRate: { label: 'Planned actions done', better: 'higher', tolerance: 0 },
     offlinePassRate: { label: 'Offline suite pass rate', better: 'higher', tolerance: 0 },
     realismPassed: { label: 'Realism checks passed', better: 'higher', tolerance: 0 },
-    // Timings wobble from run to run: only a 50 % slowdown counts.
-    captureP90Ms: { label: 'Capture p90 (ms)', better: 'lower', tolerance: 0.5, relative: true },
-    actionOverheadP90Ms: { label: 'Action latency p90 (ms)', better: 'lower', tolerance: 0.5, relative: true },
+    // Timings wobble from run to run: only a 50 % slowdown counts, and never less than
+    // 250 ms (CoreDevice's action latency is a few ms, where 3 → 5 ms is noise).
+    captureP90Ms: { label: 'Capture p90 (ms)', better: 'lower', tolerance: 0.5, relative: true, minAllowed: 250 },
+    actionOverheadP90Ms: { label: 'Action latency p90 (ms)', better: 'lower', tolerance: 0.5, relative: true, minAllowed: 250 },
 };
 
 export interface ComparisonRow {
@@ -68,7 +69,7 @@ export interface BaselineComparison {
 function worse(id: string, before: number, now: number): boolean {
     const rule = METRIC_RULES[id];
     if (!rule) return false;
-    const allowed = rule.relative ? Math.abs(before) * rule.tolerance : rule.tolerance;
+    const allowed = Math.max(rule.relative ? Math.abs(before) * rule.tolerance : rule.tolerance, rule.minAllowed ?? 0);
     return rule.better === 'higher' ? now < before - allowed - 1e-9 : now > before + allowed + 1e-9;
 }
 
