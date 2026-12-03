@@ -10,6 +10,7 @@ import type { AgentAppAdapter, AppContext } from '../agent/session.js';
 import { leaveComment } from '../agent/comment-flow.js';
 import { followWithButton } from '../agent/follow-text.js';
 import { INSTAGRAM_PLUGIN_ID } from '../instagram-plugin.js';
+import { ensureInstagramAccount } from './account.js';
 import { INSTAGRAM_COMMENT_SHEET } from './comment.js';
 import { swipeCoordinates, tapCoordinate } from '../tiktok/actions.js';
 import { readReelScreenshot, reelsTabPoint, type ReelScreen } from './reels-screen.js';
@@ -45,6 +46,11 @@ export const instagramAdapter: AgentAppAdapter = {
             }
         }
         throw new Error('Could not confirm the Instagram Reels screen (no Reel with a J\'aime button found)');
+    },
+
+    // Profile tab → read the name → account sheet → switch if needed → back to Reels (src/instagram/account.ts).
+    async ensureAccount(context, account) {
+        return ensureInstagramAccount(context, account);
     },
 
     async inspect(context, screenshot) {
