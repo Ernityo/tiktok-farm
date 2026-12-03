@@ -1,9 +1,10 @@
 // Draws a doomscroll run report (kind "run"), the list of runs with the
 // side-by-side comparison (kind "index"), or every run on a day-by-day timeline
-// with its stats (kind "timeline") from the JSON embedded in the page.
+// with its stats (kind "timeline", plus the runs the scheduler will start in
+// the next days) from the JSON embedded in the page.
 (() => {
     'use strict';
-    const { kind, runs, modes = {} } = JSON.parse(document.getElementById('data').textContent);
+    const { kind, runs, modes = {}, planned = [], upcomingDays = 7 } = JSON.parse(document.getElementById('data').textContent);
     const root = document.getElementById('app');
     const tooltip = document.getElementById('tooltip');
     // Compare slots: the first three categorical hues (they validate all-pairs in both themes).
@@ -303,6 +304,7 @@
         clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
         check: '<path d="M20 6 9 17l-5-5"/>',
         cross: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
         stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
         warn: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
     };
@@ -463,18 +465,25 @@
     const clock = (date) => date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     const dayKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
+    const UPCOMING_DAYS = upcomingDays;
     function timelinePage() {
         const filters = { device: '', app: '', account: '' };
         const all = runs.map((run) => {
             const start = runStart(run);
             return { run, start, end: new Date(start.getTime() + (run.elapsedMs ?? 0)) };
         }).sort((a, b) => b.start - a.start);
-        const values = (get) => [...new Set(all.map(({ run }) => get(run)).filter(Boolean))].sort();
+        // Upcoming runs share the shape ({ run, start, end }), so the filters and the day tracks take both.
+        const now = Date.now();
+        const upcoming = planned.map((run) => {
+            const start = new Date(run.startedAt);
+            return { run, start, end: new Date(start.getTime() + (run.estimatedMs ?? 0)), planned: true };
+        }).filter(({ start }) => !Number.isNaN(start.getTime())).sort((a, b) => a.start - b.start);
+        const values = (get) => [...new Set([...all, ...upcoming].map(({ run }) => get(run)).filter(Boolean))].sort();
         const options = { device: values(deviceOf), app: values((run) => run.app), account: values((run) => run.account) };
         const keep = ({ run }) => (!filters.device || deviceOf(run) === filters.device) && (!filters.app || run.app === filters.app)
             && (!filters.account || run.account === filters.account);
 
-        function totals(list) {
+        function totals(list, next) {
             const sum = (key) => list.reduce((total, { run }) => total + (run.stats?.[key] ?? 0), 0);
             const ms = list.reduce((total, { run }) => total + (run.elapsedMs ?? 0), 0);
             const days = new Set(list.map(({ start }) => dayKey(start))).size;
@@ -485,32 +494,43 @@
                 ${iconTile('clock', 'neutral', 'Time scrolling', duration(ms), list.length ? `${duration(ms / list.length)} per run` : '')}
                 ${iconTile('play', 'neutral', 'Videos', String(sum('videos')), `${sum('ads')} ads · ${sum('skips')} skips`)}
                 ${iconTile('heart', 'like', 'Likes', String(sum('likes')), `${sum('comments')} comments · ${sum('follows')} follows · ${sum('saves')} saves`)}
+                ${planned.length ? iconTile('calendar', 'neutral', 'Scheduled', String(next.length), next.length ? `next ${next[0].start.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })} · ${UPCOMING_DAYS} days` : `none in the next ${UPCOMING_DAYS} days`) : ''}
             </div>`;
         }
 
         // One day: a lane per phone, each run a bar from its start to its end.
+        // Upcoming runs: a dashed outline, and past their next fire time a faint band for the ±1 h they may move.
+        const jitterMs = ({ run }) => (run.jitterMinutes ?? 0) * 60000;
         function dayTrack(list) {
             const lanes = [...new Set(list.map(({ run }) => deviceOf(run)))].sort();
-            const first = Math.min(...list.map(({ start }) => start.getTime()));
-            const last = Math.max(...list.map(({ end }) => end.getTime()));
+            // Always the whole day, midnight to midnight (a run past midnight is cut at the edge).
             const hour = 3600000;
-            const base = new Date(first); base.setMinutes(0, 0, 0);
-            let from = base.getTime();
-            let to = Math.max(from + 2 * hour, Math.ceil(last / hour) * hour);
+            const base = new Date(list[0].start); base.setHours(0, 0, 0, 0);
+            const from = base.getTime();
+            const next = new Date(base); next.setDate(next.getDate() + 1);
+            const to = next.getTime();
             const span = to - from;
             const W = 1000, LABEL = 150, LANE = 30, TOP = 22;
-            const x = (t) => LABEL + ((t - from) / span) * (W - LABEL - 8);
+            const x = (t) => LABEL + ((Math.min(to, Math.max(from, t)) - from) / span) * (W - LABEL - 8);
             const H = TOP + lanes.length * LANE + 4;
-            const step = span <= 4 * hour ? hour / 2 : span <= 12 * hour ? hour : 2 * hour;
+            // A grid line every hour, a label every 2 hours.
             let ticks = '';
-            for (let t = from; t <= to; t += step) {
-                ticks += `<line x1="${x(t)}" x2="${x(t)}" y1="${TOP - 4}" y2="${H}" style="stroke:var(--grid)"/><text x="${x(t)}" y="12" text-anchor="middle">${esc(clock(new Date(t)))}</text>`;
+            for (let h = 0; from + h * hour <= to; h += 1) {
+                const t = from + h * hour;
+                ticks += `<line x1="${x(t)}" x2="${x(t)}" y1="${TOP - 4}" y2="${H}" style="stroke:var(--grid)${h % 2 ? ';opacity:0.5' : ''}"/>`;
+                if (h % 2 === 0) ticks += `<text x="${x(t)}" y="12" text-anchor="${t >= to ? 'end' : 'middle'}">${esc(new Date(t).toLocaleTimeString(undefined, { hour: 'numeric' }))}</text>`;
             }
             const rows = lanes.map((lane, i) => {
                 const y = TOP + i * LANE;
-                const bars = list.filter(({ run }) => deviceOf(run) === lane).map(({ run, start, end }) => {
+                const bars = list.filter(({ run }) => deviceOf(run) === lane).map((item) => {
+                    const { run, start, end } = item;
                     const x0 = x(start.getTime());
                     const w = Math.max(6, x(end.getTime()) - x0);
+                    if (item.planned) {
+                        const j = jitterMs(item);
+                        const band = j ? `<rect x="${x(start.getTime() - j)}" y="${y + 9}" width="${x(end.getTime() + j) - x(start.getTime() - j)}" height="${LANE - 18}" rx="3" style="fill:${appColor(run.app)};opacity:0.14"/>` : '';
+                        return `${band}<a href="#plan-${encodeURIComponent(run.id)}"><rect x="${x0}" y="${y + 3}" width="${w}" height="${LANE - 6}" rx="4" style="fill:color-mix(in srgb, ${appColor(run.app)} 28%, var(--surface-1));stroke:${appColor(run.app)};stroke-width:1.5;stroke-dasharray:4 3" data-tip="${tip(planTip(item, lane))}"/></a>`;
+                    }
                     const st = run.stats ?? {};
                     const lines = [
                         `${clock(start)}–${clock(end)} · ${duration(run.elapsedMs)}`, `${run.app}${run.account ? ` ${run.account}` : ''} · ${lane}`,
@@ -523,7 +543,34 @@
                 }).join('');
                 return `<text x="0" y="${y + LANE / 2 + 4}" class="strong">${esc(lane.length > 22 ? `${lane.slice(0, 21)}…` : lane)}</text>${bars}`;
             }).join('');
-            return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Runs by phone, ${esc(clock(new Date(from)))} to ${esc(clock(new Date(to)))}">${ticks}${rows}</svg>`;
+            const nowLine = now > from && now < to
+                ? `<line x1="${x(now)}" x2="${x(now)}" y1="${TOP - 4}" y2="${H}" style="stroke:var(--bad);stroke-width:1.5"/><text x="${x(now)}" y="${H - 1}" text-anchor="middle" style="fill:var(--bad);font-size:9px" dy="-1">now</text>` : '';
+            return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Runs by phone over the whole day">${ticks}${rows}${nowLine}</svg>`;
+        }
+
+        function planWhen({ run, start }) {
+            return run.approximate ? `≈ ${clock(start)} ±${Math.round(run.jitterMinutes / 60) || 1} h` : clock(start);
+        }
+        function planExtra({ run }) {
+            return [
+                run.kind === 'warmup' ? `Warm-up${run.steps ? ` ${run.step}/${run.steps}` : ''}` : 'Doomscroll',
+                run.personality, run.skipChance ? `${Math.round(run.skipChance * 100)}% skip chance` : '',
+            ].filter(Boolean).join(' · ');
+        }
+        function planTip(item, lane) {
+            const { run } = item;
+            return [
+                `Scheduled · ${planWhen(item)} · ${run.minutes}`, `${run.app}${run.account ? ` ${run.account}` : ''} · ${lane}`, planExtra(item),
+                run.approximate ? 'Recurring: fires up to 1 h either side of this slot' : 'Next fire time (exact)',
+            ];
+        }
+        function planCard(item) {
+            const { run } = item;
+            return `<article class="run plan" id="plan-${esc(run.id)}" style="--app:${appColor(run.app)}">
+                <div class="run-head"><span class="when">${esc(planWhen(item))}</span>${appBadge(run.app)}
+                ${run.account ? `<span class="account">${esc(run.account)}</span>` : ''}
+                <span class="meta">${icon('phone')}${esc(deviceOf(run))}</span><span class="meta">${icon('clock')}${esc(run.minutes)}</span>
+                <span>${esc(planExtra(item))}</span><span class="badge neutral">${icon('calendar')}Scheduled</span></div></article>`;
         }
 
         function runCard({ run, start, end }) {
@@ -536,8 +583,27 @@
                 <a href="${encodeURI(run.id)}/report.html">Details →</a></div>${statChips(run)}</article>`;
         }
 
+        function upcomingDays(next) {
+            const byDay = new Map();
+            for (const item of next) {
+                const key = dayKey(item.start);
+                if (!byDay.has(key)) byDay.set(key, []);
+                byDay.get(key).push(item);
+            }
+            const sections = [...byDay.values()].map((items, index) => {
+                const label = items[0].start.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+                return `<section class="card day upcoming"><h2>${icon('calendar')} ${esc(label)}</h2><p class="hint">${items.length} scheduled run${items.length === 1 ? '' : 's'} · about ${duration(items.reduce((t, { run }) => t + (run.estimatedMs ?? 0), 0))}</p>
+                    ${dayTrack(items)}<details${index === 0 ? ' open' : ''}><summary class="hint">The ${items.length} run${items.length === 1 ? '' : 's'}</summary><div class="runs">${items.map(planCard).join('')}</div></details></section>`;
+            });
+            // Today and tomorrow up front; the later days folded, so the past runs stay in reach.
+            const later = sections.slice(2);
+            return sections.slice(0, 2).join('') + (later.length
+                ? `<details class="later"><summary class="hint">${later.length} more day${later.length === 1 ? '' : 's'} scheduled</summary>${later.join('')}</details>` : '');
+        }
+
         function render() {
             const list = all.filter(keep);
+            const next = upcoming.filter(keep);
             const byDay = new Map();
             for (const item of list) {
                 const key = dayKey(item.start);
@@ -555,17 +621,22 @@
             // In the dashboard's Runs tab, the tab already has the title.
             const embedded = document.documentElement.classList.contains('embed');
             root.innerHTML = `<p class="hint"><a href="index.html">← All runs (latency)</a></p>${embedded ? '' : '<h1>Doomscroll timeline</h1>'}
-                <p class="sub">Every run in .agent-runs, newest first · hover a bar for its stats, click it for its card</p>
+                <p class="sub">Every run in .agent-runs, newest first, after the runs scheduled for the next ${UPCOMING_DAYS} days · hover a bar for its stats, click it for its card</p>
                 <div class="filters">${select('device', 'Phone')}${select('app', 'App')}${select('account', 'Account')}</div>
-                ${totals(list)}<div class="legend">${legend}</div>${days || '<p class="hint">No runs match.</p>'}`;
+                ${totals(list, next)}<div class="legend">${legend}${planned.length ? `<span>${swatch('fill:var(--surface-1);stroke:var(--text-secondary);stroke-dasharray:3 2')}scheduled</span><span>${swatch('fill:var(--text-secondary);opacity:0.25')}may move ±1 h</span>` : ''}</div>
+                ${next.length ? `<h2 class="section">Upcoming</h2>${upcomingDays(next)}<h2 class="section">Past runs</h2>` : ''}
+                ${days || '<p class="hint">No runs match.</p>'}`;
             highlight();
         }
         function highlight() {
             root.querySelectorAll('.run.target').forEach((el) => el.classList.remove('target'));
-            const id = decodeURIComponent(location.hash.slice(5));
-            if (!location.hash.startsWith('#run-')) return;
-            const el = document.getElementById(`run-${id}`);
-            if (el) { el.classList.add('target'); el.scrollIntoView({ block: 'center' }); }
+            const match = /^#(run|plan)-(.*)$/.exec(location.hash);
+            if (!match) return;
+            const el = document.getElementById(`${match[1]}-${decodeURIComponent(match[2])}`);
+            if (!el) return;
+            const folded = el.closest('details');
+            if (folded) folded.open = true;
+            el.classList.add('target'); el.scrollIntoView({ block: 'center' });
         }
         root.addEventListener('change', (event) => {
             if (event.target.matches('select[data-filter]')) {

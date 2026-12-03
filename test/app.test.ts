@@ -160,7 +160,7 @@ test('serves and drives the public registration wizard', async (context) => {
     assert.equal(finalized.json().finalized, true);
 });
 
-test('the Runs tab frames the doomscroll timeline and each run report, drawn from the run folders', async (context) => {
+test('the Runs tab frames the doomscroll timeline (past runs and upcoming scheduled ones) and each run report', async (context) => {
     const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises');
     const os = await import('node:os');
     const path = await import('node:path');
@@ -170,9 +170,13 @@ test('the Runs tab frames the doomscroll timeline and each run report, drawn fro
     await writeFile(path.join(runsDir, run, 'session.json'), JSON.stringify({ app: 'tiktok', account: '@someone', device: 'iPhone SE3', startedAt: '2026-12-02T10:00:00.000Z' }));
     await writeFile(path.join(runsDir, run, 'summary.json'), JSON.stringify({ reason: 'completed', videos: 9, ads: 2, skips: 4, likes: 1, elapsedMs: 300000 }));
     await writeFile(path.join(runsDir, run, '0001.png'), 'png');
+    const soon = new Date(Date.now() + 3_600_000).toISOString();
     const app = await createApp({
-        plugins: new PluginRegistry([]), scheduler: {} as SchedulerRepository, registrations: registrations(),
-        dashboardTheme: defaultDashboardTheme, runsDir,
+        plugins: new PluginRegistry([]), registrations: registrations(), dashboardTheme: defaultDashboardTheme, runsDir,
+        scheduler: { listSchedules: async () => [{
+            id: 's1', deviceUdid: 'udid-1', pluginId: 'com.git-agni.tiktok', taskType: 'doomscroll', status: 'active',
+            payload: { durationMinutes: 7, personality: 'casual' }, timing: { kind: 'once', runAt: soon }, nextRunAt: new Date(soon),
+        }] } as unknown as SchedulerRepository,
     });
     context.after(async () => { await app.close(); await rm(runsDir, { recursive: true, force: true }); });
 
@@ -186,6 +190,8 @@ test('the Runs tab frames the doomscroll timeline and each run report, drawn fro
     assert.match(timeline.body, /"kind":"timeline"/);
     assert.match(timeline.body, /"device":"iPhone SE3"/);
     assert.match(timeline.body, /"ads":2/);
+    assert.match(timeline.body, /"planned":\[\{"id":"s1-[^"]*-tiktok","scheduleId":"s1"/, 'the upcoming scheduled runs come with it');
+    assert.match(timeline.body, /"minutes":"7 min"/);
 
     const report = await inject(app, { method: 'GET', url: `/runs/view/${run}/report.html` });
     assert.equal(report.statusCode, 200);

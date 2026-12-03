@@ -77,3 +77,20 @@ export function latestDueOccurrence(
     const nextSlot = parseRecurring(timing, after).next().toDate();
     return { scheduledFor, nextRunAt: withJitter(nextSlot, random) };
 }
+
+/**
+ * The cron slots of a recurring schedule after the slot `fireAt` belongs to, up to `until` (for the Runs timeline's
+ * upcoming runs). Each one will really fire up to RECURRING_JITTER_MS either side, picked when the one before it runs.
+ */
+export function upcomingSlots(
+    timing: Extract<ScheduleTiming, { kind: 'daily' | 'weekly' }>, fireAt: Date, until: Date, limit = 100,
+): Date[] {
+    const expression = parseRecurring(timing, slotFor(timing, fireAt));
+    const slots: Date[] = [];
+    while (slots.length < limit) {
+        const slot = expression.next().toDate();
+        if (slot > until) break;
+        slots.push(slot);
+    }
+    return slots;
+}

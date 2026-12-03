@@ -176,3 +176,10 @@ svg a rect { cursor: pointer; }
 td.comment-text { white-space: normal; min-width: 220px; color: var(--text-primary); }
 td .said { display: flex; align-items: center; gap: 5px; white-space: normal; margin-top: 3px; color: var(--text-primary); }
 td .said .icon { color: var(--text-secondary); flex: none; }
+h2.section { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); margin: 20px 0 8px; }
+.upcoming h2 { display: flex; align-items: center; gap: 6px; }
+.run.plan { border-style: dashed; border-left-style: solid; padding: 8px 12px; }
+.run.plan .run-head { margin-bottom: 0; }
+.badge.neutral { color: var(--text-secondary); border-color: var(--border); }
+.day details summary.hint { font-size: 12.5px; font-weight: 500; margin: 0 0 8px; }
+.later > summary.hint { font-size: 12.5px; font-weight: 500; margin: 0 0 12px; }

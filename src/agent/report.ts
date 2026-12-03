@@ -13,6 +13,7 @@ import path from 'node:path';
 
 import { loadRegisteredDevices } from '../devices/registry.js';
 import { modeForPhase, SCROLL_MODES, type ScrollMode } from './scroll-modes.js';
+import { UPCOMING_DAYS, type PlannedRun } from './planned-runs.js';
 import type { VideoSpans } from './trace.js';
 
 export const RUNS_DIRECTORY = path.resolve('.agent-runs');
@@ -286,8 +287,11 @@ function escapeHtml(value: string): string {
 /**
  * A self-contained page: the data inline as JSON, drawn by page.js. `embed`: for
  * the dashboard's Runs tab (inside its frame): dark, no page background.
+ * `planned`: the timeline's upcoming scheduled runs (src/agent/planned-runs.ts).
  */
-export async function renderReport(runs: ReportRun[], kind: 'run' | 'index' | 'timeline', { embed = false } = {}): Promise<string> {
+export async function renderReport(
+    runs: ReportRun[], kind: 'run' | 'index' | 'timeline', { embed = false, planned = [] as PlannedRun[] } = {},
+): Promise<string> {
     const [css, js] = await Promise.all([
         readFile(new URL('page.css', PAGE_DIRECTORY), 'utf8'),
         readFile(new URL('page.js', PAGE_DIRECTORY), 'utf8'),
@@ -299,7 +303,7 @@ export async function renderReport(runs: ReportRun[], kind: 'run' | 'index' | 't
             : `Doomscroll run · ${runs[0]?.app ?? ''} ${runs[0]?.account ?? ''}`.trim();
     const modes = Object.fromEntries(Object.entries(SCROLL_MODES).map(([name, spec]) => [name, spec.label])) as Record<ScrollMode, string>;
     // `<` escaped so a caption can't close the script tag.
-    const data = JSON.stringify({ kind, runs, modes }).replace(/</g, '\\u003c');
+    const data = JSON.stringify({ kind, runs, modes, ...(kind === 'timeline' ? { planned, upcomingDays: UPCOMING_DAYS } : {}) }).replace(/</g, '\\u003c');
     return `<!doctype html>
 <html lang="en"${embed ? ' data-theme="dark" class="embed"' : ''}>
 <head>

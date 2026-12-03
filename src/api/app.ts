@@ -729,7 +729,7 @@ export async function createApp(options: CreateAppOptions): Promise<FastifyInsta
     app.get('/runs', async (_request, reply) => reply.type('text/html').send(
         themed?.runsHtml ?? renderPage('Runs', '<h1>Runs</h1><iframe src="/runs/view/timeline.html" title="Doomscroll runs" style="width:100%;height:80vh;border:0"></iframe>'),
     ));
-    registerRunRoutes(app, { directory: options.runsDir });
+    registerRunRoutes(app, { directory: options.runsDir, scheduler: options.scheduler });
     app.get('/docs', async (_request, reply) => reply.type('text/html').send(renderPage('API', '<h1>API</h1><p>Use <code>/api/plugins</code>, <code>/api/devices</code>, <code>/api/schedules</code>, and <code>/api/executions</code>. This route follows the configured authentication policy.</p>')));
 
     app.setErrorHandler((error, request, reply) => {
