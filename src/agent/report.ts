@@ -33,7 +33,10 @@ export interface ReportVideo {
     watchMs?: number;
     liked?: boolean;
     saved?: boolean;
+    /** A comment was posted. */
     commented?: boolean;
+    /** The comment the session tried to leave: its text, and whether it went through. */
+    comment?: { text: string; verified?: boolean; error?: string };
     followed?: boolean;
     retries?: number;
     spans?: VideoSpans;
@@ -113,6 +116,26 @@ function frameParts(line: Record<string, unknown>): Pick<ReportVideo, 'frame' | 
     };
 }
 
+/** A decision's `commented`: { text, verified?, error? } (older runs: true). A failed attempt is not a comment. */
+function commentParts(value: unknown): Pick<ReportVideo, 'commented' | 'comment'> {
+    if (!value) return {};
+    const attempt = object(value);
+    const commentText = text(attempt.text);
+    const error = text(attempt.error);
+    return {
+        ...(error ? {} : { commented: true }),
+        ...(commentText !== undefined ? {
+            comment: {
+                text: commentText,
+                ...(typeof attempt.verified === 'boolean' ? { verified: attempt.verified } : {}),
+                ...(error ? { error } : {}),
+            },
+        } : {}),
+    };
+}
+
+const posted = (line: Record<string, unknown>) => Boolean(line.commented) && !text(object(line.commented).error);
+
 function reportVideo(line: Record<string, unknown>): ReportVideo {
     const plan = (line.plan ?? {}) as Record<string, unknown>;
     const timed = (line.timed ?? {}) as Record<string, unknown>;
@@ -130,7 +153,7 @@ function reportVideo(line: Record<string, unknown>): ReportVideo {
         ...pick('watchMs', number(timed.watchMs)),
         ...(line.liked === true ? { liked: true } : {}),
         ...(line.saved === true ? { saved: true } : {}),
-        ...(line.commented ? { commented: true } : {}),
+        ...commentParts(line.commented),
         ...(line.followed ? { followed: true } : {}),
         ...(Array.isArray(line.retrySwipes) && line.retrySwipes.length ? { retries: line.retrySwipes.length } : {}),
         ...(line.spans && typeof line.spans === 'object' ? { spans: line.spans as VideoSpans } : {}),
@@ -152,7 +175,7 @@ function statsFromDecisions(lines: Array<Record<string, unknown>>): RunStats {
         skips: count(judged, (line) => object(line.plan).watch === 'skip'),
         likes: count(lines, (line) => line.liked === true),
         saves: count(lines, (line) => line.saved === true),
-        comments: count(lines, (line) => Boolean(line.commented)),
+        comments: count(lines, posted),
         follows: count(lines, (line) => Boolean(line.followed)),
         onNiche,
         onNicheShare: judged.length ? Math.round((onNiche / judged.length) * 100) / 100 : 0,

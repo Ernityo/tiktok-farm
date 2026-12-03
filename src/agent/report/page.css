@@ -173,3 +173,6 @@ svg a rect { cursor: pointer; }
 .embed body { background: transparent; }
 .embed main { max-width: none; padding: 0 0 24px; }
 .embed .card, .embed .tile { background: rgb(255 255 255 / 3%); }
+td.comment-text { white-space: normal; min-width: 220px; color: var(--text-primary); }
+td .said { display: flex; align-items: center; gap: 5px; white-space: normal; margin-top: 3px; color: var(--text-primary); }
+td .said .icon { color: var(--text-secondary); flex: none; }

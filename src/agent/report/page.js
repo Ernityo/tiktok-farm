@@ -278,7 +278,8 @@
             const s = v.spans;
             const plan = v.auto ? `auto: ${v.auto}` : `${v.watch ?? ''} ${v.onNiche ?? ''}`;
             const acts = [v.liked && 'like', v.saved && 'save', v.commented && 'comment', v.followed && 'follow'].filter(Boolean).join(' ');
-            return `<tr><td class="num">${v.video}</td>${frames ? frameCell(v) : ''}<td>${esc(plan)}${acts ? ` · ${acts}` : ''}</td>
+            const said = v.comment ? `<div class="said">${icon('comment')}“${esc(v.comment.text)}”${v.comment.error ? ' (failed)' : v.comment.verified === false ? ' (not confirmed)' : ''}</div>` : '';
+            return `<tr><td class="num">${v.video}</td>${frames ? frameCell(v) : ''}<td>${esc(plan)}${acts ? ` · ${acts}` : ''}${said}</td>
                 <td class="num">${fmt(s?.decided)}</td><td class="num">${fmt(dur(s?.screenshot))}</td><td class="num">${fmt(dur(s?.ocr))}</td>
                 <td class="num">${fmt(v.modelMs)}</td><td class="num">${fmt(v.screenMs)}</td><td>${esc(v.provider ?? '')}</td><td class="caption">${esc(v.caption)}</td></tr>`;
         }).join('');
@@ -348,6 +349,22 @@
             ${run.statsFromDecisions ? '<p class="hint" style="margin:8px 0 0">Counted from the decisions log: this run never wrote a summary.</p>' : ''}</section>`;
     }
 
+    /** Every comment the run tried to leave, with its text and how it went. */
+    function commentsCard(run) {
+        const tried = run.videos.filter((v) => v.comment);
+        if (!tried.length) return '';
+        const rows = tried.map((v) => {
+            const c = v.comment;
+            const [cls, name, label] = c.error ? ['bad', 'cross', 'Failed'] : c.verified === false ? ['warn', 'warn', 'Not confirmed'] : ['good', 'check', 'Posted'];
+            return `<tr><td class="num">${v.video}</td><td class="comment-text">“${esc(c.text)}”</td>
+                <td><span class="badge ${cls}"${c.error ? ` data-tip="${tip([c.error])}"` : ''}>${icon(name)}${esc(label)}</span>${c.error ? `<div class="hint" style="margin:4px 0 0">${esc(c.error)}</div>` : ''}</td>
+                <td class="caption">${esc(v.caption)}</td></tr>`;
+        }).join('');
+        return `<section class="card"><h2>Comments (${tried.length})</h2><div class="scroll"><table>
+            <thead><tr><th class="num">Video</th><th>Comment</th><th>Result</th><th>Video caption</th></tr></thead>
+            <tbody>${rows}</tbody></table></div></section>`;
+    }
+
     function runPage(run) {
         const meta = [
             runDate(run), SOURCES[run.source] ?? 'started by: not recorded', run.personality, run.model, settingsText(run),
@@ -355,7 +372,7 @@
         ].filter(Boolean).join(' · ');
         const older = hasSpans(run) ? '' : '<p class="hint">This run was recorded before step timings existed: only the model call and time on screen are known.</p>';
         root.innerHTML = `<p class="hint"><a href="../index.html">← All runs</a> · <a href="../timeline.html#run-${encodeURIComponent(run.id)}">Timeline</a></p>
-            <h1>${esc(run.app)}${run.account ? ` · ${esc(run.account)}` : ''}</h1><p class="sub">${esc(meta)}</p>${statsCard(run)}${older}
+            <h1>${esc(run.app)}${run.account ? ` · ${esc(run.account)}` : ''}</h1><p class="sub">${esc(meta)}</p>${statsCard(run)}${commentsCard(run)}${older}
             ${kpis(run)}${waterfall(run)}${strips([run], [SLOT_COLORS[0]])}${videoTable(run)}`;
     }
 
