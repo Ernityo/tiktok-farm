@@ -4,12 +4,16 @@
 // warmup1 (persona, at most 1 comment, 2-3 follows), days 3-5 warmup2 (niche,
 // at most 3 comments, 5-10 follows), later days normal (see src/agent/scroll-modes.ts).
 // Only TikTok searches (once a day) and checks/switches the account; on
-// Instagram and Facebook the phone must already be on the account, and the
-// TikTok handle's niche is used.
+// Instagram and Facebook the phone must already be on the account. Each app
+// uses its own niche for the handle, else the TikTok one.
+// An account without a saved warm-up runs scroll mode normal (past warm-up).
 // One app failing doesn't stop the next. Run by the scheduler's "warmup"
-// task, three times a day; also runnable by hand:
+// task, also for everyday sessions: --personality random picks one per run,
+// --minutes-max picks a length in [--minutes, --minutes-max], --skip-chance
+// skips the run now and then (3 daily schedules → 2-3 sessions a day).
+// Also runnable by hand:
 //
-//   npm run agent:warmup -- --account @handle [--apps tiktok,instagram,facebook] [--minutes 10] [--personality casual] [--udid ...] [--phase persona|niche] [--dry-run]
+//   npm run agent:warmup -- --account @handle [--apps tiktok,instagram,facebook] [--minutes 10] [--minutes-max 13] [--personality casual|random] [--skip-chance 0.4] [--udid ...] [--phase persona|niche] [--dry-run]
 //
 // --minutes is per app. --dry-run prints what the sessions would do without touching the phone.
 // Needs OPENROUTER_API_KEY; AGENT_MODEL overrides the model.
@@ -33,6 +37,17 @@ import {
 } from '../tiktok/warmup.js';
 
 const PERSONALITIES: readonly Personality[] = ['skimmer', 'casual', 'engaged'];
+/** How often --personality random picks each one: mostly casual. */
+const RANDOM_PERSONALITY_WEIGHTS: ReadonlyArray<[Personality, number]> = [['casual', 0.6], ['engaged', 0.25], ['skimmer', 0.15]];
+
+export function randomPersonality(random: () => number = Math.random): Personality {
+    let roll = random();
+    for (const [personality, weight] of RANDOM_PERSONALITY_WEIGHTS) {
+        roll -= weight;
+        if (roll < 0) return personality;
+    }
+    return 'casual';
+}
 /** A search query longer than this is too long to type; a niche description is only used when shorter. */
 const MAX_QUERY_CHARS = 40;
 
@@ -58,9 +73,15 @@ export function searchQuery(niche: Niche, random: () => number = Math.random): s
 }
 
 export async function planWarmupSession(
-    device: RegisteredDevice, account: string, state: WarmupState, niche: Niche, options: { phase?: WarmupPhase; now?: Date } = {},
+    device: RegisteredDevice, account: string, state: WarmupState | undefined, niche: Niche, options: { phase?: WarmupPhase; now?: Date } = {},
 ): Promise<WarmupSessionPlan> {
     const now = options.now ?? new Date();
+    if (!state) {
+        // No warm-up saved: the account is past it (or never had one), so an everyday normal session.
+        const mode = modeForPhase('done');
+        const spec = SCROLL_MODES[mode];
+        return { day: 0, phase: 'done', mode, goal: spec.goal, follows: followsFor(mode), maxComments: spec.maxComments };
+    }
     const day = warmupDay(state, now);
     if (day < 1 && !options.phase) throw new Error(`${account}'s warm-up starts on ${state.startedOn}`);
     const phase = options.phase ?? warmupPhase(day);
@@ -85,6 +106,8 @@ async function main(): Promise<void> {
             account: { type: 'string', default: process.env.WARMUP_ACCOUNT },
             apps: { type: 'string', default: process.env.WARMUP_APPS ?? 'tiktok' },
             minutes: { type: 'string', default: process.env.WARMUP_MINUTES ?? '10' },
+            'minutes-max': { type: 'string', default: process.env.WARMUP_MINUTES_MAX },
+            'skip-chance': { type: 'string', default: process.env.WARMUP_SKIP_CHANCE ?? '0' },
             personality: { type: 'string', default: process.env.WARMUP_PERSONALITY ?? 'casual' },
             language: { type: 'string', default: process.env.WARMUP_LANGUAGE ?? 'French' },
             udid: { type: 'string' },
@@ -94,10 +117,15 @@ async function main(): Promise<void> {
     });
     if (!values.account) throw new Error('Pass --account @handle (or WARMUP_ACCOUNT)');
     const account = normalizeHandle(values.account);
-    const minutes = Number.parseInt(values.minutes, 10);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) throw new Error('--minutes must be 1-60');
-    const personality = values.personality as Personality;
-    if (!PERSONALITIES.includes(personality)) throw new Error(`--personality must be one of ${PERSONALITIES.join(', ')}`);
+    const minMinutes = Number.parseInt(values.minutes, 10);
+    if (!Number.isInteger(minMinutes) || minMinutes < 1 || minMinutes > 60) throw new Error('--minutes must be 1-60');
+    const maxMinutes = values['minutes-max'] === undefined ? minMinutes : Number.parseInt(values['minutes-max'], 10);
+    if (!Number.isInteger(maxMinutes) || maxMinutes < minMinutes || maxMinutes > 60) throw new Error('--minutes-max must be --minutes to 60');
+    const minutes = between(minMinutes, maxMinutes);
+    const skipChance = Number(values['skip-chance']);
+    if (!Number.isFinite(skipChance) || skipChance < 0 || skipChance >= 1) throw new Error('--skip-chance must be 0 to below 1');
+    const personality = values.personality === 'random' ? randomPersonality() : values.personality as Personality;
+    if (!PERSONALITIES.includes(personality)) throw new Error(`--personality must be random or one of ${PERSONALITIES.join(', ')}`);
     if (values.phase !== undefined && values.phase !== 'persona' && values.phase !== 'niche') throw new Error('--phase must be persona or niche');
 
     const apps = warmupApps(values.apps);
@@ -105,21 +133,28 @@ async function main(): Promise<void> {
     const device = resolveDevice(await loadRegisteredDevices(), values.udid);
     if (apps.includes('tiktok')) AGENT_ADAPTERS.tiktok.checkAccount!(device, account);
     const state = warmupForAccount(device, account);
-    if (!state) throw new Error(`${account} has no warm-up on this device: start one from the device page (TikTok → Warm-up)`);
-    const niche = nicheForAccount(device, account);
-    if (!niche) throw new Error(`${account} has no niche on this device: save one (device page → Niches)`);
+    // Each app's own niche for the handle, else the TikTok one.
+    const nicheFor = (app: AgentApp) => nicheForAccount(device, account, AGENT_ADAPTERS[app].pluginId) ?? nicheForAccount(device, account);
+    for (const app of apps) {
+        if (!nicheFor(app)) throw new Error(`${account} has no ${AGENT_ADAPTERS[app].label} niche on this device: save one (device page → Niches)`);
+    }
+    const niche = nicheFor(apps[0]!)!;
 
     const paused = pauseFor(await loadPauses(), device.udid, account);
     if (paused) {
         console.log(`[warmup] PAUSED, nothing to do: ${describePause(paused)}. Check the phone, then: npm run agent:resume -- --account ${account}`);
         return;
     }
-    if (!values.phase && warmupDay(state) < 1) {
+    if (!values.phase && state && warmupDay(state) < 1) {
         console.log(`[warmup] ${account}'s warm-up starts on ${state.startedOn}; nothing to do yet`);
         return;
     }
+    if (!values['dry-run'] && skipChance > 0 && Math.random() < skipChance) {
+        console.log(`[warmup] ${account}: skipping this session (skip chance ${Math.round(skipChance * 100)}%), nothing to do`);
+        return;
+    }
     const plan = await planWarmupSession(device, account, state, niche, values.phase ? { phase: values.phase as WarmupPhase } : {});
-    assertGoalFits(niche, plan.goal);
+    for (const app of apps) assertGoalFits(nicheFor(app)!, plan.goal);
     // Every app follows (where its adapter can); only TikTok searches.
     const appPlan = (app: AgentApp) => ({
         follows: AGENT_ADAPTERS[app].follow ? plan.follows : 0,
@@ -129,7 +164,7 @@ async function main(): Promise<void> {
         ? `search "${plan.search.query}" after ${Math.round(plan.search.afterMs / 1000)} s, ${plan.search.videos} results`
         : plan.noSearchReason ? `no search (${plan.noSearchReason})` : 'no search';
     const spec = SCROLL_MODES[plan.mode];
-    console.log(`[warmup] ${account} · day ${plan.day} · ${plan.phase} · ${spec.label} · ${plan.goal === 'persona' ? `persona: ${niche.persona}` : `niche: ${niche.description}`}`);
+    console.log(`[warmup] ${account} · ${state ? `day ${plan.day} · ${plan.phase}` : 'no warm-up'} · ${spec.label} · ${plan.goal === 'persona' ? `persona: ${niche.persona}` : `niche: ${niche.description}`}`);
     for (const app of apps) {
         const { follows } = appPlan(app);
         const appSearch = app !== 'tiktok' || plan.phase !== 'niche' ? 'no search' : searchText;
@@ -155,17 +190,18 @@ async function main(): Promise<void> {
         const adapter = AGENT_ADAPTERS[app];
         const { follows, search } = appPlan(app);
         const log = (line: string) => console.log(`[warmup] ${adapter.label}: ${line}`);
+        const appNiche = nicheFor(app)!;
         log('starting');
         try {
             const { session, observation } = await AgentSession.start({
-                adapter, minutes, personality, account, udid: device.udid, niche,
+                adapter, minutes, personality, account, udid: device.udid, niche: appNiche,
                 // TikTok comments only when asked (its adapter's commentsOptIn).
                 goal: plan.goal, follows, comments: true, maxComments: plan.maxComments,
                 ...(search ? { search } : {}),
-                meta: { mode: plan.mode, warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn, apps } },
+                meta: { mode: plan.mode, ...(state ? { warmup: { day: plan.day, phase: plan.phase, startedOn: state.startedOn, apps } } : {}) },
                 source: 'warmup',
             });
-            const decider = new OpenRouterDecider(apiKey, model, systemPrompt(niche, personality, values.language, app, {
+            const decider = new OpenRouterDecider(apiKey, model, systemPrompt(appNiche, personality, values.language, app, {
                 goal: plan.goal, follows: follows > 0, comments: true, noOcrText: true, realPerson: spec.realPerson,
             }));
             const { summary, error } = await runSession(session, observation, decider, {

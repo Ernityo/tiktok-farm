@@ -34,7 +34,14 @@ type WarmupPayload = JsonObject & {
     /** Run back to back in this order (TikTok → Instagram → Facebook); unset = TikTok only. */
     apps: string[];
     durationMinutes: number;
-    personality: 'skimmer' | 'casual' | 'engaged';
+    /** Each session picks a length in [durationMinutes, durationMinutesMax]. */
+    durationMinutesMax?: number;
+    /** 'random' picks one per session (mostly casual). */
+    personality: 'skimmer' | 'casual' | 'engaged' | 'random';
+    /** Chance (0 to below 1) a session is skipped, so 3 daily schedules give 2-3 sessions a day. */
+    skipChance?: number;
+    /** Language of the account's feed (videos in another language count as foreign); default French. */
+    language?: string;
 };
 
 const WARMUP_TASK = { pluginId: 'com.git-agni.tiktok', taskType: 'warmup', taskVersion: 1 } as const;
@@ -120,19 +127,34 @@ function createWarmupTask(configuration: TikTokPluginConfiguration): TaskDefinit
         type: 'warmup', version: 1, displayName: 'Warm-up',
         validate(value) {
             const input = objectPayload(value);
-            if (typeof input.account !== 'string' || !/^@?[A-Za-z0-9._]{1,64}$/.test(input.account.trim())) throw new Error('Choose a TikTok account');
+            if (typeof input.account !== 'string' || !/^@?[A-Za-z0-9._]{1,64}$/.test(input.account.trim())) throw new Error('Choose an account');
             const durationMinutes = input.durationMinutes ?? 10;
             if (typeof durationMinutes !== 'number' || !Number.isInteger(durationMinutes) || durationMinutes < 3 || durationMinutes > 30) {
                 throw new Error('durationMinutes must be between 3 and 30');
             }
+            const durationMinutesMax = input.durationMinutesMax;
+            if (durationMinutesMax !== undefined && (typeof durationMinutesMax !== 'number' || !Number.isInteger(durationMinutesMax)
+                || durationMinutesMax < durationMinutes || durationMinutesMax > 30)) {
+                throw new Error('durationMinutesMax must be between durationMinutes and 30');
+            }
             const personality = input.personality ?? 'casual';
-            if (personality !== 'skimmer' && personality !== 'casual' && personality !== 'engaged') throw new Error('Invalid personality');
+            if (personality !== 'skimmer' && personality !== 'casual' && personality !== 'engaged' && personality !== 'random') throw new Error('Invalid personality');
+            const skipChance = input.skipChance;
+            if (skipChance !== undefined && (typeof skipChance !== 'number' || skipChance < 0 || skipChance >= 1)) throw new Error('skipChance must be 0 to below 1');
+            const language = optionalString(input.language, 'language')?.trim();
+            if (language !== undefined && !/^[A-Za-z][A-Za-z -]{1,30}$/.test(language)) throw new Error('language must be a language name such as French');
             const apps = warmupApps(input.apps);
-            return { account: normalizeHandle(input.account), apps, durationMinutes, personality };
+            return {
+                account: normalizeHandle(input.account), apps, durationMinutes, personality,
+                ...(language ? { language } : {}),
+                ...(durationMinutesMax !== undefined && durationMinutesMax !== durationMinutes ? { durationMinutesMax } : {}),
+                ...(skipChance ? { skipChance } : {}),
+            };
         },
-        summarize: (payload) => `Warm-up · ${payload.account} · ${warmupApps(payload.apps).map((app) => APP_SHORT[app]).join('→')} · ${payload.durationMinutes} min each`,
+        summarize: (payload) => `Warm-up · ${payload.account} · ${warmupApps(payload.apps).map((app) => APP_SHORT[app]).join('→')} · ${payload.durationMinutesMax ? `${payload.durationMinutes}-${payload.durationMinutesMax}` : payload.durationMinutes} min each`,
         // Per app: sessions run up to 15% long, plus opening the app (and on TikTok the account check and a search).
-        estimateDurationMs: (payload) => warmupApps(payload.apps).length * (Math.round(payload.durationMinutes * 60_000 * 1.15) + 60_000),
+        estimateDurationMs: (payload) => warmupApps(payload.apps).length
+            * (Math.round((payload.durationMinutesMax ?? payload.durationMinutes) * 60_000 * 1.15) + 60_000),
         retryPolicy: () => ({ retryLimit: 1, retryDelaySeconds: 120, retryBackoff: false }),
         supportsStop: () => true,
         execute: (context, payload) => context.runProcess({
@@ -144,6 +166,9 @@ function createWarmupTask(configuration: TikTokPluginConfiguration): TaskDefinit
                 WARMUP_APPS: warmupApps(payload.apps).join(','),
                 WARMUP_MINUTES: String(payload.durationMinutes),
                 WARMUP_PERSONALITY: payload.personality,
+                ...(payload.durationMinutesMax ? { WARMUP_MINUTES_MAX: String(payload.durationMinutesMax) } : {}),
+                ...(payload.skipChance ? { WARMUP_SKIP_CHANCE: String(payload.skipChance) } : {}),
+                ...(payload.language ? { WARMUP_LANGUAGE: payload.language } : {}),
             },
         }),
     };

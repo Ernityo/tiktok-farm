@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { parseReply, systemPrompt, userText } from '../src/agent/model.js';
 import { followWordFromWords } from '../src/agent/follow-text.js';
-import { searchQuery } from '../src/agent/warmup.js';
+import { planWarmupSession, randomPersonality, searchQuery } from '../src/agent/warmup.js';
 import { PluginRegistry } from '../src/registry.js';
 import { createTikTokPlugin } from '../src/tiktok-plugin.js';
 import { nichesToJson, parseNiche } from '../src/tiktok/niche.js';
@@ -114,6 +114,28 @@ test('the TikTok plugin validates warm-up tasks', () => {
     assert.throws(() => registry.validate(request({ account: '@a', apps: ['snapchat'] }) as never), /snapchat/);
     assert.throws(() => registry.validate(request({ account: '@a', durationMinutes: 90 }) as never), /between 3 and 30/);
     assert.throws(() => registry.validate(request({}) as never), /account/);
+    // Everyday sessions: random personality, a length range, and a skip chance.
+    assert.deepEqual(registry.validate(request({
+        account: '@a', apps: ['instagram'], personality: 'random', durationMinutes: 8, durationMinutesMax: 12, skipChance: 0.4,
+    }) as never).task.payload, { account: '@a', apps: ['instagram'], durationMinutes: 8, personality: 'random', durationMinutesMax: 12, skipChance: 0.4 });
+    assert.throws(() => registry.validate(request({ account: '@a', durationMinutes: 10, durationMinutesMax: 8 }) as never), /durationMinutesMax/);
+    assert.throws(() => registry.validate(request({ account: '@a', skipChance: 1 }) as never), /skipChance/);
+    assert.equal(plugin.tasks.find((task) => task.type === 'warmup')!.estimateDurationMs(
+        { account: '@a', apps: ['tiktok'], durationMinutes: 8, durationMinutesMax: 12, personality: 'random' },
+    ), Math.round(12 * 60_000 * 1.15) + 60_000);
+});
+
+test('a random personality is mostly casual', () => {
+    assert.deepEqual([0, 0.59, 0.6, 0.84, 0.85, 0.999].map((roll) => randomPersonality(() => roll)),
+        ['casual', 'casual', 'engaged', 'engaged', 'skimmer', 'skimmer']);
+});
+
+test('an account without a warm-up runs a normal session', async () => {
+    const device = { udid: 'u', name: 'p', pluginData: {} } as never;
+    const plan = await planWarmupSession(device, '@a', undefined, niche);
+    assert.equal(plan.mode, 'normal');
+    assert.equal(plan.phase, 'done');
+    assert.equal(plan.search, undefined);
 });
 
 test('the warm-up niche prompt watches what the persona enjoys instead of skipping it', () => {
