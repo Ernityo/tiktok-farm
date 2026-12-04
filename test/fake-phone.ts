@@ -25,6 +25,7 @@ export interface FakePhoneOptions {
     hands?: Partial<Hands>;
     typeText?: Phone['typeText'];
     unlock?: Phone['unlock'];
+    lock?: Phone['lock'];
 }
 
 export interface FakePhone extends Phone {
@@ -97,7 +98,7 @@ export function fakePhone(options: FakePhoneOptions = {}): FakePhone {
             state.locked = false;
             return { wasLocked, steps: wasLocked ? ['home'] : [], looks: wasLocked ? 1 : 0 };
         }),
-        lock: async () => { calls.push('lock'); state.locked = true; },
+        lock: options.lock ?? (async () => { calls.push('lock'); state.locked = true; }),
         close: async () => { calls.push('close'); state.closed += 1; },
     };
 }

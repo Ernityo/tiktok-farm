@@ -39,6 +39,24 @@ test('connectApp opens the phone, unlocks it, opens the app, and hands out a con
     assert.deepEqual(phone.calls.slice(-2), ['app.close com.example.app', 'close']);
 });
 
+test('disconnectApp with lock closes the app, locks the screen, then releases the phone; only when the farm can unlock it again', async () => {
+    const phone = fakePhone({ device: DEVICE });
+    const context = await quiet(() => connectApp(DEVICE, 'com.example.app', { launch: true, open: async () => phone }));
+    await quiet(() => disconnectApp(context, { lock: true }));
+    assert.deepEqual(phone.calls.slice(-3), ['app.close com.example.app', 'lock', 'close']);
+    assert.equal(phone.state.locked, true);
+
+    const byHand = fakePhone({ device: DEVICE, can: { unlock: false } });
+    const handContext = await quiet(() => connectApp(DEVICE, 'com.example.app', { launch: true, open: async () => byHand }));
+    await quiet(() => disconnectApp(handContext, { lock: true }));
+    assert.ok(!byHand.calls.includes('lock'), 'a phone the farm cannot unlock stays unlocked');
+
+    const stuck = fakePhone({ device: DEVICE, lock: async () => { throw new Error('side button ignored'); } });
+    const stuckContext = await quiet(() => connectApp(DEVICE, 'com.example.app', { launch: true, open: async () => stuck }));
+    await quiet(() => disconnectApp(stuckContext, { lock: true }));
+    assert.equal(stuck.state.closed, 1, 'a failed lock still releases the phone');
+});
+
 test('connectApp asks the hands whether the phone can be unlocked, and releases the phone when the app does not open', async () => {
     const byHand = fakePhone({ device: DEVICE, can: { unlock: false } });
     await quiet(() => connectApp(DEVICE, 'com.example.app', { launch: false, open: async () => byHand }));

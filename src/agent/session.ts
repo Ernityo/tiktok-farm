@@ -736,9 +736,21 @@ export function appContext(phone: Phone, app: AppSession, coordinates: AppContex
     };
 }
 
-/** Ends the app session (closing the app if connectApp launched it) and releases the phone. */
-export async function disconnectApp(context: Pick<AppContext, 'app' | 'phone'>): Promise<void> {
+/**
+ * Ends the app session (closing the app if connectApp launched it) and releases the phone.
+ * `lock`: locks the screen first (the end of a doomscroll), so the phone doesn't sit with its screen on.
+ * Only on phones the farm can unlock again by itself, or the next run would find a locked phone it can't
+ * open. A failed lock is logged and never fails the disconnect.
+ */
+export async function disconnectApp(context: Pick<AppContext, 'app' | 'phone'>, { lock = false }: { lock?: boolean } = {}): Promise<void> {
     await context.app.close().catch(() => undefined);
+    const { hands } = context.phone;
+    if (lock && hands.can.buttons && hands.can.lockState && hands.can.unlock) {
+        await context.phone.lock().then(
+            () => console.log('[agent] screen locked'),
+            (error: unknown) => console.log(`[agent] screen not locked: ${error instanceof Error ? error.message : String(error)}`),
+        );
+    }
     await context.phone.close();
 }
 
@@ -1624,7 +1636,8 @@ export class AgentSession {
         await Promise.all(this.writes);
         await stopCaptureLog(this.context.device.udid);
         await writeFile(path.join(this.logDirectory, 'summary.json'), JSON.stringify(summary, null, 2)).catch(() => undefined);
-        await disconnectApp(this.context);
+        // A doomscroll leaves the screen locked; Farm Bench runs back to back and leaves it on.
+        await disconnectApp(this.context, { lock: !this.extras.bench });
         if (!this.extras.bench) {
             // A clean end keeps the preflight's pass good for another 30 min (any app); an error or a verification screen drops it.
             await recordSessionEnd(this.context.device.udid, reason === 'error' || reason === 'verification' ? 'error' : 'ok')
