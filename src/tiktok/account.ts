@@ -154,7 +154,14 @@ export async function ensureTikTokAccount(context: AppContext, target: string): 
     await tapCoordinate(context.touch, tiktok.profileTab.x, tiktok.profileTab.y, 'Profile tab', { radius: 6 });
     await sleep(1500 + Math.random() * 1000);
 
-    const profile = await readProfile(context, 8000);
+    let profile = await readProfile(context, 8000);
+    if (!profile) {
+        // The tap may not have landed, or a popup covered the profile for a moment: one more tap on the tab.
+        console.log('[agent] TikTok Profile tab not read; tapping it again');
+        await tapCoordinate(context.touch, tiktok.profileTab.x, tiktok.profileTab.y, 'Profile tab (again)', { radius: 6 });
+        await sleep(1500 + Math.random() * 1000);
+        profile = await readProfile(context, 6000);
+    }
     if (!profile) throw new Error('Could not read the TikTok account on the Profile tab (no @handle and stats row on screen)');
     const from = profile.handle;
     let current = profile;

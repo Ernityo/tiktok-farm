@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
-    accountRow, accountSheetOpen, headerNameWord, headerShows, profileTabPoint, readsAsName, switchToastFor,
+    accountRow, accountSheetOpen, headerNameWord, headerShows, profileTabPoint, readsAsName, recognizeSheetRows, switchToastFor,
 } from '../src/instagram/account.js';
 import { recognizeWords } from '../src/tiktok/ocr.js';
 
@@ -47,6 +47,21 @@ test('the Instagram account sheet lists francois2k and metafruit1', async () => 
     assert.equal(accountRow(words, '@toutlezodiaque', H), undefined);
     // The dimmed profile behind the sheet is not on the Profile tab any more.
     assert.ok(!headerShows(words, '@francois2k', H));
+});
+
+test('the second OCR pass over the rows finds an account the full-frame read dropped', async () => {
+    const image = await fixture('account-sheet-xr.png');
+    // The scheduled runs' full-frame reads lost "metafruit1" (francois2k and the rest still read): drop it the same way.
+    const words = (await recognizeWords(image, 10)).filter((word) => !readsAsName(word.text, '@metafruit1'));
+    assert.equal(accountRow(words, '@metafruit1', H), undefined);
+    const rows = await recognizeSheetRows(image, words, H);
+    const metafruit = accountRow(rows, '@metafruit1', H);
+    assert.ok(metafruit && Math.abs(metafruit.y + metafruit.height / 2 - 1117) < 30, `metafruit1 row at ${metafruit?.y}`);
+    assert.ok(metafruit.x > 140 && metafruit.x < 220, `metafruit1 x ${metafruit.x}`);
+    const francois = accountRow(rows, '@francois2k', H);
+    assert.ok(francois && Math.abs(francois.y + francois.height / 2 - 1008) < 30, `francois2k row at ${francois?.y}`);
+    // The linked Facebook profile sits below "Ajouter Instagram": not in the crop.
+    assert.equal(accountRow(rows, '@valentinebourgeois', H), undefined);
 });
 
 test('the switch toast names the new account', () => {

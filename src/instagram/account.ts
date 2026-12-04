@@ -16,6 +16,8 @@
 
 import { setTimeout as delay } from 'node:timers/promises';
 
+import sharp from 'sharp';
+
 import type { AccountCheck, AppContext } from '../agent/session.js';
 import { tapCoordinate } from '../tiktok/actions.js';
 import { pointFromWord, recognizeWords, type OcrWord } from '../tiktok/ocr.js';
@@ -119,6 +121,41 @@ export function accountRow(words: readonly OcrWord[], handle: string, heightPx: 
     return bestMatch(words.filter((word) => word.y > heightPx * 0.45 && word.y < end), handle);
 }
 
+/** The account rows' crop for the second OCR pass, as shares of the screen: right of the avatars, left of the tick. */
+const ROWS_CROP = { left: 0.18, right: 0.85, top: 0.45 } as const;
+
+/**
+ * A second OCR pass over the account rows only (device pixels, like the full-frame words): the rows cropped right
+ * of the avatars, dark text kept as black on white and doubled. On the full frame Tesseract reads the account
+ * names at confidence 19-54 and sometimes drops one altogether: on the XR (2026-12-03/04) "metafruit1" vanished
+ * from every read of the sheet while "francois2k" above it was read, and three scheduled runs stopped with
+ * "@metafruit1 is not in Instagram's account sheet". Cropped and cleaned, it reads at ~47.
+ */
+export async function recognizeSheetRows(screenshot: Buffer, words: readonly OcrWord[], heightPx: number): Promise<OcrWord[]> {
+    const { data, info } = await sharp(screenshot).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const scale = heightPx / info.height;
+    const left = Math.round(info.width * ROWS_CROP.left);
+    const top = Math.round(info.height * ROWS_CROP.top);
+    const end = rowsEnd(words, heightPx);
+    const bottom = Math.min(info.height, Math.round((end ?? heightPx * 0.8) / scale));
+    const width = Math.round(info.width * ROWS_CROP.right) - left;
+    const height = bottom - top;
+    if (width <= 0 || height <= 0) return [];
+    const mask = Buffer.alloc(width * height);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const offset = ((top + y) * info.width + left + x) * info.channels;
+            mask[y * width + x] = Math.max(data[offset]!, data[offset + 1]!, data[offset + 2]!) < 185 ? 0 : 255;
+        }
+    }
+    const image = await sharp(mask, { raw: { width, height, channels: 1 } }).resize(width * 2, height * 2)
+        .withMetadata({ density: 300 }).png().toBuffer();
+    return (await recognizeWords(image, NAME_CONFIDENCE)).map((word) => ({
+        ...word,
+        x: (left + word.x / 2) * scale, y: (top + word.y / 2) * scale, width: (word.width / 2) * scale, height: (word.height / 2) * scale,
+    }));
+}
+
 /** The "Basculé sur <name>" / "Switched to <name>" toast names `handle`. */
 export function switchToastFor(words: readonly OcrWord[], handle: string): boolean {
     return words.some((word, i) => {
@@ -128,7 +165,12 @@ export function switchToastFor(words: readonly OcrWord[], handle: string): boole
 }
 
 async function look(context: AppContext): Promise<OcrWord[]> {
-    return recognizeWords(await context.screenshot(), NAME_CONFIDENCE);
+    return (await lookWithFrame(context)).words;
+}
+
+async function lookWithFrame(context: AppContext): Promise<{ frame: Buffer; words: OcrWord[] }> {
+    const frame = await context.screenshot();
+    return { frame, words: await recognizeWords(frame, NAME_CONFIDENCE) };
 }
 
 const SHEET_ATTEMPTS = 3;
@@ -159,6 +201,7 @@ export async function ensureInstagramAccount(context: AppContext, target: string
     if (switched) {
         console.log(`[agent] Instagram header reads "${headerText}"; opening the account sheet for ${target}`);
         let opened = false;
+        let frame: Buffer | undefined;
         for (let attempt = 1; attempt <= SHEET_ATTEMPTS && !opened; attempt++) {
             const name = headerNameWord(words, widthPx, heightPx);
             // The name is centred in the header; when OCR misses it, tap where it sits.
@@ -166,15 +209,22 @@ export async function ensureInstagramAccount(context: AppContext, target: string
                 : { x: Math.round(context.window.width / 2), y: Math.round(heightPx * 0.082 / context.scale) };
             await tapCoordinate(context.touch, point.x, point.y, `Account name (attempt ${attempt})`, { radius: 4 });
             await delay(1500);
-            words = await look(context);
+            ({ frame, words } = await lookWithFrame(context));
             opened = accountSheetOpen(words, heightPx);
         }
-        if (!opened) throw new Error(`Could not open Instagram's account sheet after ${SHEET_ATTEMPTS} attempts`);
+        if (!opened || !frame) throw new Error(`Could not open Instagram's account sheet after ${SHEET_ATTEMPTS} attempts`);
 
-        const row = accountRow(words, target, heightPx);
+        let row = accountRow(words, target, heightPx);
+        let rowWords: OcrWord[] = [];
+        if (!row) {
+            rowWords = await recognizeSheetRows(frame, words, heightPx);
+            row = accountRow(rowWords, target, heightPx);
+            if (row) console.log(`[agent] Instagram: ${target} read on the second OCR pass over the account rows ("${row.text}")`);
+        }
         if (!row) {
             const seen = words.filter((word) => word.y > heightPx * 0.45).map((word) => word.text).join(' ') || '(nothing read)';
-            throw new Error(`${target} is not in Instagram's account sheet (is it logged in on this phone?). OCR saw: ${seen}`);
+            const rows = rowWords.map((word) => word.text).join(' ') || '(nothing read)';
+            throw new Error(`${target} is not in Instagram's account sheet (is it logged in on this phone?). OCR saw: ${seen} · rows pass: ${rows}`);
         }
         const point = pointFromWord(row, context.scale);
         await tapCoordinate(context.touch, point.x, point.y, `Account row ${target}`, { radius: 4 });

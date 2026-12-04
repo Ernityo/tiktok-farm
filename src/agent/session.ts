@@ -1392,7 +1392,18 @@ export class AgentSession {
 
     /** Checks (and if needed switches) the account; a failure stops the session rather than scroll on the wrong one. */
     private async checkAccount(): Promise<AccountCheck> {
-        const check = await this.adapter.ensureAccount!(this.context, this.account!);
+        let check: AccountCheck;
+        try {
+            check = await this.adapter.ensureAccount!(this.context, this.account!);
+        } catch (error) {
+            // Keep the screen the check gave up on: without it a failed read can't be told from a popup or a wrong screen.
+            const frame = await this.context.screenshot().catch(() => undefined);
+            if (frame) {
+                const file = path.join(this.logDirectory, `account-check-failed.${frame[0] === 0x89 ? 'png' : 'jpg'}`);
+                await writeFile(file, frame).then(() => console.log(`[agent] account check failed: screen saved to ${file}`), () => undefined);
+            }
+            throw error;
+        }
         this.accountCheck = check;
         this.accountCheckAfter = undefined;
         console.log(`[agent] account check: was ${check.from}${check.switched ? `, switched to ${this.account}` : ''} (${(check.durationMs / 1000).toFixed(1)} s)`);
