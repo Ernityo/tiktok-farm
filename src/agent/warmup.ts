@@ -55,6 +55,7 @@ export function randomPersonality(random: () => number = Math.random): Personali
 const MAX_QUERY_CHARS = 40;
 
 const between = (min: number, max: number) => Math.round(min + Math.random() * (max - min));
+const formatLength = (ms: number) => `${Math.floor(ms / 60_000)} min ${String(Math.round(ms / 1000) % 60).padStart(2, '0')} s`;
 
 export interface WarmupSessionPlan {
     day: number;
@@ -125,7 +126,9 @@ async function main(): Promise<void> {
     if (!Number.isInteger(minMinutes) || minMinutes < 1 || minMinutes > 60) throw new Error('--minutes must be 1-60');
     const maxMinutes = values['minutes-max'] === undefined ? minMinutes : Number.parseInt(values['minutes-max'], 10);
     if (!Number.isInteger(maxMinutes) || maxMinutes < minMinutes || maxMinutes > 60) throw new Error('--minutes-max must be --minutes to 60');
-    const minutes = between(minMinutes, maxMinutes);
+    // Each app session gets its own length, to the second, anywhere in [min, max] minutes.
+    const pickLengthMs = () => Math.round((minMinutes + Math.random() * (maxMinutes - minMinutes)) * 60) * 1000;
+    const lengths = new Map<AgentApp, number>();
     const skipChance = Number(values['skip-chance']);
     if (!Number.isFinite(skipChance) || skipChance < 0 || skipChance >= 1) throw new Error('--skip-chance must be 0 to below 1');
     const personality = values.personality === 'random' ? randomPersonality() : values.personality as Personality;
@@ -133,6 +136,7 @@ async function main(): Promise<void> {
     if (values.phase !== undefined && values.phase !== 'persona' && values.phase !== 'niche') throw new Error('--phase must be persona or niche');
 
     const apps = warmupApps(values.apps);
+    for (const app of apps) lengths.set(app, pickLengthMs());
 
     const device = resolveDevice(await loadRegisteredDevices(), values.udid);
     if (apps.includes('tiktok')) AGENT_ADAPTERS.tiktok.checkAccount!(device, account);
@@ -172,7 +176,7 @@ async function main(): Promise<void> {
     for (const app of apps) {
         const { follows } = appPlan(app);
         const appSearch = app !== 'tiktok' || plan.phase !== 'niche' ? 'no search' : searchText;
-        console.log(`[warmup] ${AGENT_ADAPTERS[app].label}: ${minutes} min · ${personality} · ${follows ? `${follows} follows` : 'no follows'} · ${appSearch} · at most ${plan.maxComments} comment${plan.maxComments > 1 ? 's' : ''}`);
+        console.log(`[warmup] ${AGENT_ADAPTERS[app].label}: ${formatLength(lengths.get(app)!)} · ${personality} · ${follows ? `${follows} follows` : 'no follows'} · ${appSearch} · at most ${plan.maxComments} comment${plan.maxComments > 1 ? 's' : ''}`);
     }
     if (values['dry-run']) return;
 
@@ -198,7 +202,7 @@ async function main(): Promise<void> {
         log('starting');
         try {
             const { session, observation } = await AgentSession.start({
-                adapter, minutes, personality, account, udid: device.udid, niche: appNiche,
+                adapter, minutes: Math.max(1, Math.round(lengths.get(app)! / 60_000)), lengthMs: lengths.get(app)!, personality, account, udid: device.udid, niche: appNiche,
                 // TikTok comments only when asked (its adapter's commentsOptIn).
                 goal: plan.goal, follows, comments: true, maxComments: plan.maxComments,
                 ...(search ? { search } : {}),

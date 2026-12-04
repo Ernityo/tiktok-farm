@@ -367,7 +367,8 @@ export function createTikTokPlugin(configuration: TikTokPluginConfiguration = {}
                 }
                 const payload = {
                     account, apps,
-                    durationMinutes: body.durationMinutes === undefined ? 10 : Number(body.durationMinutes),
+                    durationMinutes: body.durationMinutes === undefined ? 5 : Number(body.durationMinutes),
+                    durationMinutesMax: body.durationMinutesMax === undefined ? 15 : Number(body.durationMinutesMax),
                     personality: typeof body.personality === 'string' ? body.personality : 'casual',
                 };
                 const previous = await warmupSchedules(device.udid, account);

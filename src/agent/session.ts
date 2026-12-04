@@ -244,6 +244,8 @@ export interface AccountCheck {
 export interface StartOptions {
     adapter: AgentAppAdapter;
     minutes: number;
+    /** Exact session length; overrides `minutes` and skips its ±15% jitter (warm-ups pick their own random length). */
+    lengthMs?: number;
     /** Caps likes/saves and sets watch lengths, like the programmatic profiles. */
     personality: Personality;
     udid?: string;
@@ -870,9 +872,10 @@ export class AgentSession {
                 : path.resolve('.agent-runs', `${stamp}-${adapter.app}-${(account ?? 'current').replace(/^@/, '')}`);
             await mkdir(logDirectory, { recursive: true });
             if (preflight) await writeFile(path.join(logDirectory, 'preflight.json'), JSON.stringify(preflight, null, 2)).catch(() => undefined);
-            const lengthMs = sessionLengthMs(options.minutes);
+            const lengthMs = options.lengthMs ?? sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
                 app: adapter.app, udid: device.udid, ...(device.name.trim() ? { device: device.name.trim() } : {}), account, niche, personality: options.personality, minutes: options.minutes,
+                ...(options.lengthMs !== undefined ? { lengthMs: options.lengthMs } : {}),
                 frames: sessionFrames(context.phone),
                 goal: options.goal ?? 'niche',
                 ...(options.follows ? { follows: options.follows } : {}),
