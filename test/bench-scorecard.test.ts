@@ -214,10 +214,12 @@ test('hardened WDA: the low-level tells are known and expected, the run still pa
     assert.match(card.checks.find((check) => check.id === 'tolerance')!.note!, /known, expected/);
     assert.ok(card.checks.filter((check) => check.status === 'fail').every((check) => !BENCH_THRESHOLDS.wda.expectedFail.includes(check.id)));
     assert.ok(!BENCH_THRESHOLDS.wda.expectedFail.includes('accessibility-reads'));
-    // The same touches from the BLE backend fail the gate.
+    // The same touches from the BLE backend fail the gate: zero tolerance is a known BLE tell
+    // (AssistiveTouch pointer), but the fixed WDA radius is not.
     const ble = buildScorecard({ backend: 'ble', results: r, rows: [], labels: new Map(), reference });
     assert.equal(ble.pass, false);
-    assert.equal(ble.checks.find((check) => check.id === 'tolerance')!.status, 'fail');
+    assert.equal(ble.checks.find((check) => check.id === 'tolerance')!.status, 'known');
+    assert.equal(ble.checks.find((check) => check.id === 'radius-range')!.status, 'fail');
     assert.equal(ble.checks.find((check) => check.id === 'accessibility-reads')!.status, 'fail');
 });
 

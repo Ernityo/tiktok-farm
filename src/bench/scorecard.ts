@@ -104,8 +104,12 @@ export const BENCH_THRESHOLDS: Record<Backend, BenchThresholds> = {
     // Known; the run still passes. (Accessibility reads are not one: the farm's WDA
     // makes none, the reads seen while typing are iOS's own, see accessibilityReads.)
     wda: { ...COMMON, expectedFail: [...LOW_LEVEL_TELLS] },
-    // A BLE finger has no excuse.
-    ble: { ...COMMON, expectedFail: [] },
+    // BLE drives iOS's AssistiveTouch pointer: iOS sees a mouse (1 connected, hover events),
+    // gives the touches zero radius tolerance and predicts almost none on swipes. Every
+    // request also wakes the pointer, finds it in a frame and glides there (p90 ~5.6 s
+    // beyond the touch). Every 11 Pro Max run fails exactly these five (2026-12-03, user's
+    // call to mark them known); everything else must pass.
+    ble: { ...COMMON, expectedFail: ['tolerance', 'predicted-share', 'mice', 'hover', 'action-latency'] },
     // CoreDevice HID (iOS 27, no WDA): the HID report carries no contact size, so
     // iOS gives every touch a huge fixed radius (median 3335 pt) and zero tolerance.
     // Every SE3 run fails exactly these two (2026-12-02); everything else as BLE.

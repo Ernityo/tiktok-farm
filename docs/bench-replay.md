@@ -581,7 +581,7 @@ time plus the 30–160 ms pause, mean 84 ms, nothing else added).
 Each check is **pass**, **FAIL**, **known** or **info**. *Known* means the backend is known to fail
 it and it doesn't fail the run: with `--backend wda`, the low-level touch values (fixed contact
 size, zero tolerance, synthetic sample timing, no predicted touches, no pressure) are known WDA
-tells. With `--backend ble` they must all pass. The thresholds are in one place: `BENCH_THRESHOLDS`
+tells. With `--backend ble` five are known BLE tells (zero radius tolerance, almost no predicted touches, a mouse connected, hover events: iOS sees the AssistiveTouch pointer; and action latency, since each touch wakes, finds and glides the pointer, p90 ~5.6 s); the rest must pass. The thresholds are in one place: `BENCH_THRESHOLDS`
 in `src/bench/scorecard.ts`.
 
 **Accessibility tree reads** counts only the reads away from typing, and must be 0 on every backend
