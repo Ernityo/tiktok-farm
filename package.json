@@ -38,7 +38,7 @@
     "build:web": "tsc -p tsconfig.web.json",
     "preweb": "npm run build:web",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "test": "LAST_FRAME_DIR=off node --import tsx --test test/*.test.ts",
+    "test": "LAST_FRAME_DIR=off CAPTURE_LOG=off node --import tsx --test test/*.test.ts",
     "check": "npm run typecheck && npm test",
     "agent:scroll": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/agent/runner.ts",
     "agent:warmup": "node --env-file-if-exists=.env --env-file-if-exists=.env.devices --import tsx src/agent/warmup.ts",

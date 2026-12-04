@@ -9,9 +9,11 @@ Files in the folder:
 
 | File | What it is |
 |---|---|
-| `NNNN.jpg` / `NNNN.png` | The full-resolution frame the decision was made on, byte for byte as captured: an MJPEG frame (JPEG) on a WDA phone, or a lossless PNG (WDA's fallback, a DVT screenshot, or the CoreDevice helper's). Nothing else is stored per video. |
+| `NNNN.jpg` / `NNNN.png` | The full-resolution frame the decision was made on, byte for byte as captured: an MJPEG frame (JPEG) on a WDA phone, or a lossless PNG (WDA's fallback, a DVT screenshot, or the CoreDevice helper's). These are also among the `cap-*` files. |
 | `NNNN-stale.jpg` / `.png` | A frame from right after a swipe that still showed the previous video (see `staleRechecks`). Also full resolution. |
 | `NNNN-screen-<name>.jpg` / `.png` | A one-off app prompt tapped past before video NNNN (e.g. `tiktok-ads-choice`, see `checks.handledScreens`). Not a video. |
+| `cap-NNNNNN.jpg` | **Every** screenshot the run took, in capture order, whatever asked for it: the decision frame, progress-bar readings while watching, account checks, comment and follow flows, OCR reads, typing, unlock. Up to the last 40 taken before the folder existed (unlock, opening the app) come first. Stream frames are kept byte for byte; lossless PNGs are kept as JPEG quality 90 (a session takes about one capture a second). An image identical to the one before is not written again. See `src/devices/eyes/capture-log.ts`. |
+| `captures.jsonl` | One line per capture: `n`, `file` (the earlier file when `sameAs` is set), `at`, `kind` (`frame` or `lossless`), `format` as captured, `grabMs`, `afterVideo` (videos seen so far, so a video's decision frame sits just before its number), `beforeStart`, and `where`: the code that asked, innermost first (`tiktok/account.ts:136 verifyAccount`). The run report shows them all under "Every screenshot". `CAPTURE_LOG=off` turns it off. |
 | `decisions.jsonl` | One row per video (below). |
 | `session.json`, `summary.json`, `report.html` | The run's settings, its totals, and the latency report. The report shows each frame with the caption crop cut out of it. |
 

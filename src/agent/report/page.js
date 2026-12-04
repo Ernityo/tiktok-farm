@@ -367,6 +367,31 @@
             <tbody>${rows}</tbody></table></div></section>`;
     }
 
+    /** Every screenshot the run took, grouped by the video the session was on, each with the code that asked for it. */
+    const CAPTURE_WIDTH = 90;
+    function capturesCard(run) {
+        const all = run.captures ?? [];
+        if (!all.length) return '';
+        const start = all[0] ? Date.parse(all[0].at) : 0;
+        const groups = new Map();
+        for (const c of all) {
+            const key = c.beforeStart ? 'before' : String(c.afterVideo ?? 0);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(c);
+        }
+        const title = (key) => key === 'before' ? 'Before the run folder (unlock, opening the app)' : key === '0' ? 'Before the first video' : `Video ${key}, until the next one`;
+        const cell = (c) => {
+            const src = encodeURI(c.file);
+            const time = new Date(c.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const lines = [`#${c.n} · ${time} · +${((Date.parse(c.at) - start) / 1000).toFixed(1)} s · ${c.kind}${c.sameAs ? ` · same image as #${c.sameAs}` : ''}`, ...c.where];
+            return `<figure class="capture"><a href="${esc(src)}" target="_blank"><img class="thumb" src="${esc(src)}" width="${CAPTURE_WIDTH}" loading="lazy" alt="Screenshot ${c.n}" data-tip="${tip(lines)}"></a>
+                <figcaption>#${c.n} ${esc(time)}<br><span class="hint">${esc((c.where[0] ?? '').replace(/^.*\//, ''))}</span></figcaption></figure>`;
+        };
+        const sections = [...groups.entries()].map(([key, items]) =>
+            `<details><summary>${esc(title(key))} <span class="hint">(${items.length})</span></summary><div class="captures">${items.map(cell).join('')}</div></details>`).join('');
+        return `<section class="card"><h2>Every screenshot (${all.length})</h2><p class="hint">Each capture the run took, for a decision, an OCR read, a check or a tap. Hover one for the code that asked for it; click to open it full size.</p>${sections}</section>`;
+    }
+
     function runPage(run) {
         const meta = [
             runDate(run), SOURCES[run.source] ?? 'started by: not recorded', run.personality, run.model, settingsText(run),
@@ -374,7 +399,7 @@
         ].filter(Boolean).join(' · ');
         const older = hasSpans(run) ? '' : '<p class="hint">This run was recorded before step timings existed: only the model call and time on screen are known.</p>';
         root.innerHTML = `<p class="hint"><a href="../index.html">← All runs</a> · <a href="../timeline.html#run-${encodeURIComponent(run.id)}">Timeline</a></p>
-            <h1>${esc(run.app)}${run.account ? ` · ${esc(run.account)}` : ''}</h1><p class="sub">${esc(meta)}</p>${statsCard(run)}${commentsCard(run)}${older}
+            <h1>${esc(run.app)}${run.account ? ` · ${esc(run.account)}` : ''}</h1><p class="sub">${esc(meta)}</p>${statsCard(run)}${commentsCard(run)}${capturesCard(run)}${older}
             ${kpis(run)}${waterfall(run)}${strips([run], [SLOT_COLORS[0]])}${videoTable(run)}`;
     }
 

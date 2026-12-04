@@ -11,6 +11,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { CAPTURE_INDEX } from '../devices/eyes/capture-log.js';
 import { loadRegisteredDevices } from '../devices/registry.js';
 import { modeForPhase, SCROLL_MODES, type ScrollMode } from './scroll-modes.js';
 import { UPCOMING_DAYS, type PlannedRun } from './planned-runs.js';
@@ -85,6 +86,20 @@ export interface ReportRun {
     reason?: string;
     elapsedMs?: number;
     videos: ReportVideo[];
+    /** Every screenshot the run took (captures.jsonl, src/devices/eyes/capture-log.ts), in order. */
+    captures?: ReportCapture[];
+}
+
+/** One screenshot of the run: its file in the run folder, when, and what asked for it. */
+export interface ReportCapture {
+    n: number;
+    file: string;
+    sameAs?: number;
+    at: string;
+    kind: string;
+    afterVideo?: number;
+    beforeStart?: boolean;
+    where: string[];
 }
 
 async function readJson(file: string): Promise<Record<string, unknown> | undefined> {
@@ -233,7 +248,8 @@ export async function deviceNames(): Promise<Map<string, string>> {
 }
 
 /** Reads a run folder; undefined when it holds neither a session nor decisions. */
-export async function loadRun(directory: string, names?: Map<string, string>): Promise<ReportRun | undefined> {
+/** `captures`: also every screenshot of the run (only its own report shows them). */
+export async function loadRun(directory: string, names?: Map<string, string>, { captures: withCaptures = false } = {}): Promise<ReportRun | undefined> {
     const session = await readJson(path.join(directory, 'session.json'));
     const raw = await readFile(path.join(directory, 'decisions.jsonl'), 'utf8').catch(() => '');
     const lines = raw.split('\n').filter(Boolean).flatMap((line): Array<Record<string, unknown>> => {
@@ -277,7 +293,33 @@ export async function loadRun(directory: string, names?: Map<string, string>): P
     if (reason) run.reason = reason;
     const elapsedMs = number(summary?.elapsedMs);
     if (elapsedMs !== undefined) run.elapsedMs = elapsedMs;
+    const captures = withCaptures ? await readCaptures(directory) : [];
+    if (captures.length) run.captures = captures;
     return run;
+}
+
+async function readCaptures(directory: string): Promise<ReportCapture[]> {
+    const raw = await readFile(path.join(directory, CAPTURE_INDEX), 'utf8').catch(() => '');
+    return raw.split('\n').filter(Boolean).flatMap((line): ReportCapture[] => {
+        try {
+            const entry = JSON.parse(line) as Record<string, unknown>;
+            const n = number(entry.n);
+            const file = text(entry.file);
+            const at = text(entry.at);
+            if (n === undefined || !file || !at) return [];
+            const afterVideo = number(entry.afterVideo);
+            const sameAs = number(entry.sameAs);
+            return [{
+                n, file, at, kind: text(entry.kind) ?? 'frame',
+                where: Array.isArray(entry.where) ? entry.where.filter((item): item is string => typeof item === 'string') : [],
+                ...(afterVideo !== undefined ? { afterVideo } : {}),
+                ...(sameAs !== undefined ? { sameAs } : {}),
+                ...(entry.beforeStart === true ? { beforeStart: true } : {}),
+            }];
+        } catch {
+            return [];
+        }
+    });
 }
 
 function escapeHtml(value: string): string {
@@ -352,7 +394,7 @@ export async function writeIndex(runsDirectory = RUNS_DIRECTORY, names?: Map<str
 /** Writes the run's report.html, then refreshes the index and timeline next to it. */
 export async function writeRunReport(directory: string): Promise<string | undefined> {
     const names = await deviceNames();
-    const run = await loadRun(directory, names);
+    const run = await loadRun(directory, names, { captures: true });
     if (!run) return undefined;
     const file = path.join(directory, 'report.html');
     await writeFile(file, await renderReport([run], 'run'));
@@ -365,7 +407,7 @@ async function main(): Promise<void> {
     const directories = only ? [path.resolve(only)] : await runDirectories(RUNS_DIRECTORY);
     const names = await deviceNames();
     for (const directory of directories) {
-        const run = await loadRun(directory, names);
+        const run = await loadRun(directory, names, { captures: true });
         if (run) await writeFile(path.join(directory, 'report.html'), await renderReport([run], 'run'));
     }
     const index = await writeIndex(only ? path.dirname(path.resolve(only)) : RUNS_DIRECTORY, names);

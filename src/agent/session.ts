@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import { resolveDeviceCoordinates } from '../devices/coordinates.js';
+import { startCaptureLog, stopCaptureLog, captureLogFor, type CaptureLog } from '../devices/eyes/capture-log.js';
 import type { HumanSwipe } from '../devices/humanize.js';
 import { openPhone } from '../devices/open-phone.js';
 import { imageExtension, type AppSession, type Phone, type PhoneBackend, type PhoneEyesKind, type PhoneTouch } from '../devices/phone.js';
@@ -863,6 +864,7 @@ export class AgentSession {
             throw error;
         });
         const context = options.bench?.wrapContext?.(connected) ?? connected;
+        let captures: CaptureLog | undefined;
         try {
             if (steps.openFeed) await adapter.openFeed?.(context);
 
@@ -871,6 +873,9 @@ export class AgentSession {
                 ? path.resolve(options.bench.logDirectory)
                 : path.resolve('.agent-runs', `${stamp}-${adapter.app}-${(account ?? 'current').replace(/^@/, '')}`);
             await mkdir(logDirectory, { recursive: true });
+            // From here every screenshot is kept in the run folder (cap-*.jpg, captures.jsonl), with the ones since the phone opened.
+            captures = startCaptureLog(device.udid, logDirectory);
+            captures.setVideo(0);
             if (preflight) await writeFile(path.join(logDirectory, 'preflight.json'), JSON.stringify(preflight, null, 2)).catch(() => undefined);
             const lengthMs = options.lengthMs ?? sessionLengthMs(options.minutes);
             await writeFile(path.join(logDirectory, 'session.json'), JSON.stringify({
@@ -897,6 +902,7 @@ export class AgentSession {
             );
             return { session, observation: await session.observe(Date.now()) };
         } catch (error) {
+            if (captures) await stopCaptureLog(device.udid, captures);
             await disconnectApp(context);
             await startFailed();
             throw error;
@@ -1058,6 +1064,7 @@ export class AgentSession {
             this.cardsInARow = 0;
         }
         this.videos += 1;
+        captureLogFor(this.context.device.udid)?.setVideo(this.videos);
         // The full frame as captured: the model's images are rebuilt from it with `modelInput` (model-images.ts).
         const record = frameRecord(screenshot, String(this.videos).padStart(4, '0'), { ...frame.info, eyes: this.context.phone.eyesKind });
         this.keep(record.file, screenshot);
@@ -1615,6 +1622,7 @@ export class AgentSession {
         };
         this.closed = summary;
         await Promise.all(this.writes);
+        await stopCaptureLog(this.context.device.udid);
         await writeFile(path.join(this.logDirectory, 'summary.json'), JSON.stringify(summary, null, 2)).catch(() => undefined);
         await disconnectApp(this.context);
         if (!this.extras.bench) {

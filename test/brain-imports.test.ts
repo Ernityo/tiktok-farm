@@ -29,6 +29,7 @@ const ALLOWED: Record<string, string> = {
     'registry.ts': 'devices.json',
     'secrets.ts': 'the passcode of a devices.json entry, for the environment of a task script',
     'eyes/last-frame.ts': 'the last frame store the dashboard reads',
+    'eyes/capture-log.ts': 'the run folder\'s record of every capture, started and stopped by the agent session',
     'discovery.ts': 'which phones are plugged in',
     'require-wda.ts': 'the refusal of a WDA-only tool on another phone',
 };

@@ -46,7 +46,7 @@ export function registerRunRoutes(
         .send(await renderReport(await loadAllRuns(directory), 'index', { embed: true })));
     app.get<{ Params: { run: string } }>('/runs/view/:run/report.html', async (request, reply) => {
         const { run } = request.params;
-        const loaded = SAFE_NAME.test(run) ? await loadRun(path.join(directory, run), await deviceNames()) : undefined;
+        const loaded = SAFE_NAME.test(run) ? await loadRun(path.join(directory, run), await deviceNames(), { captures: true }) : undefined;
         if (!loaded) return reply.code(404).type('text/html').send('<p>Run not found.</p>');
         return reply.type('text/html').header('cache-control', 'no-store').send(await renderReport([loaded], 'run', { embed: true }));
     });

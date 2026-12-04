@@ -1,6 +1,8 @@
 // The one place that keeps a phone's last frame (last-frame.ts) for the
-// dashboard: wrap any eyes and every image they return is recorded.
+// dashboard: wrap any eyes and every image they return is recorded. It also
+// puts every image in the run's capture log (capture-log.ts).
 
+import { withCaptureLog } from './capture-log.js';
 import { sharedLastFrameStore, type LastFrameStore } from './last-frame.js';
 import type { Eyes } from '../phone.js';
 
@@ -10,6 +12,10 @@ import type { Eyes } from '../phone.js';
  * `store` null records nothing (default: the shared store).
  */
 export function withLastFrame(eyes: Eyes, udid: string, store: LastFrameStore | null = sharedLastFrameStore()): Eyes {
+    return keepLastFrame(withCaptureLog(eyes, udid), udid, store);
+}
+
+function keepLastFrame(eyes: Eyes, udid: string, store: LastFrameStore | null): Eyes {
     if (!store) return eyes;
     const record = (image: Buffer): Buffer => {
         try {
