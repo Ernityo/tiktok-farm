@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { seededRandom } from '../src/bench/feed-order.js';
+import { curvature } from '../src/bench/finger-reference.js';
 import { DevicectlAppSession } from '../src/devices/apps/devicectl-app-session.js';
 import type { DevicectlCommand } from '../src/devices/apps/devicectl.js';
 import {
@@ -472,4 +473,30 @@ test('drag reports are built from the end: full-size reports at the release, the
     assert.equal(plan.gapsMs.length, plan.reports.length);
     assert.equal(plan.gapsMs.at(-1), 0);
     assert.ok(plan.gapsMs.slice(0, -1).every((g) => g >= 15));
+});
+
+test('a flick faster than the reports keeps its planned bow (the pointer follows the path, not the clock)', async () => {
+    const { hands } = await rig();
+    const cal = resolveCalibration(DEFAULT_BLE_CALIBRATION);
+    // A right-thumb-like flick: 70 ms touch-down, then ~225 pt up and right in ~100 ms, bowed up-left (0.08).
+    const start = { x: 231, y: 590 };
+    const end = { x: 296, y: 370 };
+    const control = { x: 231 + 65 * 0.5 - 220 * 0.16, y: 590 - 220 * 0.5 - 65 * 0.16 };
+    const frames = [{ ...start, t: 0 }, { ...start, t: 70 }];
+    for (let i = 1; i <= 10; i += 1) {
+        const u = i / 10;
+        const p = (1 - u) * (1 - u), q = 2 * (1 - u) * u, r = u * u;
+        frames.push({ x: p * start.x + q * control.x + r * end.x, y: p * start.y + q * control.y + r * end.y, t: 70 + 10 * i });
+    }
+    const plan = hands.planDragReports(frames, 15);
+    const points = [start];
+    for (const report of plan.reports) {
+        const d = reportDisplacement(cal, report.dx, report.dy);
+        const last = points.at(-1)!;
+        points.push({ x: last.x + d.x, y: last.y + d.y });
+    }
+    const planned = curvature(frames);
+    const sent = curvature(points);
+    assert.ok(Math.abs(sent - planned) < 0.015, `bow ${sent.toFixed(3)} sent for ${planned.toFixed(3)} planned`);
+    assert.ok(Math.hypot(plan.end.x - end.x, plan.end.y - end.y) < 3, `lands at the end (${plan.end.x.toFixed(1)}, ${plan.end.y.toFixed(1)})`);
 });

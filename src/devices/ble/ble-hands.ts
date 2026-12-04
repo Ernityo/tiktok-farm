@@ -349,6 +349,38 @@ function keyframeAt(frames: ReadonlyArray<Point & { t: number }>, t: number): Po
     return { x: last.x, y: last.y };
 }
 
+/** Distance along `frames` at each frame (0 at the first). */
+function arcLengths(frames: ReadonlyArray<Point>): number[] {
+    const arc = [0];
+    for (let i = 1; i < frames.length; i += 1) arc.push(arc[i - 1]! + Math.hypot(frames[i]!.x - frames[i - 1]!.x, frames[i]!.y - frames[i - 1]!.y));
+    return arc;
+}
+
+/** Distance along timed `frames` at time `t` (linear between frames, like keyframeAt). */
+function arcAtTime(frames: ReadonlyArray<Point & { t: number }>, arc: readonly number[], t: number): number {
+    if (t <= frames[0]!.t) return 0;
+    for (let i = 1; i < frames.length; i += 1) {
+        const a = frames[i - 1]!;
+        const b = frames[i]!;
+        if (t <= b.t) return arc[i - 1]! + (arc[i]! - arc[i - 1]!) * (b.t === a.t ? 1 : (t - a.t) / (b.t - a.t));
+    }
+    return arc.at(-1)!;
+}
+
+/** The point `s` along `frames`. */
+function pointAtArc(frames: ReadonlyArray<Point>, arc: readonly number[], s: number): Point {
+    for (let i = 1; i < frames.length; i += 1) {
+        if (s <= arc[i]!) {
+            const a = frames[i - 1]!;
+            const b = frames[i]!;
+            const u = arc[i] === arc[i - 1] ? 1 : (s - arc[i - 1]!) / (arc[i]! - arc[i - 1]!);
+            return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+        }
+    }
+    const last = frames.at(-1)!;
+    return { x: last.x, y: last.y };
+}
+
 function pathLength(frames: ReadonlyArray<Point>): number {
     let total = 0;
     for (let i = 1; i < frames.length; i += 1) total += Math.hypot(frames[i]!.x - frames[i - 1]!.x, frames[i]!.y - frames[i - 1]!.y);
@@ -1172,13 +1204,25 @@ export class BleHands implements Hands {
             pos = { x: pos.x + d.x, y: pos.y + d.y };
             return true;
         };
+        // The target moves along the path by distance, never more than one report can cover per tick. Sampled by
+        // time alone, a flick faster than the reports (most feed swipes) left the pointer chasing a target that
+        // ran ahead along the curve: it cut straight up, then turned hard at the top, and the phone measured the
+        // bow ~1.7x the planned one (11 Pro Max, 2026-12-04: median 0.11 against 0.08 planned and a finger's 0.08).
+        const arc = arcLengths(reversed);
+        const reach = perTickPt * 0.95;
+        let s = 0;
         for (let k = 1; k <= ticks; k += 1) {
-            const ideal = keyframeAt(reversed, (k * total) / ticks);
+            s = Math.min(arcAtTime(reversed, arc, (k * total) / ticks), s + reach);
+            const ideal = pointAtArc(reversed, arc, s);
             // This reverse step is the forward report that arrives at the point of reverse time (k-1)*tick.
             step({ x: ideal.x - pos.x, y: ideal.y - pos.y }, total - (k - 1) * tickMs);
         }
-        for (let extra = 1; extra <= 6 && Math.hypot(start.x - pos.x, start.y - pos.y) > 2.5; extra += 1) {
-            if (!step({ x: start.x - pos.x, y: start.y - pos.y }, total - (ticks - 1 + extra) * tickMs)) break;
+        // Still short of the start (the path held back by the reach): keep following it, then close the gap.
+        const maxExtra = 6 + Math.ceil(ticks * 0.1);
+        for (let extra = 1; extra <= maxExtra && (s < length - 0.5 || Math.hypot(start.x - pos.x, start.y - pos.y) > 2.5); extra += 1) {
+            s = Math.min(length, s + reach);
+            const ideal = s >= length - 0.5 ? start : pointAtArc(reversed, arc, s);
+            if (!step({ x: ideal.x - pos.x, y: ideal.y - pos.y }, total - (ticks - 1 + extra) * tickMs) && s >= length - 0.5) break;
         }
         // Forward order: reverse the list and negate each report (it was walked end -> start).
         const reports = history.reverse().map((r) => ({ dx: -r.dx, dy: -r.dy }));
