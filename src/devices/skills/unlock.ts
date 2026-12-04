@@ -65,6 +65,12 @@ const MAX_WAITS_AFTER_PRESS = 3;
 const MAX_SWIPES = 3;
 const MAX_HOME_PRESSES = 5;
 const MAX_USE_PASSCODE_TAPS = 2;
+/**
+ * Home-button phones: lock-and-wake rounds before giving up. The SE3 (iOS 27) sometimes ignores the farm's Home
+ * presses on its lock screen for a whole round, showing "Press home to unlock" for 15 s and more while they keep
+ * coming; a fresh lock and wake then usually works (2026-12-04: 9 of 10 rounds opened the keypad).
+ */
+const HOME_BUTTON_ROUNDS = 2;
 /** How far a profile's key may be from the seen one before the warning, points. */
 const KEYPAD_PROFILE_TOLERANCE_PT = 12;
 
@@ -87,18 +93,42 @@ export async function unlock(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options
     return unlockWith(eyes, hands, options);
 }
 
+/** The keypad (or, without a passcode, the unlock) never came in one round; nothing was tapped. */
+class KeypadNotFound extends RemoteDeviceError {}
+
 async function unlockWith(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: UnlockOptions): Promise<UnlockReport> {
     const report: UnlockReport = { wasLocked: false, steps: [], looks: 0 };
     if (!(await hands.isLocked())) return report;
     report.wasLocked = true;
-    const { passcode, screen } = options;
+    const { passcode } = options;
     if (passcode !== undefined && !/^\d+$/.test(passcode)) throw new RemoteDeviceError('IOS_PASSCODE must contain only digits');
     const sleep = options.sleep ?? defaultSleep;
+    const rounds = (options.homeButton ?? hasHomeButton(options.screen)) && hands.can.buttons ? HOME_BUTTON_ROUNDS : 1;
+    for (let round = 1; ; round += 1) {
+        try {
+            return await unlockRound(eyes, hands, options, report, sleep);
+        } catch (error) {
+            if (!(error instanceof KeypadNotFound) || round >= rounds) throw error;
+            // Start over from a dark screen: the side button turns the lit lock screen off (it touches nothing on
+            // the screen), then the next round wakes it again.
+            await hands.button('lock');
+            report.steps.push('relock');
+            await sleep(1500);
+        }
+    }
+}
+
+async function unlockRound(
+    eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: UnlockOptions, report: UnlockReport, sleep: (ms: number) => Promise<void>,
+): Promise<UnlockReport> {
+    const { passcode, screen } = options;
     const log = options.log ?? ((message: string) => console.log(`[unlock] ${message}`));
     const read = options.read ?? readLockScreen;
     const homeButton = options.homeButton ?? hasHomeButton(screen);
     const { width, height } = screen.screenSize;
-    const count = (step: string) => report.steps.filter((done) => done === step).length;
+    const first = report.steps.length;
+    // Steps of this round only.
+    const count = (step: string) => report.steps.slice(first).filter((done) => done === step).length;
     let last: LockScreenRead['kind'] | 'none' = 'none';
     // True after a Home press or a swipe on a lit screen: the next screen may still be sliding in.
     let moving = false;
@@ -175,7 +205,7 @@ async function unlockWith(eyes: Pick<Eyes, 'lossless'>, hands: Hands, options: U
     }
     if (!(await hands.isLocked())) return report;
     const where = last === 'other' ? 'the lock screen or an unknown screen' : last === 'dark' ? 'a dark screen' : last === 'usePasscode' ? 'the "Use Passcode" screen' : 'no screen';
-    throw new RemoteDeviceError(
+    throw new KeypadNotFound(
         `Could not unlock: ${passcode ? 'the passcode keypad was not found' : 'the phone stayed locked; if it has a passcode, save it on the device page'} `
         + `(last seen: ${where}; steps: ${report.steps.join(', ') || 'none'}). Nothing else was tapped`,
     );

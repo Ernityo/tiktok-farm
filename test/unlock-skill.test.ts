@@ -214,6 +214,30 @@ test('unlock, SE3 with a slow Touch ID screen: waits for it instead of pressing 
     assert.equal(p.state.locked, false);
 });
 
+test('unlock, SE3 ignoring Home presses for a whole round: locks, wakes again, and opens the keypad', async () => {
+    // Seen on the SE3 (iOS 27, 2026-12-04): "Press home to unlock" stays up while Home presses keep coming, and
+    // nothing happens; after a lock and a fresh wake the second Home press shows the keypad.
+    const screens = { dark: await fixture('se3-dark.png'), lock: await fixture('se3-lock.jpg'), keypad: await fixture('se3-keypad.jpg') };
+    let deaf = true;
+    const p = phone({
+        screens, start: 'dark',
+        on: (event, state) => {
+            if (event.type === 'home') state.screen = state.screen === 'dark' ? 'lock' : deaf ? 'lock' : 'keypad';
+            else if (state.screen === 'keypad' && state.taps === 6) state.locked = false;
+        },
+    });
+    const button = p.hands.button.bind(p.hands);
+    p.hands.button = async (name) => {
+        await button(name);
+        if (name === 'lock') { p.state.screen = 'dark'; deaf = false; }
+    };
+    const report = await unlock(p.eyes, p.hands, { passcode: '147258', screen: SE3, ...quiet });
+    assert.equal(p.state.locked, false);
+    assert.equal(report.steps.filter((step) => step === 'relock').length, 1);
+    assert.deepEqual(report.steps.slice(report.steps.indexOf('relock')), ['relock', 'home', 'home', 'passcode']);
+    assert.equal(p.touches.length, 6, 'only the six keys were touched');
+});
+
 test('unlock warns when the profile keypad is off, and still taps the keys it sees', async () => {
     const screens = { keypad: await fixture('se3-keypad.jpg') };
     const p = phone({ screens, start: 'keypad', on: (_event, state) => { if (state.taps === 4) state.locked = false; } });
@@ -268,7 +292,11 @@ test('unlock never taps when the keypad does not show: a notification lock scree
     const homeButton = phone({ screens: { lock: await fixture('se3-lock.jpg') }, start: 'lock', on: () => undefined });
     await assert.rejects(unlock(homeButton.eyes, homeButton.hands, { passcode: '123456', screen: SE3, ...quiet }), /keypad was not found/);
     assert.equal(homeButton.touches.length, 0);
-    assert.ok(homeButton.buttons.length <= 5 && homeButton.buttons.every((name) => name === 'home'));
+    // Two rounds of at most five Home presses, a side-button press between them.
+    const lockAt = homeButton.buttons.indexOf('lock');
+    assert.ok(lockAt > 0 && lockAt <= 5, `buttons: ${homeButton.buttons.join(', ')}`);
+    assert.equal(homeButton.buttons.filter((name) => name === 'lock').length, 1);
+    assert.ok(homeButton.buttons.length - 1 <= 10);
 });
 
 test('unlock enters the passcode once: a phone that stays locked ends in an error, with no second entry', async () => {
