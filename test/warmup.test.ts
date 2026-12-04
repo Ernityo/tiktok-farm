@@ -125,6 +125,19 @@ test('the TikTok plugin validates warm-up tasks', () => {
     ), Math.round(12 * 60_000 * 1.15) + 60_000);
 });
 
+test('a warm-up retry does not roll the skip chance again', async () => {
+    const plugin = createTikTokPlugin({ warmupEntrypoint: '/example/warmup.js' });
+    const task = plugin.tasks.find((item) => item.type === 'warmup')!;
+    const payload = { account: '@a', apps: ['tiktok'], durationMinutes: 8, personality: 'random', skipChance: 0.5 };
+    const envFor = async (attempt: number) => {
+        let env: Record<string, string> = {};
+        await task.execute({ attempt, device: { udid: 'u' }, runProcess: async (spec: { env: Record<string, string> }) => { env = spec.env; return { exitCode: 0 }; } } as never, payload as never);
+        return env;
+    };
+    assert.equal((await envFor(1)).WARMUP_SKIP_CHANCE, '0.5');
+    assert.equal((await envFor(2)).WARMUP_SKIP_CHANCE, undefined);
+});
+
 test('a random personality is mostly casual', () => {
     assert.deepEqual([0, 0.59, 0.6, 0.84, 0.85, 0.999].map((roll) => randomPersonality(() => roll)),
         ['casual', 'casual', 'engaged', 'engaged', 'skimmer', 'skimmer']);

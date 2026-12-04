@@ -167,7 +167,9 @@ function createWarmupTask(configuration: TikTokPluginConfiguration): TaskDefinit
                 WARMUP_MINUTES: String(payload.durationMinutes),
                 WARMUP_PERSONALITY: payload.personality,
                 ...(payload.durationMinutesMax ? { WARMUP_MINUTES_MAX: String(payload.durationMinutesMax) } : {}),
-                ...(payload.skipChance ? { WARMUP_SKIP_CHANCE: String(payload.skipChance) } : {}),
+                // Roll the skip chance on the first attempt only: a retry after a failure must run, or a
+                // failed run would end "succeeded" as a skip.
+                ...(payload.skipChance && context.attempt <= 1 ? { WARMUP_SKIP_CHANCE: String(payload.skipChance) } : {}),
                 ...(payload.language ? { WARMUP_LANGUAGE: payload.language } : {}),
             },
         }),
