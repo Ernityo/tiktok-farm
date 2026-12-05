@@ -71,7 +71,7 @@ test('follows are only kept on full watches and shown while some are left', () =
 });
 
 test('the search query is a niche keyword, else a short description', () => {
-    assert.equal(searchQuery(niche, () => 0), 'aidrama');
+    assert.equal(searchQuery(niche, [], () => 0), 'aidrama');
     assert.equal(searchQuery({ ...niche, keywords: [] }), 'animated AI dramas');
     assert.equal(searchQuery({ ...niche, keywords: [], description: 'x'.repeat(60) }), undefined);
 });

@@ -96,6 +96,48 @@ export function engagementAllowance(judgedIncludingThis: number, chance: number)
     return Math.max(1, Math.round(chance * judgedIncludingThis));
 }
 
+/**
+ * Search results that match the niche (the warm-up's daily search): engagement
+ * is pushed up there to teach the feed the niche. Watched to the end (rewatched
+ * now and then), likes and saves at `rateFactor` times the personality's rate
+ * (the session's budget grows the same), and up to `maxFollows` of the
+ * session's follows taken by their creators. Off-niche results are left as
+ * the model planned them.
+ */
+export const SEARCH_BOOST = {
+    /** onNiche from here counts as a match. */
+    minOnNiche: 0.6,
+    rateFactor: 2,
+    /** A `full` match watched twice (its progress bar loops once more). */
+    rewatchChance: 0.25,
+    /** A match's creator followed (while the session still has follows and the search hasn't used maxFollows). */
+    followChance: 0.5,
+    maxFollows: 2,
+} as const;
+
+/** Whether a search result's plan gets the boost: an on-niche match. */
+export function isSearchMatch(plan: Pick<AgentPlan, 'onNiche'>): boolean {
+    return plan.onNiche >= SEARCH_BOOST.minOnNiche;
+}
+
+/**
+ * The plan for a search result: an on-niche match is watched in full, and
+ * gets a like, a save or a follow the model left out at the boosted rate.
+ * Anything else is returned as is. Whether the follow can happen (follows
+ * left) and the like/save budget are the session's.
+ */
+export function boostSearchPlan(plan: AgentPlan, personality: Personality, random: () => number = Math.random): AgentPlan {
+    if (!isSearchMatch(plan)) return plan;
+    const profile = PROFILES[personality];
+    const boosted: AgentPlan = { ...plan, watch: 'full' };
+    if ((plan.likeAtMs === undefined || plan.likeAtMs === null) && random() < profile.likeChance * SEARCH_BOOST.rateFactor) {
+        boosted.likeAtMs = between(2000, 7000, random);
+    }
+    if (!plan.save && random() < profile.saveChance * SEARCH_BOOST.rateFactor) boosted.save = true;
+    if (!plan.follow && random() < SEARCH_BOOST.followChance) boosted.follow = true;
+    return boosted;
+}
+
 /** The model is repetitive; the code drops a planned like/save this often. */
 export const ENGAGEMENT_DROP_CHANCE = 0.1;
 
@@ -120,14 +162,15 @@ function jitter(value: number, random: () => number): number {
  *
  * `keepPlanned` (Farm Bench's scripted runs, `BenchSessionOptions.exactPlan`):
  * every planned like, save and comment is kept: no random drops and no rate
- * limits. The timings still vary.
+ * limits. The timings still vary. `rateFactor` multiplies the personality's
+ * like/save rate for the budget (search matches, SEARCH_BOOST).
  */
 export function timePlan(
     plan: AgentPlan,
     personality: Personality = 'casual',
     soFar: EngagementSoFar = { judged: 0, likes: 0, saves: 0 },
     random: () => number = Math.random,
-    options: { keepPlanned?: boolean } = {},
+    options: { keepPlanned?: boolean; rateFactor?: number } = {},
 ): TimedPlan {
     const keep = options.keepPlanned === true;
     const [min, max] = WATCH_RANGES[personality][plan.watch];
@@ -137,14 +180,15 @@ export function timePlan(
     // The agent picks which videos deserve a like/save; the personality caps
     // how many, so a session reads as skimmer/casual/engaged.
     const profile = PROFILES[personality];
+    const factor = options.rateFactor ?? 1;
     const judged = soFar.judged + 1;
     let likeAtMs: number | undefined;
     if (plan.likeAtMs !== undefined && plan.likeAtMs !== null
-        && (keep || (random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.likes, judged, profile.likeChance)))) {
+        && (keep || (random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.likes, judged, profile.likeChance * factor)))) {
         likeAtMs = jitter(Math.max(0, plan.likeAtMs), random);
     }
     let saveAtMs: number | undefined;
-    if (plan.save && (keep || (random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.saves, judged, profile.saveChance)))) {
+    if (plan.save && (keep || (random() >= ENGAGEMENT_DROP_CHANCE && withinBudget(soFar.saves, judged, profile.saveChance * factor)))) {
         // Saving usually happens once the viewer has decided they like it.
         const after = (likeAtMs ?? 0) + MIN_ACTION_GAP_MS;
         saveAtMs = Math.max(after, between(Math.round(watchMs * 0.4), Math.round(watchMs * 0.8), random));

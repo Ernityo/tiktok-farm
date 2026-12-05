@@ -44,6 +44,8 @@ export interface DeviceCoordinates {
         profileBack: Point;
         /** The "<" of the player opened from a profile's video grid (same caution as profileBack). */
         playerBack: Point;
+        /** The magnifier at the top right of For You: opens search (src/tiktok/search.ts). */
+        search: Point;
         swipe: {
             x: number;
             startY: number;
@@ -112,6 +114,7 @@ export const DEVICE_COORDINATES = {
             // Not measured on an iPhone 8: the SE (2nd/3rd gen) values, same 375×667 layout and 20 pt status bar.
             profileBack: { x: 29, y: 42 },
             playerBack: { x: 22, y: 42 },
+            search: { x: 347, y: 42 },
             swipe: { x: 187, startY: 550, adStartY: 420, endY: 150, durationMs: 450 },
         },
     },
@@ -171,6 +174,7 @@ export const DEVICE_COORDINATES = {
             save: { x: 344, y: 444 },
             profileBack: { x: 29, y: 42 },
             playerBack: { x: 22, y: 42 },
+            search: { x: 347, y: 42 },
             swipe: { x: 187, startY: 470, adStartY: 390, endY: 120, durationMs: 350 },
         },
     },
@@ -213,6 +217,8 @@ export const DEVICE_COORDINATES = {
             save: { x: 383, y: 603 },
             profileBack: { x: 29, y: 70 },
             playerBack: { x: 22, y: 70 },
+            // Not measured: the SE's spot moved by the XR's wider screen and 28 pt lower status bar.
+            search: { x: 386, y: 70 },
             swipe: { x: 207, startY: 740, adStartY: 560, endY: 200, durationMs: 450 },
         },
         // Measured on an iPhone XR, Facebook iOS app in French (2026-11).

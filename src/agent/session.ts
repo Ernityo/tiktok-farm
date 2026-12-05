@@ -16,7 +16,8 @@ import { adFromWords, readCaptionWords } from '../tiktok/ad-detection.js';
 import { AppStuckError, commentAllowance, commentChance, commentOpen, commentWarmupMs } from './comment.js';
 import type { AgentApp, ScrollGoal } from './model.js';
 import {
-    captionText, engagementAllowance, frameAutoSkip, finalLingerMs, FULL_WATCH_CAP_MS, MIN_ACTION_GAP_MS, reactionPoints, sameCaption, sessionLengthMs, SHOP_POST, swipeRecord, timePlan,
+    boostSearchPlan, captionText, engagementAllowance, frameAutoSkip, finalLingerMs, FULL_WATCH_CAP_MS, isSearchMatch, MIN_ACTION_GAP_MS, reactionPoints, sameCaption, SEARCH_BOOST,
+    sessionLengthMs, SHOP_POST, swipeRecord, timePlan,
     type AgentPlan, type ProgressReaction, type SwipeRecord,
 } from './plan.js';
 import { PROFILES, type Personality } from '../tiktok/doomscroll-profile.js';
@@ -445,7 +446,8 @@ export interface SessionSummary {
     feedVideos: number;
     feedOnNicheShare: number;
     /** The search detour, when one was planned. */
-    search?: { query: string; videos: number; onNiche: number; error?: string };
+    /** likes/saves/follows: done on search results. */
+    search?: { query: string; videos: number; onNiche: number; likes: number; saves: number; follows: number; error?: string };
     goal: ScrollGoal;
     /** Share of judged videos liked / saved. */
     likeRate: number;
@@ -807,6 +809,8 @@ export class AgentSession {
     private searchState: 'pending' | 'in' | 'done' | undefined;
     private searchVideos = 0;
     private searchOnNiche = 0;
+    /** Likes, saves and follows done on search results (SEARCH_BOOST). */
+    private searchEngagement = { likes: 0, saves: 0, follows: 0 };
     private searchError: string | undefined;
     /** Videos judged when the last comment was left. */
     private lastCommentAt: number | undefined;
@@ -1046,9 +1050,10 @@ export class AgentSession {
     private engagementFor(judgedIncludingThis: number): Observation['engagement'] {
         const profile = PROFILES[this.personality];
         const followsAllowed = this.followsAllowed();
+        const factor = this.place === 'search' ? SEARCH_BOOST.rateFactor : 1;
         return {
-            likes: this.likes, likesAllowed: engagementAllowance(judgedIncludingThis, profile.likeChance),
-            saves: this.saves, savesAllowed: this.adapter.canSave ? engagementAllowance(judgedIncludingThis, profile.saveChance) : 0,
+            likes: this.likes, likesAllowed: engagementAllowance(judgedIncludingThis, profile.likeChance * factor),
+            saves: this.saves, savesAllowed: this.adapter.canSave ? engagementAllowance(judgedIncludingThis, profile.saveChance * factor) : 0,
             ...(followsAllowed > 0 ? { follows: this.follows, followsAllowed } : {}),
             ...(this.canComment()
                 // The model only sees a comments line while one may be left now.
@@ -1164,9 +1169,16 @@ export class AgentSession {
             const decidedAt = Date.now();
             const canSave = this.adapter.canSave;
             const exact = this.extras.exactPlan === true;
+            // A search result matching the niche: pushed up (SEARCH_BOOST). Its follows aren't paced
+            // over the session like the feed's, only capped (the session's follows, maxFollows in search).
+            const boost = video.place === 'search' && !exact && !video.isAd && isSearchMatch(plan);
+            if (boost) plan = boostSearchPlan(plan, this.personality);
+            const followOpen = boost
+                ? this.follows < (this.extras.follows ?? 0) && this.searchEngagement.follows < SEARCH_BOOST.maxFollows && Boolean(this.adapter.follow)
+                : this.follows < this.followsAllowed();
             const supported = {
                 ...plan, ...(canSave ? {} : { save: false }), ...(this.canComment() && (exact || this.commentsWarm()) ? {} : { comment: null }),
-                ...(plan.follow && plan.watch === 'full' && this.follows < this.followsAllowed() ? {} : { follow: false }),
+                ...(plan.follow && plan.watch === 'full' && followOpen ? {} : { follow: false }),
                 // Possibly the wrong account until it has been checked.
                 ...(this.accountCheckAfter !== undefined ? { likeAtMs: null, save: false, comment: null, follow: false } : {}),
             };
@@ -1174,7 +1186,7 @@ export class AgentSession {
                 judged: this.decisionMs.length, likes: this.likes, saves: this.saves, comments: this.comments,
                 ...(this.lastCommentAt !== undefined ? { lastCommentAt: this.lastCommentAt } : {}),
                 ...(this.extras.maxComments !== undefined ? { maxComments: this.extras.maxComments } : {}),
-            }, Math.random, { keepPlanned: exact });
+            }, Math.random, { keepPlanned: exact, ...(video.place === 'search' ? { rateFactor: SEARCH_BOOST.rateFactor } : {}) });
             this.decisionMs.push(decidedAt - video.observedAt);
             if (logExtra.auto === undefined) this.timeToDecisionMs.push(decidedAt - video.arrivedAt);
             const actionSpans: NonNullable<VideoSpans['actions']> = [];
@@ -1241,6 +1253,7 @@ export class AgentSession {
                 watched = { by: 'commented' };
             } else if (byProgress) {
                 const outcome = await this.watchToEnd(shownAt, video.reelId, observer.progress, {
+                    loops: boost && Math.random() < SEARCH_BOOST.rewatchChance ? 2 : 1,
                     points,
                     notBefore: decidedAt + REACTION_MIN_DELAY_MS,
                     readyAt: () => lastActionAt + MIN_ACTION_GAP_MS,
@@ -1427,10 +1440,13 @@ export class AgentSession {
         const modes = this.adapter.followModes ?? ['plus', 'profile'];
         // The plan names the way only on Farm Bench (the scripted decider); otherwise it's a draw.
         const preferred: FollowHow = asked ?? (Math.random() < PROFILE_FOLLOW_CHANCE ? 'profile' : 'plus');
-        const how: FollowHow = modes.includes(preferred) ? preferred : modes[0]!;
+        // In search results the profile's way back ends on the search player, not the main feed it checks for.
+        const usable = this.place === 'search' && modes.includes('plus') ? ['plus' as const] : modes;
+        const how: FollowHow = usable.includes(preferred) ? preferred : usable[0]!;
         try {
             const { verified, profileVideos, durationMs } = await this.adapter.follow!(this.context, how);
             this.follows += 1;
+            if (this.place === 'search') this.searchEngagement.follows += 1;
             console.log(`[agent] followed (${how}${profileVideos ? `, watched ${profileVideos} of their videos` : ''})${verified ? '' : ' (not confirmed)'} in ${(durationMs / 1000).toFixed(1)} s`);
             return { how, verified, ...(profileVideos ? { profileVideos } : {}), ms: durationMs };
         } catch (error) {
@@ -1494,6 +1510,8 @@ export class AgentSession {
         reelId: string | undefined,
         onReading: (reading: { progress?: number; liked?: boolean }) => void,
         reactions: {
+            /** Times through the video before the swipe (2: watched again; still within the cap). */
+            loops?: number;
             points: ProgressReaction[];
             /** No reaction before this (Date.now() time), however far the video is. */
             notBefore: number;
@@ -1503,7 +1521,8 @@ export class AgentSession {
         },
     ): Promise<WatchOutcome | { by: 'no-bar' }> {
         const capEnd = shownAt + FULL_WATCH_CAP_MS[this.personality];
-        const tracker = new ReelWatchTracker();
+        let tracker = new ReelWatchTracker();
+        let loopsLeft = reactions.loops ?? 1;
         const pending = [...reactions.points].sort((a, b) => a.atProgress - b.atProgress);
         let lastProgress: number | undefined;
         let misses = 0;
@@ -1531,6 +1550,13 @@ export class AgentSession {
                 const state = tracker.add({ atMs: Date.now(), progress: reading.progress });
                 if (state.kind === 'completed' || reading.progress >= 0.98) {
                     await finishReactions();
+                    if (--loopsLeft > 0) {
+                        // Watched again from the start: a fresh tracker for the next pass.
+                        console.log('[agent] watching it again');
+                        tracker = new ReelWatchTracker();
+                        await sleep(Math.min(1500, capEnd - Date.now()));
+                        continue;
+                    }
                     // Swipe a moment after the loop starts, like a person would.
                     await sleep(Math.min(300 + Math.random() * 1200, capEnd - Date.now()));
                     const videoMs = state.kind === 'completed' ? state.durationMs : undefined;
@@ -1587,6 +1613,7 @@ export class AgentSession {
         observer.tap({ kind, atMs, target: button, point, result: 'tapped' });
         if (kind === 'like') this.likes += 1;
         else this.saves += 1;
+        if (this.place === 'search') this.searchEngagement[kind === 'like' ? 'likes' : 'saves'] += 1;
         return true;
     }
 
@@ -1646,7 +1673,7 @@ export class AgentSession {
             ...(this.extras.search
                 ? {
                     search: {
-                        query: this.extras.search.query, videos: this.searchVideos, onNiche: this.searchOnNiche,
+                        query: this.extras.search.query, videos: this.searchVideos, onNiche: this.searchOnNiche, ...this.searchEngagement,
                         ...(this.searchError ? { error: this.searchError } : this.searchState === 'pending' ? { error: 'session ended first' } : {}),
                     },
                 }

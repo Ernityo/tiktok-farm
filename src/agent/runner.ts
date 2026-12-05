@@ -3,7 +3,7 @@
 // posts and non-Reel cards are skipped in code; every other video is judged
 // by the model in one stateless call.
 //
-//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--mode normal|warmup1|warmup2] [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--force-preflight]
+//   npm run agent:scroll -- [--app tiktok|facebook|instagram] --account @handle --minutes 10 [--mode normal|warmup1|warmup2] [--personality casual] [--language French] [--udid ...] [--niche "..."] [--swipe-style right-thumb|left-thumb|left-index|right-index|fixed] [--force-preflight] [--search "query"|auto [--search-after 20] [--search-videos 3]]
 //
 // Before the app opens, the preflight (src/agent/preflight.ts) checks the phone, the
 // model and a Farm Bench run, and stops with the reasons when something is off. A pass
@@ -17,8 +17,12 @@
 // Likes, saves and watch lengths come from --personality and from how well each
 // video matches. The warm-up modes watch like the person behind a fresh account:
 // off-niche videos the persona would enjoy are watched instead of skipped, and
-// long skip streaks are broken. The search detour is the warm-up task's only
-// (npm run agent:warmup).
+// long skip streaks are broken. The search detour belongs to the warm-up task
+// (npm run agent:warmup); --search runs one here to try it (TikTok only; `auto`
+// picks the query like the warm-up does: a niche keyword, often varied, not one
+// of the account's last searches): it
+// searches the query after --search-after seconds (once the account check is
+// done), watches --search-videos results, then goes back to the main feed.
 //
 // TikTok: after the first video or two the session checks the account on the
 // Profile tab and switches to --account if the phone is on another one.
@@ -38,8 +42,12 @@ import { AGENT_APPS, DEFAULT_AGENT_MODEL, OpenRouterDecider, systemPrompt, type 
 import type { Personality } from '../tiktok/doomscroll-profile.js';
 import { SWIPE_STYLES, type SwipeStyle } from '../devices/swipe-profiles.js';
 import { AGENT_ADAPTERS } from './adapters.js';
+import { loadRegisteredDevices } from '../devices/registry.js';
+import { nicheForAccount } from '../tiktok/niche.js';
+import { searchQuery } from '../tiktok/search-query.js';
+import { recentSearchQueries } from '../tiktok/warmup-history.js';
 import { runSession } from './loop.js';
-import { AgentSession } from './session.js';
+import { AgentSession, resolveDevice } from './session.js';
 import { followsFor, parseScrollMode, REAL_PERSON_SKIP_STREAK, SCROLL_MODES } from './scroll-modes.js';
 
 const PERSONALITIES: readonly Personality[] = ['skimmer', 'casual', 'engaged'];
@@ -56,6 +64,9 @@ const { values } = parseArgs({
         'swipe-style': { type: 'string' },
         mode: { type: 'string', default: 'normal' },
         'force-preflight': { type: 'boolean', default: false },
+        search: { type: 'string' },
+        'search-after': { type: 'string', default: '20' },
+        'search-videos': { type: 'string', default: '3' },
     },
 });
 const swipeStyle = values['swipe-style'] as SwipeStyle | undefined;
@@ -73,6 +84,24 @@ if (!PERSONALITIES.includes(personality)) throw new Error(`--personality must be
 const mode = parseScrollMode(values.mode);
 const spec = SCROLL_MODES[mode];
 const follows = AGENT_ADAPTERS[app].follow ? followsFor(mode) : 0;
+const searchAfter = Number.parseInt(values['search-after'], 10);
+const searchVideos = Number.parseInt(values['search-videos'], 10);
+if (values.search !== undefined) {
+    if (!AGENT_ADAPTERS[app].openSearch) throw new Error(`--search is not supported on ${app}`);
+    if (!values.search.trim()) throw new Error('--search needs a query');
+    if (!Number.isInteger(searchAfter) || searchAfter < 0) throw new Error('--search-after must be whole seconds');
+    if (!Number.isInteger(searchVideos) || searchVideos < 1 || searchVideos > 20) throw new Error('--search-videos must be 1-20');
+}
+let query = values.search?.trim();
+if (query === 'auto') {
+    if (!values.account) throw new Error('--search auto needs --account (the niche and the past searches are its own)');
+    const device = resolveDevice(await loadRegisteredDevices(), values.udid);
+    const niche = values.niche ? { description: values.niche, keywords: [], avoid: [] } : nicheForAccount(device, values.account);
+    const recent = await recentSearchQueries(device.udid, values.account);
+    query = niche ? searchQuery(niche, recent) : undefined;
+    if (!query) throw new Error(`no search query to make from ${values.account}'s niche (no keywords, long description)`);
+    console.log(`[scroll] search query: ${JSON.stringify(query)}${recent.length ? ` (recent: ${recent.map((entry) => JSON.stringify(entry)).join(', ')})` : ''}`);
+}
 const apiKey = process.env.OPENROUTER_API_KEY;
 if (!apiKey) throw new Error('Set OPENROUTER_API_KEY in .env');
 const model = process.env.AGENT_MODEL || DEFAULT_AGENT_MODEL;
@@ -89,6 +118,7 @@ const startOptions = {
     // TikTok comments only when asked (its adapter's commentsOptIn): every mode asks.
     comments: true,
     maxComments: spec.maxComments,
+    ...(query ? { search: { query, afterMs: searchAfter * 1000, videos: searchVideos } } : {}),
     meta: { mode },
     preflight: values['force-preflight'] ? 'force' as const : 'auto' as const,
 };

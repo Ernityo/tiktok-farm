@@ -34,6 +34,7 @@ import { followsFor, modeForPhase, REAL_PERSON_SKIP_STREAK, SCROLL_MODES, type S
 import { describePause, loadPauses, pauseFor } from './verification.js';
 import type { Personality } from '../tiktok/doomscroll-profile.js';
 import { nicheForAccount, normalizeHandle, type Niche } from '../tiktok/niche.js';
+import { searchQuery } from '../tiktok/search-query.js';
 import { searchedOn, warmupRuns } from '../tiktok/warmup-history.js';
 import {
     localDate, WARMUP_PLAN, warmupApps, warmupDay, warmupForAccount, warmupPhase, type WarmupPhase, type WarmupState,
@@ -51,8 +52,8 @@ export function randomPersonality(random: () => number = Math.random): Personali
     }
     return 'casual';
 }
-/** A search query longer than this is too long to type; a niche description is only used when shorter. */
-const MAX_QUERY_CHARS = 40;
+/** Searches whose words the next query avoids. */
+const RECENT_QUERIES = 4;
 
 const between = (min: number, max: number) => Math.round(min + Math.random() * (max - min));
 const formatLength = (ms: number) => `${Math.floor(ms / 60_000)} min ${String(Math.round(ms / 1000) % 60).padStart(2, '0')} s`;
@@ -69,12 +70,8 @@ export interface WarmupSessionPlan {
     noSearchReason?: string;
 }
 
-/** A search query from the niche: one of its keywords, else a short description. */
-export function searchQuery(niche: Niche, random: () => number = Math.random): string | undefined {
-    const keywords = niche.keywords.map((keyword) => keyword.replace(/^#/, '').trim()).filter(Boolean);
-    if (keywords.length) return keywords[Math.floor(random() * keywords.length)];
-    return niche.description.length <= MAX_QUERY_CHARS ? niche.description : undefined;
-}
+// The query: a keyword, often varied, not one searched lately (src/tiktok/search-query.ts).
+export { searchQuery } from '../tiktok/search-query.js';
 
 export async function planWarmupSession(
     device: RegisteredDevice, account: string, state: WarmupState | undefined, niche: Niche, options: { phase?: WarmupPhase; now?: Date } = {},
@@ -94,8 +91,10 @@ export async function planWarmupSession(
     const base = { day, phase, mode, goal: spec.goal, follows: followsFor(mode), maxComments: spec.maxComments };
     if (phase !== 'niche') return base;
 
-    if (searchedOn(await warmupRuns(device.udid, account, state), localDate(now, state.timezone))) return { ...base, noSearchReason: 'already searched today' };
-    const query = searchQuery(niche);
+    const runs = await warmupRuns(device.udid, account, state);
+    if (searchedOn(runs, localDate(now, state.timezone))) return { ...base, noSearchReason: 'already searched today' };
+    // Not the words of the last few searches again.
+    const query = searchQuery(niche, runs.flatMap((run) => (run.search ? [run.search.query] : [])).slice(-RECENT_QUERIES));
     if (!query) return { ...base, noSearchReason: 'the niche has no keywords to search' };
     return {
         ...base,

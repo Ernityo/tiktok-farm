@@ -72,3 +72,24 @@ export function dailyFeedShare(runs: readonly WarmupRun[], phase = 'niche'): Arr
     }
     return [...byDate].map(([date, { videos, onNiche }]) => ({ date, videos, share: Math.round((onNiche / videos) * 100) / 100 }));
 }
+
+/**
+ * The account's latest search queries on this phone (any session, warm-up or
+ * not), newest last, from the run folders' summaries.
+ */
+export async function recentSearchQueries(udid: string, account: string, limit = 4, runs = RUNS_DIRECTORY): Promise<string[]> {
+    const suffix = `-tiktok-${account.replace(/^@/, '')}`;
+    const entries = (await readdir(runs).catch(() => [] as string[])).filter((entry) => entry.endsWith(suffix)).sort();
+    const queries: string[] = [];
+    for (const entry of entries) {
+        try {
+            const session = JSON.parse(await readFile(path.join(runs, entry, 'session.json'), 'utf8')) as { udid?: string };
+            if (session.udid !== udid) continue;
+            const summary = JSON.parse(await readFile(path.join(runs, entry, 'summary.json'), 'utf8')) as { search?: { query?: string } };
+            if (summary.search?.query) queries.push(summary.search.query);
+        } catch {
+            // No summary (running or crashed).
+        }
+    }
+    return queries.slice(-limit);
+}

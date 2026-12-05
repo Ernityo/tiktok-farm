@@ -3,7 +3,8 @@
 // are read from screenshots, and ads get a second, stricter OCR pass.
 // Comments go through the shared comment flow (src/tiktok/comment.ts), only
 // when the session turns them on (`commentsOptIn`): the TikTok sheet is not
-// confirmed on a screenshot yet.
+// confirmed on a screenshot yet. Search (the warm-up's daily niche search) is
+// src/tiktok/search.ts.
 
 import { AppStuckError } from '../agent/comment.js';
 import { leaveComment } from '../agent/comment-flow.js';
@@ -16,6 +17,7 @@ import { TIKTOK_COMMENT_SHEET } from './comment.js';
 import { detectEngagementControls } from './engagement-controls.js';
 import { followFromProfile } from './creator-profile.js';
 import { detectFollowPlus } from './follow-button.js';
+import { leaveTikTokSearch, openTikTokSearch } from './search.js';
 import { normalizeHandle } from './niche.js';
 import { registeredAccounts, TIKTOK_PLUGIN_ID } from './runtime-settings.js';
 import { readTikTokProgress } from './video-progress.js';
@@ -92,6 +94,16 @@ export const tiktokAdapter: AgentAppAdapter = {
         }
         const still = await detectFollowPlus(after.screenshot, context.scale, after.controls.like);
         return { verified: !still, durationMs: Date.now() - started };
+    },
+
+    // For You → search → Videos tab → a result in the player; back with "<" until For You.
+    async openSearch(context, query) {
+        const { durationMs } = await openTikTokSearch(context, query, { railVisible: async () => (await railNow(context)).controls !== undefined });
+        console.log(`[search] on a result for ${JSON.stringify(query)} after ${(durationMs / 1000).toFixed(1)} s`);
+    },
+    async leaveSearch(context) {
+        const { backTaps } = await leaveTikTokSearch(context, { railVisible: async () => (await railNow(context)).controls !== undefined });
+        console.log(`[search] back on For You (${backTaps} back taps)`);
     },
 
     async strictAd(screenshot) {
