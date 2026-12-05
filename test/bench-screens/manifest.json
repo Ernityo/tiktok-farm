@@ -76,7 +76,16 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {},
+      "controls": {
+        "textBox": {
+          "box": [
+            22,
+            559.5,
+            103,
+            19
+          ]
+        }
+      },
       "expect": {
         "keyboard": "iphone828-fr-azerty-light/lower"
       },
@@ -129,7 +138,16 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {},
+      "controls": {
+        "textBox": {
+          "box": [
+            22,
+            559.5,
+            103,
+            19
+          ]
+        }
+      },
       "expect": {
         "keyboard": "iphone828-fr-azerty-light/numbers"
       },
@@ -151,7 +169,16 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {},
+      "controls": {
+        "textBox": {
+          "box": [
+            22,
+            559.5,
+            103,
+            19
+          ]
+        }
+      },
       "expect": {
         "keyboard": "iphone828-fr-azerty-light/symbols"
       },
@@ -791,7 +818,16 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {},
+      "controls": {
+        "textBox": {
+          "box": [
+            78,
+            562.5,
+            178.5,
+            15.5
+          ]
+        }
+      },
       "expect": {
         "keyboard": "iphone828-fr-azerty-dark-at-hash/lower"
       },
@@ -844,7 +880,16 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {},
+      "controls": {
+        "textBox": {
+          "box": [
+            78,
+            562.5,
+            178.5,
+            15.5
+          ]
+        }
+      },
       "expect": {
         "keyboard": "iphone828-fr-azerty-dark-at-hash/symbols"
       },
@@ -3176,10 +3221,10 @@
         },
         "profile": {
           "box": [
-            21,
-            702,
-            60,
-            22
+            10.5,
+            681,
+            112,
+            14.5
           ]
         }
       },
@@ -3642,7 +3687,16 @@
         "width": 828,
         "height": 1792
       },
-      "controls": {},
+      "controls": {
+        "textBox": {
+          "box": [
+            70.5,
+            502.5,
+            178.5,
+            14.5
+          ]
+        }
+      },
       "expect": {
         "keyboard": "iphone828-fr-azerty-light-nobar/upper"
       },
@@ -3972,6 +4026,14 @@
             222,
             28,
             28
+          ]
+        },
+        "textBox": {
+          "box": [
+            71,
+            635,
+            110,
+            13
           ]
         }
       },

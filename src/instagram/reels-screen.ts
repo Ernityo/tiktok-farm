@@ -19,7 +19,7 @@ import sharp from 'sharp';
 
 import { recordPixel, recordTemplate, round } from '../agent/evidence.js';
 import { bestMatch, edges, loadTemplate, toGray } from '../agent/icon-match.js';
-import { recognizeWords, type OcrWord } from '../tiktok/ocr.js';
+import { recognizeWordsFor, type OcrWord } from '../tiktok/ocr.js';
 
 export type ReelScreenKind =
     /** A normal Reel with the like/comment/share column. */
@@ -278,10 +278,14 @@ async function whiteText(pixels: Pixels, top: number, height: number): Promise<B
 async function readCaption(pixels: Pixels): Promise<{ sponsored: boolean; account?: string }> {
     const top = Math.round(pixels.height * CAPTION_BAND.top);
     const height = Math.round(pixels.height * CAPTION_BAND.height);
-    const words = (await recognizeWords(await whiteText(pixels, top, height), 30, {
+    const read = (words: OcrWord[]) => captionFromWords(words.map((word) => ({ ...word, y: word.y + top })), pixels.width);
+    const { words } = await recognizeWordsFor(await whiteText(pixels, top, height), (words) => {
+        const caption = read(words);
+        return caption.account || caption.sponsored ? caption : undefined;
+    }, 30, {
         pass: 'instagram-caption-band', region: { x: 0, y: top, width: pixels.width, height }, preprocess: 'white text: min(R,G,B) > 200 as black on white',
-    })).map((word) => ({ ...word, y: word.y + top }));
-    return captionFromWords(words, pixels.width);
+    });
+    return read(words);
 }
 
 export async function decodePixels(screenshot: Buffer): Promise<Pixels> {

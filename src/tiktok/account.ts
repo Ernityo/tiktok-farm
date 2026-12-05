@@ -16,7 +16,7 @@ import sharp from 'sharp';
 import type { AccountCheck, AppContext } from '../agent/session.js';
 import { tapCoordinate } from './actions.js';
 import { profileHeaderFromWords, readProfileHeaderWords } from './creator-profile.js';
-import { findHandleMatch, pointFromWord, recognizeWords, type OcrWord } from './ocr.js';
+import { findHandleMatch, pointFromWord, recognizeWordsFor, type OcrWord } from './ocr.js';
 
 export interface Point { x: number; y: number }
 
@@ -178,7 +178,7 @@ export async function ensureTikTokAccount(context: AppContext, target: string): 
             if (!button) throw new Error('Could not find TikTok\'s "Changer de compte" button on the Profile tab');
             await tapCoordinate(context.touch, button.x, button.y, `Account switcher (attempt ${attempt})`, { radius: 3 });
             await sleep(1500);
-            words = await recognizeWords(await context.screenshot());
+            ({ words } = await recognizeWordsFor(await context.screenshot(), (seen) => switcherRow(seen, target, heightPx)));
             opened = switcherOpen(words, heightPx) || switcherRow(words, target, heightPx) !== undefined;
             if (!opened) current = (await readProfile(context, 3000)) ?? current;
         }

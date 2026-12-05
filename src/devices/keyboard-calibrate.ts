@@ -57,9 +57,10 @@ if (!values.row?.length) {
         const labels: string[] = [];
         for (const rect of row) {
             const crop = sharp(screenshot).extract({ left: rect.x, top: rect.y, width: rect.width, height: rect.height }).greyscale().resize({ width: rect.width * 3 });
+            // Tesseract: one key is one character, which Vision often doesn't return.
             const [dark, light] = await Promise.all([
-                recognizeWords(await crop.clone().withMetadata({ density: 300 }).png().toBuffer(), 0),
-                recognizeWords(await crop.clone().negate({ alpha: false }).withMetadata({ density: 300 }).png().toBuffer(), 0),
+                recognizeWords(await crop.clone().withMetadata({ density: 300 }).png().toBuffer(), 0, 'tesseract'),
+                recognizeWords(await crop.clone().negate({ alpha: false }).withMetadata({ density: 300 }).png().toBuffer(), 0, 'tesseract'),
             ]);
             const best = [...dark, ...light].sort((a, b) => b.confidence - a.confidence)[0];
             labels.push(best?.text.trim() || '?');

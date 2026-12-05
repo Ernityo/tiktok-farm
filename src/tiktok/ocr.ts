@@ -1,5 +1,5 @@
 import { recordOcr, recording, type PixelRect } from '../agent/evidence.js';
-import { MIN_CONFIDENCE, parseTsv, recognizeTsv, type OcrWord } from '../devices/skills/ocr.js';
+import { MIN_CONFIDENCE, recognizeAll, type OcrEngine, type OcrWord } from '../devices/skills/ocr.js';
 
 // The OCR itself is src/devices/skills/ocr.ts (it is not about TikTok). Here:
 // the dataset evidence around a pass, and the handle matching. OcrWord is
@@ -18,17 +18,36 @@ export interface OcrPassInfo {
  * `minConfidence` lower than the default only when the words are then matched against a known list.
  * With `pass`, every word (down to confidence 0) is also recorded in the frame's evidence, if one is being collected.
  */
-export async function recognizeWords(image: Buffer, minConfidence = MIN_CONFIDENCE, pass?: OcrPassInfo): Promise<OcrWord[]> {
+export async function recognizeWords(image: Buffer, minConfidence = MIN_CONFIDENCE, pass?: OcrPassInfo, only?: OcrEngine): Promise<OcrWord[]> {
     const started = Date.now();
-    const tsv = await recognizeTsv(image);
-    if (!pass || !recording()) return parseTsv(tsv, minConfidence);
-    const all = parseTsv(tsv, 0);
+    const { engine, words: all } = await recognizeAll(image, only);
+    if (!pass || !recording()) return all.filter((word) => word.confidence >= minConfidence);
     const { x, y } = pass.region;
     recordOcr({
-        ...pass, minConfidence, ms: Date.now() - started,
+        ...pass, engine, minConfidence, ms: Date.now() - started,
         words: all.map((word) => ({ text: word.text, box: [word.x + x, word.y + y, word.width, word.height], confidence: word.confidence })),
     });
     return all.filter((word) => word.confidence >= minConfidence);
+}
+
+/**
+ * For a check that looks for one thing (a button's word, a handle): Vision's
+ * words, and when `find` finds nothing in them, Tesseract's (they still catch
+ * some short words Vision drops, like "Suivre" over a busy video). The words
+ * are those of the engine that found it, else Vision's.
+ */
+export async function recognizeWordsFor<T>(
+    image: Buffer,
+    find: (words: OcrWord[]) => T | undefined,
+    minConfidence = MIN_CONFIDENCE,
+    pass?: OcrPassInfo,
+): Promise<{ words: OcrWord[]; found: T | undefined }> {
+    const words = await recognizeWords(image, minConfidence, pass);
+    const found = find(words);
+    if (found !== undefined) return { words, found };
+    const fallback = await recognizeWords(image, minConfidence, pass, 'tesseract');
+    const again = find(fallback);
+    return again !== undefined ? { words: fallback, found: again } : { words, found: undefined };
 }
 
 function normalizeHandle(handle: string): string {

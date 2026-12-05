@@ -23,7 +23,7 @@ import sharp from 'sharp';
 import { AppStuckError } from '../agent/comment.js';
 import type { AppContext } from '../agent/session.js';
 import { tapCoordinate } from './actions.js';
-import { recognizeWords, type OcrWord } from './ocr.js';
+import { recognizeWords, recognizeWordsFor, type OcrWord } from './ocr.js';
 
 export interface Point { x: number; y: number }
 
@@ -110,7 +110,7 @@ export async function findCreatorName(screenshot: Buffer, scale: number): Promis
     const top = Math.max(0, height - Math.round(NAME_REGION.topFromBottomPt * scale));
     const regionWidth = Math.round(width * NAME_REGION.width);
     const region = await sharp(screenshot).extract({ left, top, width: regionWidth, height: Math.round(height * NAME_REGION.bottom) - top }).toBuffer();
-    const word = pickCreatorName(await recognizeWords(await whiteText(region)), regionWidth);
+    const { found: word } = await recognizeWordsFor(await whiteText(region), (words) => pickCreatorName(words, regionWidth));
     if (!word) return undefined;
     return {
         // Inside the first word, short of its end: a name tap, never the "· Il y a 22 h" next to it.

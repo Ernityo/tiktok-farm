@@ -10,7 +10,7 @@
 
 import sharp from 'sharp';
 
-import { recognizeWords, type OcrWord } from '../tiktok/ocr.js';
+import { recognizeWordsFor, type OcrWord } from '../tiktok/ocr.js';
 import { tapCoordinate } from '../tiktok/actions.js';
 import { AppStuckError } from './comment.js';
 import type { AppContext } from './session.js';
@@ -84,8 +84,7 @@ export async function findFollowButton(screenshot: Buffer, scale: number): Promi
             }
         }
         const image = await sharp(mask, { raw: { width: info.width, height, channels: 1 } }).withMetadata({ density: 300 }).png().toBuffer();
-        const words = (await recognizeWords(image, 0)).map((word) => ({ ...word, y: word.y + top }));
-        const word = followWordFromWords(words, info.width);
+        const { found: word } = await recognizeWordsFor(image, (words) => followWordFromWords(words.map((w) => ({ ...w, y: w.y + top })), info.width), 0);
         if (word) return { x: Math.round((word.x + word.width / 2) / scale), y: Math.round((word.y + word.height / 2) / scale) };
     }
     return undefined;

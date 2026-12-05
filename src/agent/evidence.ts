@@ -24,8 +24,10 @@ export interface OcrPassRecord {
     pass: string;
     /** Area of the frame that was read, in frame pixels. */
     region: PixelRect;
-    /** How the area was turned into the image Tesseract read (polarity, threshold). */
+    /** How the area was turned into the image the OCR read (polarity, threshold). */
     preprocess: string;
+    /** Which OCR read it: Apple Vision, or Tesseract (Vision unavailable or failed). Absent on rows before 2026-12-05 (Tesseract). */
+    engine?: 'vision' | 'tesseract';
     /** Words below it were dropped by the check (they are kept here, down to confidence 0). */
     minConfidence: number;
     ms: number;

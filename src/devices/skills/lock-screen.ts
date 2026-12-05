@@ -7,6 +7,7 @@
 // profile: white text is cut out of the image, OCR reads it, and the digits
 // ("1".."9", "0") and the letters under them ("ABC".."WXYZ") must sit on one
 // 3 x 4 grid, each at its own place. The key centres come from that grid.
+// Read with Tesseract, not Vision: Vision often returns no single digits.
 
 import sharp from 'sharp';
 
@@ -159,7 +160,8 @@ export function findUsePasscode(words: readonly OcrWord[], width: number): { x: 
 export async function readLockScreen(
     image: Buffer,
     scale: number,
-    ocr: (image: Buffer) => Promise<OcrWord[]> = (binary) => recognizeWords(binary, MIN_CONFIDENCE),
+    // Tesseract: Vision drops single digits on the glass keys ("1", "3", "8", "0" on the 11 Pro Max fixture).
+    ocr: (image: Buffer) => Promise<OcrWord[]> = (binary) => recognizeWords(binary, MIN_CONFIDENCE, 'tesseract'),
 ): Promise<LockScreenRead> {
     const grey = sharp(image).removeAlpha().greyscale();
     const { data, info } = await grey.clone().raw().toBuffer({ resolveWithObject: true });

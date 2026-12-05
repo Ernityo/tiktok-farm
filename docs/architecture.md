@@ -343,7 +343,18 @@ are in `src/devices/skills/`.
   `RemoteAction` (tap, swipe, home, lock, unlock, wake, volume, type). The
   plugin remote and the task automation use it.
 - **OCR** (`ocr.ts`): `recognizeWords`, used by the lock screen reader and by
-  the app code.
+  the app code. Apple Vision reads first (`vision-ocr.ts`, which runs
+  `vision-ocr.swift`: compiled with swiftc on first use into
+  `~/Library/Caches/phone-farm/`, warmed up once in the background, then one
+  long-lived process). Tesseract (node-native-ocr) reads when Vision is not
+  ready yet, hangs (10 s timeout, then a new process) or fails, and with
+  `OCR_ENGINE=tesseract`. Single characters go straight to Tesseract
+  (`engine: 'tesseract'`): the lock screen keypad and the keyboard
+  calibration, because Vision often returns no single digits or letters.
+  Checks that look for one word (follow "Suivre", the creator's name, the
+  Instagram caption's account, a TikTok switcher row) use `recognizeWordsFor`
+  in `src/tiktok/ocr.ts`: Vision, then Tesseract when Vision's words don't
+  have it.
 
 ### The lock screen helper (BLE)
 
