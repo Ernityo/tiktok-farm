@@ -4045,7 +4045,7 @@
       "source": {
         "file": "test/bench-screens/tiktok/se3-comment-sheet-monster.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 03c-v1-comments). Opened with the comment bubble of tiktok-se3-feed-monster. A \"Try adding a photo\" tip covers part of the last comment. No textBox control yet: the comment box (\"Add comment...\", about [54, 620, 190, 39]) is left out because the TikTok adapter on this branch cannot comment, and a textBox makes bench:e2e plan a comment.",
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 03c-v1-comments). Opened with the comment bubble of tiktok-se3-feed-monster. A \"Try adding a photo\" tip covers part of the last comment. The textBox is labelled for the offline suite; tiktok-se3-feed-monster does not link its comment button here, so bench:e2e does not plan a comment on the SE3.",
       "verified": {
         "by": "user",
         "at": "2026-11-30"
@@ -4363,13 +4363,11 @@
         "shop": false,
         "noControls": false
       },
-      "next": {
-        "comment": "tiktok-se3-comment-sheet-monster"
-      },
+      "next": {},
       "source": {
         "file": "test/bench-screens/tiktok/se3-feed-monster.png"
       },
-      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 01-v1-feed). Normal rail height. The red \"1 comment, 67 likes\" bubble over the caption is TikTok's activity pop-up for this account, not part of the video.",
+      "note": "SE3 (iOS 27.2.1, TikTok 47.7 in English, account @katy.col4), CoreDevice screenshot 2026-11-30 (shot 01-v1-feed). Normal rail height. The red \"1 comment, 67 likes\" bubble over the caption is TikTok's activity pop-up for this account, not part of the video. Its comment button is not linked to tiktok-se3-comment-sheet-monster: that link makes bench:e2e plan a comment, and the SE3 has no screen of the sheet after typing (with a Send button), so the comment can only fail.",
       "verified": {
         "by": "user",
         "at": "2026-11-30"
