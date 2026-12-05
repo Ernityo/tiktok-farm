@@ -744,14 +744,40 @@ export function appContext(phone: Phone, app: AppSession, coordinates: AppContex
  */
 export async function disconnectApp(context: Pick<AppContext, 'app' | 'phone'>, { lock = false }: { lock?: boolean } = {}): Promise<void> {
     await context.app.close().catch(() => undefined);
-    const { hands } = context.phone;
-    if (lock && hands.can.buttons && hands.can.lockState && hands.can.unlock) {
-        await context.phone.lock().then(
-            () => console.log('[agent] screen locked'),
-            (error: unknown) => console.log(`[agent] screen not locked: ${error instanceof Error ? error.message : String(error)}`),
-        );
-    }
+    if (lock) await lockIfFarmCanUnlock(context.phone);
     await context.phone.close();
+}
+
+/**
+ * Locks the screen when the farm can unlock it again by itself (else the next run finds a phone it can't open).
+ * BLE hands press no button themselves but lend CoreDevice hands (side button over USB) for the lock screen.
+ * A failed lock is logged, never thrown.
+ */
+async function lockIfFarmCanUnlock(phone: Phone): Promise<void> {
+    const { hands } = phone;
+    const canPressLock = hands.can.buttons || Boolean(hands.withLockScreenHands);
+    if (!canPressLock || !hands.can.lockState || !hands.can.unlock) return;
+    await phone.lock().then(
+        () => console.log('[agent] screen locked'),
+        (error: unknown) => console.log(`[agent] screen not locked: ${error instanceof Error ? error.message : String(error)}`),
+    );
+}
+
+/**
+ * After a doomscroll that failed before its app session existed (preflight failed, the app didn't open):
+ * the preflight's bench run or the unlock left the screen on, so the phone is opened once more to lock it.
+ * Never throws: the run's own error is the one that matters.
+ */
+export async function lockAfterFailedStart(device: RegisteredDevice, open: (device: RegisteredDevice) => Promise<Phone> = openPhone): Promise<void> {
+    let phone: Phone | undefined;
+    try {
+        phone = await open(device);
+        await lockIfFarmCanUnlock(phone);
+    } catch (error) {
+        console.log(`[agent] screen not locked: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        await phone?.close().catch(() => undefined);
+    }
 }
 
 /**
@@ -862,7 +888,11 @@ export class AgentSession {
 
         const swipeStyle = resolveSwipeStyle(options.swipeStyle, coordinateProfile(device));
         // Calibration and performance check before any app opens; throws PreflightFailedError with the reasons.
-        const preflight = options.bench ? undefined : await ensurePreflight(device, { force: options.preflight === 'force' });
+        // A failed preflight leaves the screen as its bench run left it (unlocked): lock it before giving up.
+        const preflight = options.bench ? undefined : await ensurePreflight(device, { force: options.preflight === 'force' }).catch(async (error: unknown) => {
+            await lockAfterFailedStart(device);
+            throw error;
+        });
         // A start that fails after the preflight counts as a failed session: the next run checks again.
         const startFailed = async () => {
             if (!options.bench) await recordSessionEnd(device.udid, 'error').catch(() => undefined);
@@ -872,6 +902,8 @@ export class AgentSession {
             ? options.bench.connect(device, adapter.bundleId)
             : connectApp(device, adapter.bundleId, { launch: steps.relaunch })
         ).catch(async (error: unknown) => {
+            // connectApp already released the phone; an app that didn't open leaves it unlocked.
+            if (!options.bench) await lockAfterFailedStart(device);
             await startFailed();
             throw error;
         });
@@ -915,7 +947,7 @@ export class AgentSession {
             return { session, observation: await session.observe(Date.now()) };
         } catch (error) {
             if (captures) await stopCaptureLog(device.udid, captures);
-            await disconnectApp(context);
+            await disconnectApp(context, { lock: !options.bench });
             await startFailed();
             throw error;
         }

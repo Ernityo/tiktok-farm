@@ -8,8 +8,9 @@ import test from 'node:test';
 
 import { frameRecord, frameSource } from '../src/agent/dataset.js';
 import { typeOnPhone, unlockPhoneTool } from '../src/agent/phone-tools.js';
-import { connectApp, disconnectApp, frameSourceLabel, sessionFrames, withBenchOverrides, withControlBackend } from '../src/agent/session.js';
+import { connectApp, disconnectApp, lockAfterFailedStart, frameSourceLabel, sessionFrames, withBenchOverrides, withControlBackend } from '../src/agent/session.js';
 import type { OpenPhoneOptions } from '../src/devices/open-phone.js';
+import type { Hands } from '../src/devices/phone.js';
 import { PhonePool, phoneRemote, REVERIFY_AFTER_MS } from '../src/devices/phone-pool.js';
 import { controlBackendOf, type RegisteredDevice } from '../src/devices/registry.js';
 import { performAction } from '../src/devices/skills/actions.js';
@@ -51,10 +52,33 @@ test('disconnectApp with lock closes the app, locks the screen, then releases th
     await quiet(() => disconnectApp(handContext, { lock: true }));
     assert.ok(!byHand.calls.includes('lock'), 'a phone the farm cannot unlock stays unlocked');
 
+    // BLE: no buttons of its own, but it lends CoreDevice hands for the lock screen, so it is locked too.
+    const ble = fakePhone({
+        device: DEVICE,
+        can: { buttons: false },
+        hands: { withLockScreenHands: async <T>(fn: (hands: Hands) => Promise<T>) => fn(undefined as unknown as Hands) },
+    });
+    const bleContext = await quiet(() => connectApp(DEVICE, 'com.example.app', { launch: true, open: async () => ble }));
+    await quiet(() => disconnectApp(bleContext, { lock: true }));
+    assert.ok(ble.calls.includes('lock'), 'a BLE phone is locked through its lent lock screen hands');
+
     const stuck = fakePhone({ device: DEVICE, lock: async () => { throw new Error('side button ignored'); } });
     const stuckContext = await quiet(() => connectApp(DEVICE, 'com.example.app', { launch: true, open: async () => stuck }));
     await quiet(() => disconnectApp(stuckContext, { lock: true }));
     assert.equal(stuck.state.closed, 1, 'a failed lock still releases the phone');
+});
+
+test('lockAfterFailedStart opens the phone, locks it and releases it; it never throws', async () => {
+    const phone = fakePhone({ device: DEVICE });
+    await quiet(() => lockAfterFailedStart(DEVICE, async () => phone));
+    assert.deepEqual(phone.calls.slice(-2), ['lock', 'close']);
+
+    const byHand = fakePhone({ device: DEVICE, can: { unlock: false } });
+    await quiet(() => lockAfterFailedStart(DEVICE, async () => byHand));
+    assert.ok(!byHand.calls.includes('lock'), 'a phone the farm cannot unlock stays unlocked');
+    assert.equal(byHand.state.closed, 1);
+
+    await quiet(() => lockAfterFailedStart(DEVICE, async () => { throw new Error('phone not found'); }));
 });
 
 test('connectApp asks the hands whether the phone can be unlocked, and releases the phone when the app does not open', async () => {
