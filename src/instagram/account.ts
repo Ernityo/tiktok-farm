@@ -20,7 +20,7 @@ import sharp from 'sharp';
 
 import type { AccountCheck, AppContext } from '../agent/session.js';
 import { tapCoordinate } from '../tiktok/actions.js';
-import { pointFromWord, recognizeWords, type OcrWord } from '../tiktok/ocr.js';
+import { pointFromWord, recognizeWords, recognizeWordsFor, type OcrWord } from '../tiktok/ocr.js';
 import { reelsTabPoint } from './reels-screen.js';
 
 /** Instagram's bold account names read at confidence 19-54 (default floor: 40). */
@@ -77,13 +77,23 @@ const centreY = (word: OcrWord) => word.y + word.height / 2;
 const lower = (word: OcrWord) => word.text.trim().toLowerCase();
 
 /**
+ * A stats-row label, read loosely: up to 2 letters off on the long labels (Apple Vision read "followers" as
+ * "Tollowers" on the XR, 2026-12-05, and two scheduled runs stopped on "Could not open the Instagram Profile
+ * tab"); the short ones ("posts") must read exactly.
+ */
+function isStatsWord(word: OcrWord, long: readonly string[], short: readonly string[]): boolean {
+    const text = lower(word).replace(/[^a-zà-ÿ]/g, '');
+    return short.includes(text) || long.some((label) => editDistance(text, label) <= 2);
+}
+
+/**
  * Our own Profile tab: the stats row ("publications"/"posts" and "followers")
  * is on screen. The header words are the band above the display name, below
  * the status bar (device pixels).
  */
 export function readProfileHeader(words: readonly OcrWord[], heightPx: number): { onProfile: boolean; header: OcrWord[] } {
-    const onProfile = words.some((word) => /^(publications?|posts?)$/.test(lower(word)))
-        && words.some((word) => /^followers?$/.test(lower(word)));
+    const onProfile = words.some((word) => isStatsWord(word, ['publications', 'publication'], ['posts', 'post']))
+        && words.some((word) => isStatsWord(word, ['followers', 'follower'], []));
     const header = words.filter((word) => centreY(word) > heightPx * 0.045 && centreY(word) < heightPx * 0.12);
     return { onProfile, header };
 }
@@ -190,7 +200,9 @@ export async function ensureInstagramAccount(context: AppContext, target: string
 
     let words: OcrWord[] = [];
     for (let attempt = 0; attempt < 4; attempt++) {
-        words = await look(context);
+        // Vision first; Tesseract when Vision doesn't find the stats row.
+        ({ words } = await recognizeWordsFor(await context.screenshot(),
+            (read) => (readProfileHeader(read, heightPx).onProfile ? true : undefined), NAME_CONFIDENCE));
         if (readProfileHeader(words, heightPx).onProfile) break;
         await delay(1000);
     }

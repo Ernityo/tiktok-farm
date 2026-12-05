@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
-    accountRow, accountSheetOpen, headerNameWord, headerShows, profileTabPoint, readsAsName, recognizeSheetRows, switchToastFor,
+    accountRow, accountSheetOpen, headerNameWord, headerShows, profileTabPoint, readProfileHeader, readsAsName, recognizeSheetRows,
+    switchToastFor,
 } from '../src/instagram/account.js';
 import { recognizeWords } from '../src/tiktok/ocr.js';
 
@@ -33,6 +34,20 @@ test('the Instagram Profile tab header shows metafruit1', async () => {
     const name = headerNameWord(words, W, H);
     assert.ok(name && Math.abs(name.y + name.height / 2 - 146) < 30, `header name at ${name?.y}`);
     assert.ok(!accountSheetOpen(words, H));
+});
+
+test('the stats row reads loosely: Vision read "followers" as "Tollowers" (2026-12-05)', async () => {
+    const word = (text: string) => ({ text, x: 0, y: 700, width: 10, height: 10, confidence: 50 });
+    assert.ok(readProfileHeader(['20', 'publications', '1405', 'Tollowers'].map(word), H).onProfile);
+    assert.ok(readProfileHeader(['12', 'posts', '3', 'followers'].map(word), H).onProfile);
+    // "following" alone (3 letters off) is not the followers label.
+    assert.ok(!readProfileHeader(['12', 'posts', '3', 'following'].map(word), H).onProfile);
+    assert.ok(!readProfileHeader(['Suivre', 'Partager', 'profil'].map(word), H).onProfile);
+    // The failed run's frame: the profile is found and the header shows metafruit1.
+    const words = await recognizeWords(await fixture('profile-metafruit1-tollowers-xr.jpg'), 10);
+    assert.ok(readProfileHeader(words, H).onProfile);
+    assert.ok(headerShows(words, '@metafruit1', H));
+    assert.ok(!headerShows(words, '@francois2k', H));
 });
 
 test('the Instagram account sheet lists francois2k and metafruit1', async () => {
